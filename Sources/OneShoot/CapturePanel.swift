@@ -104,7 +104,8 @@ struct CapturePanelView: View {
                             Image(systemName: model.timer.on ? "timer" : "camera.viewfinder").font(.system(size: 24, weight: .medium))
                             Text("Capturer").font(.system(size: 13, weight: .bold))
                         }
-                        .foregroundStyle(.white).frame(width: 92, height: 92).background(Circle().fill(Theme.deepRed)).contentShape(Circle())
+                        .foregroundStyle(.white).frame(width: 92, height: 92).background(Circle().fill(Theme.deepRed))
+                            .overlay(Circle().strokeBorder(Theme.blue, lineWidth: 2)).contentShape(Circle())
                     }
                     .buttonStyle(.plain).keyboardShortcut(renaming == nil && keys.recording == nil ? .defaultAction : nil)
                     Text(keys.label(model.mode.command) ?? " ").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.slate)

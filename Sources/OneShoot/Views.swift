@@ -843,6 +843,12 @@ private struct Properties: View {
 
     /// Réglages d'une capture posée.
     @ViewBuilder private var placed: some View {
+        if let a = model.selected {
+            section("Titre sous la capture") {
+                TitleField(model: model, id: a.id, title: a.text).id(a.id)
+                if model.state.pictures.filter({ !$0.text.isEmpty }).count > 1 { Button("Retirer tous les titres") { model.removeTitles() }.buttonStyle(BoxButton()) }
+            }
+        }
         section("Coins") { choice("Coins", \.rounded, [(false, "Droits"), (true, "Arrondis")]) }
         styleOpacity
         Text("Glissez la capture pour la déplacer, ou tirez un coin pour changer sa taille. L’outil Recadrer agrandit la feuille.")

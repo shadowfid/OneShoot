@@ -1106,3 +1106,34 @@ private func board() throws -> (store: CaptureStore, rec: CaptureRecord, file: U
     #expect(kept.maskCovers(CGPoint(x: 10, y: 10)) && !kept.maskCovers(CGPoint(x: 80, y: 60)))
     #expect(!bytes.bytes[(70 * bytes.width)...].contains { $0 > 0 })
 }
+
+// MARK: 0.20
+
+@Test func titlesStayUnderTheirCapture() throws {
+    var (store, rec, file) = try board()
+    defer { try? FileManager.default.removeItem(at: store.root) }
+    var pic = Annotation.picture(file, in: CGRect(x: 40, y: 10, width: 100, height: 40))
+    #expect(pic.titleFrame == nil && pic.pictureArea == pic.frame)
+    pic.text = "Un titre bien trop long pour tenir sous cette capture"; pic.fontSize = 13
+    let t = try #require(pic.titleFrame)
+    #expect(t.minY >= pic.frame.maxY && t.minX >= 40 && t.maxX <= 140 && t.maxY <= pic.frame.maxY + Annotation.titleRoom(13))
+    func dark(_ i: CGImage, _ r: CGRect) -> Bool { stride(from: Int(r.minX), to: Int(r.maxX), by: 1).contains { x in stride(from: Int(r.minY), to: Int(r.maxY), by: 1).contains { pixel(i, x, $0)[0] < 120 } } }
+    rec.state = EditState(annotations: [pic])
+    #expect(dark(try #require(store.rendered(rec)), t))
+    // Un cache le couvre aussi, même quand il dépasse de l'image.
+    for dy in [0.0, 48.0] {
+        let moved = pic.moved(dx: 0, dy: dy), r = try #require(moved.titleFrame)
+        var hide = Annotation(kind: .pixelate, start: CGPoint(x: r.minX - 2, y: r.minY - 2), end: CGPoint(x: r.maxX + 2, y: r.maxY + 2), color: .blue)
+        hide.blur = .solid
+        rec.state = EditState(annotations: [moved, hide], crop: CGRect(x: 0, y: 0, width: 200, height: 150))
+        let i = try #require(store.rendered(rec)), c = pixel(i, Int(r.midX), Int(r.midY))
+        for x in stride(from: Int(r.minX) + 1, to: Int(r.maxX) - 1, by: 1) { #expect(pixel(i, x, Int(r.midY)) == c && c[2] > 200) }
+    }
+    // Sur une page, les titres ne touchent aucune capture.
+    let g = Montage.grid(Array(repeating: CGSize(width: 300, height: 200), count: 5), scale: 1, title: 16)
+    for (n, f) in g.frames.enumerated() {
+        let under = CGRect(x: f.minX, y: f.maxY, width: f.width, height: Annotation.titleRoom(16))
+        #expect(under.maxY <= g.size.height)
+        for (k, o) in g.frames.enumerated() where k != n { #expect(!o.intersects(under)) }
+    }
+}

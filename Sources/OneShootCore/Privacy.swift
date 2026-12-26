@@ -18,7 +18,7 @@ extension EditState {
     /// Vrai si l'original garde quelque chose que l'image finale ne montre pas : zone floutée ou partie recadrée.
     public func hidesSomething(size: CGSize) -> Bool {
         let full = CGRect(origin: .zero, size: size), sheet = (crop ?? full).insetBy(dx: -0.5, dy: -0.5)
-        return !hiding.isEmpty || !sheet.contains(full) || pictures.contains { !sheet.contains($0.frame) }
+        return !hiding.isEmpty || !sheet.contains(full) || pictures.contains { !sheet.contains($0.pictureArea) }
     }
 
     /// Image où les floutages sont inscrits et les bords recadrés retirés, avec les annotations remises à leur place.

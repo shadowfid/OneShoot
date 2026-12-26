@@ -71,6 +71,15 @@ public enum Renderer {
         return ctx.makeImage()
     }
 
+    /// Image d'un fichier, droite, avec son échelle : 2 pour une capture d'écran Retina. Une image immense est réduite.
+    public static func open(_ data: Data) -> (image: CGImage, scale: CGFloat)? {
+        guard let s = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(s) > 0 else { return nil }
+        let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any], dpi = p?[kCGImagePropertyDPIWidth] as? Double ?? 72
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 6000] as CFDictionary
+        guard let i = CGImageSourceCreateThumbnailAtIndex(s, 0, options) else { return nil }
+        return (i, abs(dpi - 144) < 1 ? 2 : abs(dpi - 216) < 1 ? 3 : 1)
+    }
+
     public static func pngData(_ image: CGImage, scale: CGFloat) -> Data? {
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }

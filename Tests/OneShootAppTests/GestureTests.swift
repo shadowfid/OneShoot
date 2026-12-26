@@ -1081,6 +1081,46 @@ struct GestureTests {
         #expect(m.state.pictures.count == 1) // son fichier est encore là
     }
 
+    @Test func imagesAreDroppedOnTheOpenOne() throws {
+        let e = try Editor(), m = e.model
+        let b = NSPasteboard(name: .init("oneshoot-\(UUID().uuidString)")); defer { b.releaseGlobally() }
+        let files = try (0..<2).map { n -> URL in
+            let u = e.root.appendingPathComponent("image \(n).png")
+            try #require(Renderer.pngData(blank(80, 40), scale: 2)).write(to: u)
+            return u
+        }
+        b.clearContents(); b.writeObjects(files as [NSURL])
+        e.step { #expect(e.canvas.drop(b, at: CGPoint(x: 100, y: 100))) }
+        // Une capture Retina garde sa taille, centrée sous le pointeur ; la suivante est décalée.
+        #expect(m.state.pictures.map(\.frame) == [CGRect(x: 80, y: 90, width: 40, height: 20), CGRect(x: 104, y: 114, width: 40, height: 20)])
+        #expect(m.selection == m.state.pictures.last?.id && m.store.load().first?.state == m.state)
+        m.undo.undo()
+        #expect(m.state.pictures.isEmpty)
+        b.clearContents(); b.setData(try Data(contentsOf: files[0]), forType: .png)
+        e.step { #expect(e.canvas.drop(b, at: CGPoint(x: 100, y: 100))) }
+        #expect(m.state.pictures.count == 1)
+        // Un fichier qui n'est pas une image ne pose rien.
+        let text = e.root.appendingPathComponent("note.txt"); try Data("rien".utf8).write(to: text)
+        b.clearContents(); b.writeObjects([text as NSURL])
+        #expect(!e.canvas.drop(b, at: .zero) && m.state.pictures.count == 1)
+    }
+
+    @Test func boardTitlesCanBeChanged() async throws {
+        let e = try Editor(), m = e.model
+        m.add(image: blank(400, 200), scale: 2, title: "Autre")
+        let names = m.inOrder(Set(m.captures.map(\.id))).compactMap { id in m.captures.first { $0.id == id }?.title }
+        m.gather(Set(m.captures.map(\.id)))
+        #expect(m.state.pictures.map(\.text) == names)
+        let id = m.state.pictures[0].id
+        e.step { m.setTitle("  Avant ", of: id) }
+        #expect(m.state.pictures[0].text == "Avant" && m.store.load().first?.state == m.state)
+        e.step { m.removeTitles() }
+        #expect(m.state.pictures.allSatisfy { $0.text.isEmpty })
+        m.undo.undo()
+        #expect(m.state.pictures[0].text == "Avant")
+        await m.finishReading()
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []

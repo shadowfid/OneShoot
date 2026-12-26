@@ -1144,7 +1144,8 @@ final class AppModel: ObservableObject {
         if tool == .crop { applyCrop() }
         let list = inOrder(ids).compactMap { id in captures.first { $0.id == id } }
         guard (2...Montage.most).contains(list.count) else { return }
-        let scale = list.map(\.scale).max()!, grid = Montage.grid(list.map { $0.state.outer($0.size).size }, scale: scale)
+        let scale = list.map(\.scale).max()!, sizes = list.map { $0.state.outer($0.size).size }
+        let letters = Self.titleSize(Montage.grid(sizes, scale: scale).size.width), grid = Montage.grid(sizes, scale: scale, title: letters)
         guard let page = Montage.page(grid.size, scale: scale) else { error = "Le plan de travail n’a pas pu être créé."; return }
         var made: CaptureRecord?
         do {
@@ -1152,7 +1153,9 @@ final class AppModel: ObservableObject {
             made = rec
             for (one, frame) in zip(list, grid.frames) {
                 guard let (img, _) = rendered(one.id) else { throw StoreError.encoding }
-                rec.state.annotations.append(.picture(try store.addPicture(img, scale: one.scale, to: rec.id), in: frame))
+                var a = Annotation.picture(try store.addPicture(img, scale: one.scale, to: rec.id), in: frame)
+                a.text = one.title; a.fontSize = letters
+                rec.state.annotations.append(a)
             }
             let homes = Set(list.map(\.project))
             if homes.count == 1 { rec.project = homes.first ?? nil }
@@ -1170,17 +1173,45 @@ final class AppModel: ObservableObject {
     func canPlace(_ id: UUID) -> Bool { image != nil && current != nil && id != current }
     /// Pose une capture au milieu de celle qui est ouverte.
     func place(_ id: UUID) {
-        guard canPlace(id), let home = current, let (img, rec) = rendered(id) else { return }
+        guard canPlace(id), let (img, rec) = rendered(id) else { return }
+        put([(img, rec.scale)], at: nil)
+    }
+    /// Pose des images centrées sur `p`, ou au milieu de la feuille. Plusieurs se décalent pour rester toutes visibles.
+    @discardableResult func put(_ images: [(image: CGImage, scale: CGFloat)], at p: CGPoint?) -> Bool {
+        guard let home = current, image != nil, !images.isEmpty else { return false }
+        endTextEditing()
+        tab = .editor
+        pick(.select)
         do {
-            let file = try store.addPicture(img, scale: rec.scale, to: home)
-            tab = .editor
-            pick(.select)
-            let s = sheet, w = CGFloat(img.width) / rec.scale, h = CGFloat(img.height) / rec.scale, k = min(1, s.width * 0.6 / w, s.height * 0.6 / h)
-            let a = Annotation.picture(file, in: CGRect(x: (s.midX - w * k / 2).rounded(), y: (s.midY - h * k / 2).rounded(), width: (w * k).rounded(), height: (h * k).rounded()))
-            state.annotations.append(a)
-            selection = a.id
-            commit("Poser une capture")
-        } catch { self.error = "La capture n’a pas pu être posée. \(error.localizedDescription)" }
+            let s = sheet, c = p ?? CGPoint(x: s.midX, y: s.midY)
+            var new: [Annotation] = []
+            for (n, i) in images.prefix(Montage.most).enumerated() {
+                let w = CGFloat(i.image.width) / i.scale, h = CGFloat(i.image.height) / i.scale, k = min(1, s.width * 0.6 / w, s.height * 0.6 / h), d = CGFloat(n) * 24
+                var a = Annotation.picture(try store.addPicture(i.image, scale: i.scale, to: home),
+                                           in: CGRect(x: (c.x - w * k / 2).rounded() + d, y: (c.y - h * k / 2).rounded() + d, width: max(1, (w * k).rounded()), height: max(1, (h * k).rounded())))
+                a.fontSize = Self.titleSize(s.width)
+                new.append(a)
+            }
+            state.annotations += new
+            selection = new.last?.id
+            commit(new.count == 1 ? "Poser une image" : "Poser des images")
+            if images.count > new.count { notice = "Seules les \(Montage.most) premières images ont été posées." }
+            return true
+        } catch { self.error = "L’image n’a pas pu être posée. \(error.localizedDescription)"; return false }
+    }
+
+    /// Taille des titres, selon la largeur de la page.
+    static func titleSize(_ width: CGFloat) -> CGFloat { max(13, min(40, (width / 75).rounded())) }
+    func setTitle(_ t: String, of id: UUID) {
+        let t = String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        guard let i = state.annotations.firstIndex(where: { $0.id == id && $0.kind == .picture }), state.annotations[i].text != t else { return }
+        state.annotations[i].text = t
+        commit("Titre de la capture")
+    }
+    func removeTitles() {
+        guard state.pictures.contains(where: { !$0.text.isEmpty }) else { return }
+        for i in state.annotations.indices where state.annotations[i].kind == .picture { state.annotations[i].text = "" }
+        commit("Retirer les titres")
     }
 
     /// Crée une capture de plus ; les deux premières ne changent pas.

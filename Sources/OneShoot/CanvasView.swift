@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import AppKit
 import OneShootCore
 import SwiftUI
@@ -46,6 +47,38 @@ final class CanvasView: NSView, NSTextViewDelegate {
         self.model = model
         super.init(frame: .zero)
         setAccessibilityLabel("Zone d’édition de la capture")
+        registerForDraggedTypes([.fileURL, .png, .tiff])
+    }
+
+    // MARK: Images déposées
+
+    /// Une image glissée survole la feuille.
+    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private static let onlyImages: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier, UTType.pdf.identifier]]
+
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation {
+        let b = s.draggingPasteboard
+        hovered = model.image != nil && (b.canReadObject(forClasses: [NSURL.self], options: Self.onlyImages) || b.availableType(from: [.png, .tiff]) != nil)
+        return hovered ? .copy : []
+    }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { hovered ? .copy : [] }
+    override func draggingExited(_ s: NSDraggingInfo?) { hovered = false }
+    override func draggingEnded(_ s: NSDraggingInfo) { hovered = false }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        let p = convert(s.draggingLocation, from: nil)
+        return drop(s.draggingPasteboard, at: CGPoint(x: p.x + visible.minX, y: p.y + visible.minY))
+    }
+    /// Pose les images du presse-papiers de glissement, centrées sur `p`.
+    func drop(_ b: NSPasteboard, at p: CGPoint) -> Bool {
+        let urls = b.readObjects(forClasses: [NSURL.self], options: Self.onlyImages) as? [URL] ?? []
+        // Un dessin SVG ou PDF n'a pas de pixels : il est tracé d'abord.
+        var found = urls.prefix(Montage.most + 1).compactMap { u in (try? Data(contentsOf: u)).flatMap(Renderer.open) ?? Stamp.picture(from: u, largest: 2000).flatMap(Renderer.open) }
+        if urls.isEmpty, let d = b.data(forType: .png) ?? b.data(forType: .tiff), let i = Renderer.open(d) { found = [i] }
+        guard !found.isEmpty else { model.error = "Cette image n’a pas pu être ouverte."; return false }
+        guard model.put(found, at: p) else { return false }
+        window?.makeFirstResponder(self)
+        refresh()
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError("non utilisé") }
@@ -188,6 +221,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         if model.tool == .crop { state.crop = nil; state.backdrop = nil } // le fond revient une fois la feuille réglée
         if model.tool == .crop { Renderer.drawPaper(state.paper, sheet: model.pendingCrop ?? model.sheet, size: model.fullRect.size, in: ctx) }
         Renderer.drawSheet(image: image, size: model.fullRect.size, state: state, in: ctx)
+        if hovered {
+            ctx.setStrokeColor(RGBA.blue.cgColor()); ctx.setLineWidth(4 / mag)
+            ctx.stroke(visible.insetBy(dx: 2 / mag, dy: 2 / mag))
+        }
         // Pendant la saisie, le champ transparent est posé sur la bulle dessinée sans son texte.
         if let a = written {
             ctx.saveGState()

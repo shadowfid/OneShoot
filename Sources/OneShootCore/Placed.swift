@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import ImageIO
 
@@ -25,6 +25,37 @@ extension Annotation {
         return a
     }
 
+    /// Titre d'une capture posée, sur une ligne ; trop long, il finit par « … ».
+    private var titleLine: CTLine? {
+        guard kind == .picture, !text.isEmpty, frame.width > 24 else { return nil }
+        func line(_ s: String) -> CTLine {
+            CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold), .foregroundColor: NSColor(srgbRed: 0.055, green: 0.133, blue: 0.188, alpha: 1)]))
+        }
+        return CTLineCreateTruncatedLine(line(text), Double(frame.width - fontSize), .end, line("…"))
+    }
+    /// Place que prend un titre sous une capture, avec l'écart qui les sépare.
+    static func titleRoom(_ size: CGFloat) -> CGFloat { (size * 0.4).rounded() + (size * 1.6).rounded() }
+    /// Place du titre, centré sous la capture.
+    var titleFrame: CGRect? {
+        guard let l = titleLine else { return nil }
+        let w = min(frame.width, CTLineGetTypographicBounds(l, nil, nil, nil) + fontSize), h = (fontSize * 1.6).rounded()
+        return CGRect(x: frame.midX - w / 2, y: frame.maxY + (fontSize * 0.4).rounded(), width: w, height: h)
+    }
+    /// Tout ce que montre une capture posée, titre compris.
+    var pictureArea: CGRect { titleFrame.map(frame.union) ?? frame }
+
+    private func drawTitle(_ ctx: CGContext) {
+        guard let l = titleLine, let r = titleFrame else { return }
+        ctx.saveGState()
+        // Sur une page blanche ce fond ne se voit pas ; sur une image, il garde le titre lisible.
+        ctx.setFillColor(CGColor(gray: 1, alpha: 0.92))
+        ctx.addPath(CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil)); ctx.fillPath()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: r.minX + fontSize / 2, y: r.midY + fontSize * 0.35)
+        CTLineDraw(l, ctx)
+        ctx.restoreGState()
+    }
+
     func drawPicture(_ ctx: CGContext) {
         let f = frame, k = rounded ? min(10, f.width / 2, f.height / 2) : 0
         guard f.width > 0.5, f.height > 0.5 else { return }
@@ -41,6 +72,7 @@ extension Annotation {
         // Un filet gris : une fenêtre blanche se détache ainsi d'une feuille blanche.
         ctx.setStrokeColor(CGColor(gray: 0.78, alpha: 1)); ctx.setLineWidth(1)
         ctx.addPath(edge); ctx.strokePath()
+        drawTitle(ctx)
     }
 }
 
@@ -61,8 +93,8 @@ final class Flat: @unchecked Sendable {
     static func of(_ source: CGImage, size: CGSize, placed: [Annotation], paper: RGBA, sheet: CGRect?) -> Flat? {
         let full = CGRect(origin: .zero, size: size), seen = full.union(sheet ?? full)
         var area = full
-        for a in placed where !full.contains(a.frame) {
-            let f = a.frame.intersection(seen)
+        for a in placed where !full.contains(a.pictureArea) {
+            let f = a.pictureArea.intersection(seen)
             if !f.isNull { area = area.union(f) }
         }
         if area != full { area = area.integral }
@@ -136,21 +168,22 @@ extension Montage {
     /// Nombre de captures réunies d'un coup.
     public static let most = 12
 
-    /// Place de chaque capture sur une page, en lignes. Aucune n'est agrandie ; `scale` limite la page à une taille raisonnable.
-    public static func grid(_ sizes: [CGSize], scale: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+    /// Place de chaque capture sur une page, en lignes. Aucune n'est agrandie ; `title` est la taille des titres écrits dessous ; `scale` limite la page à une taille raisonnable.
+    public static func grid(_ sizes: [CGSize], scale: CGFloat, title: CGFloat = 0) -> (size: CGSize, frames: [CGRect]) {
         guard !sizes.isEmpty else { return (.zero, []) }
         let columns = Int(Double(sizes.count).squareRoot().rounded(.up)), gap: CGFloat = 32
         let room = (7000 / max(1, scale) - gap) / CGFloat(columns) - gap
         let cell = min(1200, room, sizes.map(\.width).max()!)
+        let below = title > 0 ? Annotation.titleRoom(title) : 0
         var frames: [CGRect] = [], x = gap, y = gap, tall: CGFloat = 0, wide: CGFloat = 0
         for (i, s) in sizes.enumerated() {
-            if i > 0, i % columns == 0 { x = gap; y += tall + gap; tall = 0 }
+            if i > 0, i % columns == 0 { x = gap; y += tall + below + gap; tall = 0 }
             let k = min(1, cell / s.width, cell * 1.25 / s.height)
             let f = CGRect(x: x, y: y, width: (s.width * k).rounded(), height: (s.height * k).rounded())
             frames.append(f)
             x = f.maxX + gap; tall = max(tall, f.height); wide = max(wide, x)
         }
-        return (CGSize(width: wide, height: y + tall + gap), frames)
+        return (CGSize(width: wide, height: y + tall + below + gap), frames)
     }
 
     public static func page(_ size: CGSize, scale: CGFloat) -> CGImage? {

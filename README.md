@@ -27,7 +27,7 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Nettoyage automatique**, en option : les captures de plus de 30 jours, 90 jours ou un an vont à la corbeille. Les favoris et les dossiers restent.
 - **Copier le style** d'un élément et le coller sur un ou plusieurs autres.
 - **Pointeur de la souris**, en option : il est posé sur la capture là où il était. On peut le déplacer ou l'enlever.
-- **Plan de travail** : réunir de 2 à 12 captures sur une page. Chacune se déplace, s'agrandit, s'annote et se floute. Un clic droit pose aussi une capture sur l'image ouverte.
+- **Plan de travail** : réunir de 2 à 12 captures sur une page. Chacune se déplace, s'agrandit, s'annote et se floute. Leur titre s'écrit dessous ; il se change ou se retire. Un clic droit pose aussi une capture sur l'image ouverte, et une image du Finder s'y glisse.
 - **Pipette** : relever une couleur dans l'image, avec une loupe, et copier son code (`#1F7AF2`).
 - **QR codes** : lire ceux de la capture, copier leur contenu ou ouvrir le site. La lecture se fait sur le Mac.
 - **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole parmi 60, sur sept fonds (rond, carré, sceau, panneau…) ou sans fond. Une recherche les retrouve en français ou en anglais. Un tampon garde ses proportions, se range dans un coin et peut être transparent.

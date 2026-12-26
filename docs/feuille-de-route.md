@@ -46,10 +46,7 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.19** Pot de peinture avec tolérance. Panneau de capture dans la barre de menus, avec des préréglages et leurs raccourcis. Tampons : 60 symboles, 7 fonds, recherche, et importation de vos propres icônes par catégorie.
 
-## Ensuite
-
-- Glisser une capture ou une image du Finder sur l'image ouverte
-- Titres sous les captures d'un plan de travail
+**0.20** Glisser des images du Finder ou des captures sur l'image ouverte. Titres sous les captures d'un plan de travail. Contour bleu sur le bouton du panneau de capture.
 
 ## Plus tard, dans une version avancée
 

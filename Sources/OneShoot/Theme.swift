@@ -8,6 +8,7 @@ enum Theme {
     static let navy = Color(nsColor: navyNS)
     static let red = Color(nsColor: redNS)
     static let deepRed = Color(.sRGB, red: 0xC6 / 255, green: 0x28 / 255, blue: 0x34 / 255)
+    static let blue = Color(.sRGB, red: 0.12, green: 0.48, blue: 0.95)
     static let slate = Color(.sRGB, red: 0x3B / 255, green: 0x4F / 255, blue: 0x5C / 255)
     static let line = Color(.sRGB, red: 0xD3 / 255, green: 0xDA / 255, blue: 0xDF / 255)
     static let canvas = Color(nsColor: canvasNS)
