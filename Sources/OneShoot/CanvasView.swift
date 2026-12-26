@@ -19,6 +19,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         /// Cadre tracé dans le vide pour choisir ce qu'il touche, en plus de ce qui l'était déjà.
         case choose(from: CGPoint, to: CGPoint, with: Set<UUID>)
         case band(from: CGFloat)
+        /// Zone d'écriture qu'on trace ; un simple clic laisse le texte prendre la place qu'il lui faut.
+        case write(from: CGPoint, to: CGPoint)
         case resize(Annotation, Handle)
         case resizeWriting(Annotation, Handle)
         case newCrop(from: CGPoint)
@@ -148,9 +150,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
         Renderer.drawSheet(image: image, size: model.fullRect.size, state: state, in: ctx)
         // Pendant la saisie, le champ transparent est posé sur la bulle dessinée sans son texte.
         if let a = written {
+            ctx.saveGState()
+            ctx.setAlpha(a.opacity)
             if a.kind == .callout { Renderer.drawCallout(a, ctx) }
             if a.kind == .text, a.hasPaper { Renderer.drawLabel(a, ctx) }
             if a.kind == .number { Renderer.drawBadge(a, ctx) }
+            ctx.restoreGState()
         }
 
         if model.tool == .crop, let c = model.pendingCrop {
@@ -169,7 +174,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
                     ctx.strokePath()
                 }
             } else { Grip.all.forEach { drawHandle(at: $0.point(in: c), ctx) } }
-        } else if let a = editing == nil ? model.selected : written.flatMap({ $0.kind == .callout ? $0 : nil }) {
+        } else if let a = editing == nil ? model.selected : written.flatMap({ $0.kind.isWritten ? $0 : nil }) {
             if a.kind != .arrow {
                 ctx.setStrokeColor(Theme.navyNS.cgColor)
                 ctx.setLineWidth(1 / mag)
@@ -183,6 +188,11 @@ final class CanvasView: NSView, NSTextViewDelegate {
             ctx.setLineWidth(1.5 / mag)
             ctx.setLineDash(phase: 0, lengths: [4 / mag, 3 / mag])
             for a in model.picked { ctx.stroke(a.frame.insetBy(dx: -3 / mag, dy: -3 / mag)) }
+            ctx.setLineDash(phase: 0, lengths: [])
+        }
+        if case .write(let a, let b) = drag {
+            ctx.setStrokeColor(Theme.navyNS.cgColor); ctx.setLineWidth(1.5 / mag); ctx.setLineDash(phase: 0, lengths: [4 / mag, 3 / mag])
+            ctx.stroke(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
             ctx.setLineDash(phase: 0, lengths: [])
         }
         if case .choose(let a, let b, _) = drag {
@@ -221,13 +231,13 @@ final class CanvasView: NSView, NSTextViewDelegate {
             // Pas de point à ajouter là où il collerait à une autre poignée.
             for (i, p) in a.bendSpots.enumerated() where !all.contains(where: { hypot($0.1.x - p.x, $0.1.y - p.y) * mag < 20 }) { all.append((.bend(i), p)) }
             return all
-        case .text, .number: return []
+        case .number: return []
         // Par les coins seulement : un tampon garde ses proportions.
         case .stamp: return Grip.all.filter { $0.dx != 0 && $0.dy != 0 }.map { (.edge($0), $0.point(in: a.frame)) }
-        case .callout:
-            // Sur une petite bulle, on garde les coins : le milieu doit rester libre pour la déplacer.
+        case .callout, .text:
+            // Sur un petit cadre, on garde les coins : le milieu doit rester libre pour le déplacer.
             let f = a.frame, tall = f.height * mag >= 36, wide = f.width * mag >= 36
-            return [(.end, a.end)] + Grip.all.filter { ($0.dx != 0 || tall) && ($0.dy != 0 || wide) }.map { (.edge($0), $0.point(in: f)) }
+            return (a.kind == .callout ? [(.end, a.end)] : []) + Grip.all.filter { ($0.dx != 0 || tall) && ($0.dy != 0 || wide) }.map { (.edge($0), $0.point(in: f)) }
         case .pixelate where !a.points.isEmpty: return []
         case .highlight where !a.lines.isEmpty: return []
         default: return Grip.all.map { (.edge($0), $0.point(in: a.frame)) }
@@ -255,9 +265,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         func far(_ q: CGPoint) -> CGFloat { hypot(q.x - p.x, q.y - p.y) }
         return handles(of: a).filter { near($0.1, p) }.min { far($0.1) < far($1.1) }?.0
     }
-    /// Poignée de la bulle en cours de saisie.
+    /// Poignée du texte ou de la bulle en cours de saisie.
     private func writingHandle(at p: CGPoint) -> (Annotation, Handle)? {
-        guard let a = written, a.kind == .callout, let h = handle(of: a, at: p) else { return nil }
+        guard let a = written, a.kind.isWritten, let h = handle(of: a, at: p) else { return nil }
         return (a, h)
     }
     /// Le champ de saisie couvre la bulle : ses poignées passent avant lui.
@@ -338,7 +348,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .text:
             if let a = hit(p), a.kind == .text { beginTextEditing(a); return }
             model.selection = nil
-            beginTextEditing(fresh(.text, at: p))
+            drag = .write(from: clamp(p), to: clamp(p))
         case .callout:
             // On part de ce qu'on veut montrer et on glisse jusqu'à l'endroit de la bulle.
             if let a = hit(p), a.kind == .callout {
@@ -448,6 +458,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             editing = resized(a, h, to: p, shift)
             placedByHand = true
             sizeEditor()
+        case .write(let from, _): drag = .write(from: from, to: clamp(p))
         case .band(let from):
             let q = heightInImage(p)
             model.band = abs(q - from) < 2 ? nil : min(from, q)...max(from, q)
@@ -475,7 +486,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .end: a.end = shift ? constrained(p, from: a.start, arrow: true) : p
         case .via(let i): a.via[i] = p
         case .bend(let i): a = a.bending(at: i, to: p)
-        case .edge(let edge) where a.kind == .callout: a = a.resized(edge, to: p)
+        case .edge(let edge) where a.kind.isWritten: a = a.resized(edge, to: p)
         case .edge(let edge) where a.kind == .stamp: a = a.resizedStamp(edge, to: p)
         case .edge(let edge):
             let r = edge.resize(a.frame, to: p)
@@ -500,6 +511,16 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 a.start = CGPoint(x: a.end.x + a.fontSize * 4, y: a.end.y - a.fontSize * 3)
             }
             a.text = ""
+            beginTextEditing(a)
+        case .write(let from, let to):
+            var a = fresh(.text, at: from)
+            let w = abs(to.x - from.x), h = abs(to.y - from.y)
+            if w * mag >= 8 {
+                a.start = CGPoint(x: min(from.x, to.x), y: min(from.y, to.y))
+                a.textWidth = max(a.fontSize * 1.5, w - a.padding.width * 2)
+                let inside = h - a.padding.height * 2
+                if inside > a.fontSize * 1.5 { a.textHeight = inside }
+            }
             beginTextEditing(a)
         case .move: model.commit("Déplacer")
         case .resize(_, .via), .resize(_, .bend): model.commit("Courber")
@@ -556,21 +577,40 @@ final class CanvasView: NSView, NSTextViewDelegate {
         tv.allowsUndo = true
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.delegate = self
-        tv.font = a.font
-        tv.textColor = a.ink.nsColor
-        tv.insertionPointColor = a.ink.nsColor
-        tv.backgroundColor = a.paper.nsColor
         tv.drawsBackground = false // le fond est dessiné dessous, comme dans l'image finale
-        tv.alignment = a.kind == .text ? .natural : .center
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = false
         tv.string = a.text
         addSubview(tv)
         editor = tv
+        model.writing = a
+        dress(tv, a)
         sizeEditor()
         window?.makeFirstResponder(tv)
         tv.selectAll(nil)
         needsDisplay = true
+    }
+
+    /// Donne au champ de saisie l'allure du texte dans l'image finale.
+    private func dress(_ tv: NSTextView, _ a: Annotation) {
+        var look = a.textAttributes
+        if a.kind == .number, let p = (look[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle { p.alignment = .center; look[.paragraphStyle] = p }
+        tv.textStorage?.setAttributes(look, range: NSRange(location: 0, length: (tv.string as NSString).length))
+        tv.typingAttributes = look
+        tv.insertionPointColor = a.ink.nsColor
+        tv.backgroundColor = a.paper.nsColor
+        tv.alphaValue = a.opacity
+    }
+
+    /// Nouvelle allure pendant la saisie : le curseur et le texte tapé restent là.
+    func restyleWriting(_ s: Style) -> Annotation? {
+        guard let a = editing.map(s.applied(to:)), let tv = editor else { return nil }
+        editing = a
+        dress(tv, a)
+        sizeEditor()
+        window?.makeFirstResponder(tv)
+        needsDisplay = true
+        return a
     }
 
     /// Annotation en cours de saisie, avec le texte tapé jusqu'ici.
@@ -589,14 +629,19 @@ final class CanvasView: NSView, NSTextViewDelegate {
             tv.frame = f.offsetBy(dx: -visible.minX, dy: -visible.minY)
             return
         }
-        // Une bulle sans largeur réglée suit son texte ; deux points de marge évitent un retour à la ligne de trop.
-        let w = a.kind == .callout && a.textWidth == nil ? min(a.textLimit, a.textSize.width + 2) : min(10_000, a.textLimit)
+        // Sans largeur réglée, le champ suit son texte ; deux points de marge évitent un retour à la ligne de trop.
+        let w = a.isShifted && a.textWidth == nil ? min(a.textLimit, a.textSize.width + 2) : min(10_000, a.textLimit)
         tv.textContainer?.size = NSSize(width: w, height: 10_000)
         tv.textContainerInset = NSSize(width: a.padding.width, height: a.textTop)
         tv.frame = CGRect(x: f.minX - visible.minX, y: f.minY - visible.minY, width: max(f.width + 4, 40), height: f.height)
     }
 
-    func textDidChange(_ n: Notification) { sizeEditor(); needsDisplay = true }
+    func textDidChange(_ n: Notification) {
+        // Un champ vidé oublie son allure.
+        if let tv = editor, tv.string.isEmpty, let a = editing { dress(tv, a) }
+        sizeEditor()
+        needsDisplay = true
+    }
     func undoManager(for view: NSTextView) -> UndoManager? { textUndo }
 
     /// Une pastille ne prend que des chiffres, trois au plus.
@@ -616,6 +661,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         guard var a = editing, let tv = editor else { return }
         // D'abord oublier la saisie : retirer la vue peut rappeler cette méthode.
         editing = nil; editor = nil
+        model.writing = nil
         let old = a.text
         a.text = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if a.kind == .number { // vide ou zéro : on garde l'ancien numéro
@@ -738,6 +784,7 @@ struct Canvas: NSViewRepresentable {
         let canvas = CanvasView(model: model)
         let scroll = CanvasScrollView(canvas: canvas)
         model.endTextEditing = { [weak canvas] in canvas?.endTextEditing() }
+        model.restyleWriting = { [weak canvas] in canvas?.restyleWriting($0) }
         model.zoom = { [weak scroll] in scroll?.zoom($0) }
         return scroll
     }

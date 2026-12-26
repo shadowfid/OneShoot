@@ -37,7 +37,7 @@ struct QuickStyle: Identifiable {
     ].map { name, a in QuickStyle(name: name, kind: .arrow) { $0.arrow = a } }
 
     private static func text(_ name: String, _ look: TextLook, _ font: FontStyle, rounded: Bool = false) -> QuickStyle {
-        QuickStyle(name: name, kind: .text) { $0.look = look; $0.font = font; $0.rounded = rounded }
+        QuickStyle(name: name, kind: .text) { $0.look = look; $0.font = font; $0.rounded = rounded; $0.family = nil }
     }
     static let texts: [QuickStyle] = [
         text("Étiquette", .label, .system), text("Encadré", .box, .system), text("Bord blanc", .halo, .system), text("Simple", .plain, .system),

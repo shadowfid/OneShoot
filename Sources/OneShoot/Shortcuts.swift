@@ -88,11 +88,11 @@ struct Shortcut: Codable, Hashable {
 enum Command: Hashable, CaseIterable {
     case captureRegion, captureScreen, captureAgain, captureScroll
     case tool(Tool)
-    case duplicate, front, back, export, copyText, pin, fit, actual
+    case duplicate, front, back, bold, italic, underline, export, copyText, pin, fit, actual
 
     static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll]
     static let tools = Tool.allCases.map(Command.tool)
-    static let edits: [Command] = [.duplicate, .front, .back, .export, .copyText, .pin, .fit, .actual]
+    static let edits: [Command] = [.duplicate, .front, .back, .bold, .italic, .underline, .export, .copyText, .pin, .fit, .actual]
     static let allCases = captures + tools + edits
 
     /// Marche même quand une autre app est devant.
@@ -112,6 +112,9 @@ enum Command: Hashable, CaseIterable {
         case .duplicate: return "Dupliquer"
         case .front: return "Mettre devant"
         case .back: return "Mettre derrière"
+        case .bold: return "Gras"
+        case .italic: return "Italique"
+        case .underline: return "Souligné"
         case .export: return "Exporter"
         case .copyText: return "Copier le texte de l’image"
         case .pin: return "Épingler à l’écran"
@@ -132,6 +135,9 @@ enum Command: Hashable, CaseIterable {
         case .duplicate: return Shortcut(kVK_ANSI_D, .command)
         case .front: return Shortcut(kVK_UpArrow, [.command, .option])
         case .back: return Shortcut(kVK_DownArrow, [.command, .option])
+        case .bold: return Shortcut(kVK_ANSI_B, .command)
+        case .italic: return Shortcut(kVK_ANSI_I, .command)
+        case .underline: return Shortcut(kVK_ANSI_U, .command)
         case .export: return Shortcut(kVK_ANSI_E, .command)
         case .copyText: return Shortcut(kVK_ANSI_C, [.command, .shift])
         case .pin: return Shortcut(kVK_ANSI_P, [.command, .option])

@@ -378,6 +378,7 @@ private struct ToolButton: View {
 private struct Properties: View {
     @ObservedObject var model: AppModel
     @ViewState private var ownWords = ""
+    @ViewState private var pickingFont = false
     private static let colors: [(RGBA, String)] = [(.red, "Rouge"), (.orange, "Orange"), (.yellow, "Jaune"), (.green, "Vert"),
                                                    (.blue, "Bleu"), (.black, "Noir"), (.white, "Blanc")]
 
@@ -427,7 +428,7 @@ private struct Properties: View {
 
     private var title: String {
         if !model.group.isEmpty { return "\(model.group.count) éléments choisis" }
-        if let k = model.selected?.kind { return k.tool.label }
+        if let k = model.writing?.kind ?? model.selected?.kind { return k.tool.label }
         return model.tool.label
     }
 
@@ -466,6 +467,7 @@ private struct Properties: View {
                 }
             }
         }
+        opacity(model.groupOpacity) { model.setGroupOpacity($0) }
         Text("Glissez l’un d’eux pour les déplacer ensemble. Avec Commande, ils ne s’aimantent plus aux autres.")
             .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
     }
@@ -665,11 +667,7 @@ private struct Properties: View {
             Toggle("Incliné", isOn: Binding(get: { model.style.tilted }, set: { var s = model.style; s.tilted = $0; model.setStyle(s) })).font(.system(size: 13))
         case .mark: colors
         }
-        section("Opacité : \(Int((model.style.opacity * 100).rounded())) %") {
-            Slider(value: Binding(get: { model.style.opacity }, set: { var s = model.style; s.opacity = $0; model.setStyle(s, final: false) }),
-                   in: 0.1...1) { if !$0 { model.commit("Modifier le style") } }
-                .accessibilityLabel("Opacité")
-        }
+        styleOpacity
     }
 
     @ViewBuilder private func controls(_ kind: AnnotationKind) -> some View {
@@ -690,13 +688,9 @@ private struct Properties: View {
                     .help("Trouve et floute les e-mails, téléphones, IBAN et numéros de carte")
             }
             section("Mode") {
-                Picker("Mode", selection: Binding(get: { model.style.blur }, set: { model.setBlur($0) })) {
-                    Text("Pavés").tag(BlurMode.mosaic)
-                    Text("Flou").tag(BlurMode.soft)
-                    Text("Cache").tag(BlurMode.solid)
-                    Text("Ombre").tag(BlurMode.shade)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 2), alignment: .leading, spacing: 8) {
+                    ForEach([(BlurMode.mosaic, "Pavés"), (.soft, "Flou"), (.solid, "Cache"), (.shade, "Ombre")], id: \.0) { m, name in blurButton(m, name) }
                 }
-                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
             }
             // Une zone déjà tracée au pinceau n'a pas d'autre forme possible, et inversement.
             if model.selected == nil {
@@ -740,7 +734,13 @@ private struct Properties: View {
                     }
                 }
             }
+            if kind.isWritten { typography(kind) }
+            if kind.isWritten || kind == .number { textSize }
             colors
+            styleOpacity
+            if kind == .text, model.selected == nil, model.writing == nil {
+                Text("Cliquez et écrivez, ou tracez d’abord la zone d’écriture.").font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+            }
             if let a = model.selected, a.kind == .arrow {
                 section("Courbure") {
                     if !a.via.isEmpty { Button("Redresser") { model.straighten() }.buttonStyle(BoxButton()) }
@@ -765,25 +765,6 @@ private struct Properties: View {
                 Text(model.selected == nil ? "Appuyez sur ce que vous voulez montrer, glissez jusqu’à l’endroit de la bulle, puis écrivez."
                      : "Glissez la bulle ou le bout de sa pointe. Tirez un bord ou un coin pour l’agrandir, même pendant l’écriture. Double-clic pour changer le texte.")
                     .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
-            }
-            if kind.isWritten {
-                section("Police") {
-                    Picker("Police", selection: Binding(get: { model.style.font }, set: { var s = model.style; s.font = $0; model.setStyle(s) })) {
-                        Text("Moderne").tag(FontStyle.system)
-                        Text("Ronde").tag(FontStyle.rounded)
-                        Text("Classique").tag(FontStyle.serif)
-                        Text("Code").tag(FontStyle.mono)
-                        Text("Manuscrite").tag(FontStyle.hand)
-                    }
-                    .labelsHidden()
-                }
-            }
-            if kind.isWritten || kind == .number {
-                section("Taille : \(Int(model.style.fontSize)) pt") {
-                    Slider(value: Binding(get: { model.style.fontSize }, set: { var s = model.style; s.fontSize = $0.rounded(); model.setStyle(s, final: false) }),
-                           in: 10...72) { if !$0 { model.commit("Modifier le style") } }
-                        .accessibilityLabel("Taille du texte")
-                }
             }
         }
     }
@@ -810,6 +791,86 @@ private struct Properties: View {
         }
         .pickerStyle(.segmented).labelsHidden()
     }
+
+    private func blurButton(_ m: BlurMode, _ name: String) -> some View {
+        let on = model.style.blur == m
+        return Button { model.setBlur(m) } label: {
+            VStack(spacing: 4) {
+                Image(nsImage: Swatch.blur(m, m == .solid ? model.style.color : .black)).clipShape(RoundedRectangle(cornerRadius: 5))
+                Text(name).font(.system(size: 12, weight: on ? .bold : .regular))
+            }
+            .padding(4).frame(width: 104)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.canvas))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(on ? Theme.navy : Theme.line, lineWidth: on ? 2.5 : 1)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Bouton qui reste enfoncé : gras, italique, alignement.
+    private func press(_ icon: String, _ name: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold)).frame(width: 49, height: 32)
+                .foregroundStyle(on ? .white : Theme.navy)
+                .background(RoundedRectangle(cornerRadius: 6).fill(on ? Theme.navy : .clear))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.navy : Theme.line)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private func change(_ edit: (inout Style) -> Void) { var s = model.style; edit(&s); model.setStyle(s) }
+
+    /// Police, allure des lettres et alignement.
+    @ViewBuilder private func typography(_ kind: AnnotationKind) -> some View {
+        let s = model.style
+        section("Police") {
+            Button { pickingFont = true } label: {
+                HStack {
+                    Text(FontList.name(s)).font(FontList.sample(s.family, s.font, 15)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.slate)
+                }
+                .padding(.horizontal, 10).frame(width: 214, height: 34)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Police : \(FontList.name(s))")
+            .popover(isPresented: $pickingFont, arrowEdge: .leading) {
+                FontList(current: s) { family, font in change { $0.family = family; if let font { $0.font = font } }; pickingFont = false }
+            }
+            HStack(spacing: 6) {
+                press("bold", model.shortcuts.hint("Gras", .bold), s.bold) { change { $0.bold.toggle() } }
+                press("italic", model.shortcuts.hint("Italique", .italic), s.italic) { change { $0.italic.toggle() } }
+                press("underline", model.shortcuts.hint("Souligné", .underline), s.underline) { change { $0.underline.toggle() } }
+                press("strikethrough", "Barré", s.strike) { change { $0.strike.toggle() } }
+            }
+            let align = s.align ?? (kind == .callout ? .center : .left)
+            HStack(spacing: 6) {
+                press("text.alignleft", "Aligner à gauche", align == .left) { change { $0.align = .left } }
+                press("text.aligncenter", "Centrer", align == .center) { change { $0.align = .center } }
+                press("text.alignright", "Aligner à droite", align == .right) { change { $0.align = .right } }
+            }
+        }
+    }
+
+    private var textSize: some View {
+        section("Taille") {
+            HStack(spacing: 6) {
+                small("textformat.size.smaller", "Plus petit", model.style.fontSize > 8) { model.stepTextSize(up: false) }
+                Menu {
+                    ForEach(AppModel.textSizes, id: \.self) { n in Button("\(Int(n)) pt") { change { $0.fontSize = n } } }
+                } label: { Text("\(Int(model.style.fontSize)) pt").font(.system(size: 14, weight: .semibold)) }
+                    .menuStyle(.borderlessButton).frame(width: 84, height: 32).padding(.horizontal, 10)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).accessibilityLabel("Taille du texte")
+                small("textformat.size.larger", "Plus grand", model.style.fontSize < 144) { model.stepTextSize(up: true) }
+            }
+        }
+    }
+
+    private func opacity(_ value: CGFloat, _ set: @escaping (CGFloat) -> Void) -> some View {
+        section("Opacité : \(Int((value * 100).rounded())) %") {
+            Slider(value: Binding(get: { value }, set: set), in: 0.1...1) { if !$0, model.writing == nil { model.commit("Modifier l’opacité") } }
+                .accessibilityLabel("Opacité")
+        }
+    }
+    private var styleOpacity: some View { opacity(model.style.opacity) { var s = model.style; s.opacity = $0; model.setStyle(s, final: false) } }
 
     private func calloutButton(_ c: CalloutStyle) -> some View {
         let active = model.style.callout == c
@@ -860,6 +921,26 @@ private enum Swatch {
         ctx.scaleBy(x: 2, y: 2)
         draw(ctx)
         return ctx.makeImage()!
+    }
+
+    /// Le même extrait sous chaque floutage, au milieu ; ses bords restent nets pour comparer.
+    static func blur(_ m: BlurMode, _ color: RGBA) -> NSImage {
+        let box = CGSize(width: 96, height: 50)
+        let ctx = CGContext(data: nil, width: Int(box.width) * 2, height: Int(box.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(.white); ctx.fill(CGRect(x: 0, y: 0, width: box.width * 2, height: box.height * 2))
+        var words = [("Marie Koné", RGBA.black, 14), ("06 12 34 56", .blue, 29)].map { t, c, y in
+            var a = Annotation(kind: .text, start: CGPoint(x: 0, y: CGFloat(y) - 10), end: .zero, color: c, text: t, fontSize: 14)
+            a.look = .plain
+            return a
+        }
+        var zone = Annotation(kind: .pixelate, start: CGPoint(x: 22, y: 5), end: CGPoint(x: 96, y: 45), color: color)
+        zone.blur = m; zone.strength = 0.3
+        if m == .shade { zone.outside = true; zone.start = CGPoint(x: 4, y: 24); zone.end = CGPoint(x: 92, y: 45) }
+        // Les mots font partie de l'image, comme dans une vraie capture.
+        guard let blank = ctx.makeImage(), let page = Renderer.render(image: blank, scale: 2, state: EditState(annotations: words)) else { return NSImage(size: box) }
+        words = [zone]
+        return NSImage(cgImage: Renderer.render(image: page, scale: 2, state: EditState(annotations: words)) ?? page, size: box)
     }
 
     /// Aperçu d'un tampon, dessiné par le même code que l'image.

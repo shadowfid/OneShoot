@@ -43,18 +43,20 @@ public enum TextLook: String, Codable, CaseIterable, Sendable { case label, box,
 public enum FontStyle: String, Codable, CaseIterable, Sendable {
     case system, rounded, serif, mono, hand
 
-    public func font(_ size: CGFloat) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: .semibold)
+    public func font(_ size: CGFloat, bold: Bool = true) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
         func design(_ d: NSFontDescriptor.SystemDesign) -> NSFont { base.fontDescriptor.withDesign(d).flatMap { NSFont(descriptor: $0, size: size) } ?? base }
         switch self {
         case .system: return base
         case .rounded: return design(.rounded)
         case .serif: return design(.serif)
         case .mono: return design(.monospaced)
-        case .hand: return NSFont(name: "Noteworthy-Bold", size: size) ?? base
+        case .hand: return NSFont(name: bold ? "Noteworthy-Bold" : "Noteworthy-Light", size: size) ?? base
         }
     }
 }
+
+public enum TextAlign: String, Codable, CaseIterable, Sendable { case left, center, right }
 
 /// Façon de cacher une zone.
 public enum BlurMode: String, Codable, CaseIterable, Sendable {
@@ -81,8 +83,13 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var arrow = ArrowStyle.classic
     public var look = TextLook.label
     public var fontStyle = FontStyle.system
+    /// Police du Mac choisie par son nom ; sinon `fontStyle`.
+    public var family: String?
+    public var bold = true, italic = false, underline = false, strike = false
+    /// Absent : à gauche pour un texte, au centre pour une bulle.
+    public var align: TextAlign?
     public var callout = CalloutStyle.bubble
-    /// Largeur du texte d'une bulle et hauteur minimale, si elles ont été réglées à la main.
+    /// Largeur d'un texte ou d'une bulle et hauteur minimale, si elles ont été réglées à la main.
     public var textWidth, textHeight: CGFloat?
     public var blur = BlurMode.mosaic
     /// Floutage : zone ovale, tout sauf la zone, et force de 0 à 1.
@@ -90,9 +97,10 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var strength: CGFloat = 0.4
     /// Trajet du pinceau, pour un floutage à main levée ; `lineWidth` est alors la taille du pinceau.
     public var points: [CGPoint] = []
-    /// Contenu d'un tampon, de 0 à 1 pour sa transparence ; `tilted` ne sert qu'aux mots.
-    public var stamp: Stamp?
+    /// De 0 à 1, pour tout sauf un floutage, qui doit toujours cacher.
     public var opacity: CGFloat = 1
+    /// Contenu d'un tampon ; `tilted` ne sert qu'aux mots.
+    public var stamp: Stamp?
     public var tilted = true
     /// Points de courbure d'une flèche, réglés à la main.
     public var via: [CGPoint] = []
@@ -123,6 +131,12 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         arrow = try c.decodeIfPresent(ArrowStyle.self, forKey: .arrow) ?? .classic
         look = try c.decodeIfPresent(TextLook.self, forKey: .look) ?? .label
         fontStyle = try c.decodeIfPresent(FontStyle.self, forKey: .fontStyle) ?? .system
+        family = try c.decodeIfPresent(String.self, forKey: .family)
+        bold = try c.decodeIfPresent(Bool.self, forKey: .bold) ?? true
+        italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? false
+        underline = try c.decodeIfPresent(Bool.self, forKey: .underline) ?? false
+        strike = try c.decodeIfPresent(Bool.self, forKey: .strike) ?? false
+        align = try c.decodeIfPresent(TextAlign.self, forKey: .align)
         callout = try c.decodeIfPresent(CalloutStyle.self, forKey: .callout) ?? .bubble
         textWidth = try c.decodeIfPresent(CGFloat.self, forKey: .textWidth)
         textHeight = try c.decodeIfPresent(CGFloat.self, forKey: .textHeight)
@@ -154,18 +168,43 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var hasPaper: Bool { kind != .text || look == .label || look == .box }
     /// Au-delà, le texte passe à la ligne.
     public var textLimit: CGFloat {
-        kind == .callout ? textWidth ?? ceil(fontSize * 16) : .greatestFiniteMagnitude
+        kind.isWritten ? textWidth ?? (kind == .callout ? ceil(fontSize * 16) : .greatestFiniteMagnitude) : .greatestFiniteMagnitude
     }
     public var textSize: CGSize {
         let r = attributedText.boundingRect(with: CGSize(width: textLimit, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin])
-        return CGSize(width: kind == .callout ? textWidth ?? min(textLimit, ceil(r.width)) : ceil(r.width),
-                      height: max(ceil(r.height), kind == .callout ? textHeight ?? 0 : 0))
+        return CGSize(width: kind.isWritten ? textWidth ?? min(textLimit, ceil(r.width)) : ceil(r.width),
+                      height: max(ceil(r.height), kind.isWritten ? textHeight ?? 0 : 0))
     }
-    public var font: NSFont { (kind.isWritten ? fontStyle : .system).font(fontSize) }
+    public var font: NSFont {
+        guard kind.isWritten else { return FontStyle.system.font(fontSize) }
+        var f = fontStyle.font(fontSize, bold: bold)
+        // Une police absente de ce Mac : on garde celle de `fontStyle`.
+        if let family, let own = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family]), size: fontSize), own.familyName == family {
+            f = own
+            if bold, let b = NSFont(descriptor: own.fontDescriptor.withSymbolicTraits(.bold), size: fontSize), b.familyName == family { f = b }
+        }
+        if italic {
+            let d = f.fontDescriptor
+            if let i = NSFont(descriptor: d.withSymbolicTraits(d.symbolicTraits.union(.italic)), size: fontSize), i.familyName == f.familyName { f = i }
+        }
+        return f
+    }
+    /// Allure des lettres ; le champ de saisie prend la même.
+    public var textAttributes: [NSAttributedString.Key: Any] {
+        let p = NSMutableParagraphStyle(), f = font
+        p.alignment = switch align { case .left: .left; case .center: .center; case .right: .right; case nil: kind == .callout ? .center : .natural }
+        var out: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: ink.nsColor, .paragraphStyle: p]
+        guard kind.isWritten else { return out }
+        // Une police sans italique est penchée au dessin.
+        if italic, !f.fontDescriptor.symbolicTraits.contains(.italic) { out[.obliqueness] = 0.18 }
+        if underline { out[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if strike { out[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        return out
+    }
+    /// Vrai si les lignes ne partent pas toutes de la gauche : il faut alors connaître la largeur du bloc.
+    public var isShifted: Bool { kind == .callout || align == .center || align == .right }
     public var attributedText: NSAttributedString {
-        let p = NSMutableParagraphStyle()
-        p.alignment = kind == .callout ? .center : .natural
-        return NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink.nsColor, .paragraphStyle: p])
+        NSAttributedString(string: text, attributes: textAttributes)
     }
     private var writtenHeight: CGFloat {
         ceil(attributedText.boundingRect(with: CGSize(width: textLimit, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
@@ -263,18 +302,22 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         return CGPoint(x: u * u * start.x + 2 * u * t * b.x + t * t * end.x, y: u * u * start.y + 2 * u * t * b.y + t * t * end.y)
     }
 
-    /// Bulle agrandie ou rétrécie par un bord ou un coin ; les côtés opposés restent en place.
+    /// Texte ou bulle agrandis ou rétrécis par un bord ou un coin ; les côtés opposés restent en place.
     /// Elle ne devient jamais plus basse que son texte : dans ce cas, sa hauteur le suit de nouveau.
     public func resized(_ grip: Grip, to p: CGPoint) -> Annotation {
         var a = self
         let f = frame, pad = CGSize(width: padding.width * 2, height: padding.height * 2)
-        if grip.dx != 0 { a.textWidth = max(fontSize * 3, (grip.dx > 0 ? p.x - f.minX : f.maxX - p.x) - pad.width) }
+        if grip.dx != 0 { a.textWidth = max(fontSize * (kind == .callout ? 3 : 1.5), (grip.dx > 0 ? p.x - f.minX : f.maxX - p.x) - pad.width) }
         if grip.dy != 0 {
             a.textHeight = nil
             let h = (grip.dy > 0 ? p.y - f.minY : f.maxY - p.y) - pad.height
             if h > a.textSize.height { a.textHeight = h }
         }
         let size = a.frame.size
+        if kind == .text { // posé par son coin, pas par son centre
+            a.start = CGPoint(x: grip.dx < 0 ? f.maxX - size.width : f.minX, y: grip.dy < 0 ? f.maxY - size.height : f.minY)
+            return a
+        }
         a.start.x = grip.dx < 0 ? f.maxX - size.width / 2 : f.minX + size.width / 2
         a.start.y = grip.dy < 0 ? f.maxY - size.height / 2 : f.minY + size.height / 2
         return a

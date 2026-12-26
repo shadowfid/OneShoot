@@ -69,6 +69,7 @@ private final class Editor {
         canvas = CanvasView(model: model)
         driver = Driver(canvas, size: CGSize(width: 400, height: 300))
         model.endTextEditing = { [weak canvas] in canvas?.endTextEditing() }
+        model.restyleWriting = { [weak canvas] in canvas?.restyleWriting($0) }
         model.add(image: blank(800, 600), scale: 2, title: "Essai")
         canvas.refresh()
     }
@@ -746,6 +747,64 @@ struct GestureTests {
         #expect(m.error != nil && m.logos == [logo])
     }
 
+    @Test func textAreaIsDrawnThenWritten() throws {
+        let e = try Editor(), m = e.model
+        e.step { m.pick(.text) }
+        e.driver.drag(CGPoint(x: 250, y: 200), CGPoint(x: 50, y: 60)) // tracée à l'envers : même zone
+        let tv = try field(e)
+        tv.insertText("Un texte qui passe à la ligne tout seul dans la zone", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(m.writing?.kind == .text)
+        e.step { m.endTextEditing() }
+        let a = try #require(m.state.annotations.first)
+        #expect(a.frame == CGRect(x: 50, y: 60, width: 200, height: 140) && m.writing == nil)
+        // La zone se règle ensuite par ses bords.
+        e.step { m.pick(.select); m.selection = a.id }
+        e.step { e.driver.drag(CGPoint(x: 250, y: 130), CGPoint(x: 330, y: 130)) }
+        #expect(m.state.annotations[0].frame == CGRect(x: 50, y: 60, width: 280, height: 140))
+        // Un simple clic laisse le texte prendre la place qu'il lui faut.
+        e.step { m.pick(.text) }
+        e.driver.click(CGPoint(x: 60, y: 250))
+        try field(e).insertText("Court", replacementRange: NSRange(location: NSNotFound, length: 0))
+        e.step { m.endTextEditing() }
+        #expect(m.state.annotations[1].textWidth == nil && m.state.annotations[1].start == CGPoint(x: 60, y: 250))
+    }
+
+    @Test func textIsStyledWhileWriting() throws {
+        let e = try Editor(), m = e.model
+        e.step { m.pick(.text) }
+        e.driver.click(CGPoint(x: 60, y: 60))
+        let tv = try field(e)
+        tv.insertText("Bonjour", replacementRange: NSRange(location: NSNotFound, length: 0))
+        // ⌘B, ⌘I, une police, une taille : la saisie continue avec la nouvelle allure.
+        #expect(m.perform(.bold) && m.perform(.italic))
+        var s = m.style; s.family = "Georgia"; s.align = .center; s.opacity = 0.5; m.setStyle(s)
+        m.stepTextSize(up: true)
+        #expect(try field(e) === tv && tv.string == "Bonjour")
+        let f = try #require(tv.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        #expect(f.familyName == "Georgia" && f.pointSize == 24 && f.fontDescriptor.symbolicTraits.contains(.italic) && !f.fontDescriptor.symbolicTraits.contains(.bold))
+        tv.insertText(" !", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect((tv.textStorage?.attribute(.font, at: 8, effectiveRange: nil) as? NSFont) == f)
+        #expect(tv.frame.width < 200) // le champ centré suit son texte
+        e.step { m.endTextEditing() }
+        let a = try #require(m.state.annotations.first)
+        #expect(a.text == "Bonjour !" && a.family == "Georgia" && a.italic && !a.bold && a.align == .center && a.opacity == 0.5 && a.fontSize == 24)
+        #expect(m.store.load().first?.state == m.state)
+        // Tout tient dans une seule étape d'annulation.
+        m.undo.undo()
+        #expect(m.state.annotations.isEmpty)
+        // Sans texte concerné, ⌘B ne fait rien.
+        e.step { m.pick(.arrow) }
+        #expect(!m.perform(.bold))
+    }
+
+    @Test func opacityAppliesToSeveral() throws {
+        let e = try Editor(), m = e.model
+        let a = Annotation(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 60, y: 60)), b = Annotation(kind: .pixelate, start: CGPoint(x: 80, y: 20), end: CGPoint(x: 120, y: 60))
+        e.step { m.state.annotations = [a, b]; m.commit("Essai"); m.chooseAll() }
+        e.step { m.setGroupOpacity(0.4); m.commit("Modifier l’opacité") }
+        #expect(m.state.annotations.map(\.opacity) == [0.4, 1] && m.groupOpacity == 0.4)
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -1309,6 +1368,20 @@ struct SelectionTests {
                 model.selection = list[0].id
                 try await shoot("tampon-choisi", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1240))
             }
+            var zone = Annotation(kind: .text, start: CGPoint(x: 120, y: 150), end: .zero, color: .blue, text: "Une zone d’écriture tracée à la souris : le texte passe seul à la ligne.", fontSize: 26)
+            zone.textWidth = 330; zone.look = .box; zone.align = .center; zone.italic = true
+            var pale = Annotation(kind: .text, start: CGPoint(x: 560, y: 180), end: .zero, color: .red, text: "Opacité 50 %", fontSize: 34)
+            pale.opacity = 0.5; pale.underline = true
+            var georgia = Annotation(kind: .text, start: CGPoint(x: 560, y: 280), end: .zero, color: .black, text: "Georgia, maigre", fontSize: 34)
+            georgia.family = "Georgia"; georgia.bold = false; georgia.look = .plain
+            var disc = Annotation(kind: .ellipse, start: CGPoint(x: 560, y: 380), end: CGPoint(x: 800, y: 480), color: .green, filled: true)
+            disc.opacity = 0.4
+            model.state.annotations = [zone, pale, georgia, disc]
+            model.pick(.select); model.selection = zone.id
+            try await shoot("texte", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1100))
+            try await shoot("polices", FontList(current: Style(georgia)) { _, _ in }.background(Color.white), CGSize(width: 270, height: 380))
+            model.pick(.pixelate)
+            try await shoot("floutage", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))
             model.state.annotations = marked
             model.pick(.highlight)
             try await shoot("surligneur", RootView(model: model) { _ in }, size)

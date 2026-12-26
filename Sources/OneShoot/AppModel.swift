@@ -61,6 +61,9 @@ struct Style: Equatable, Codable {
     var stamp = Stamp.words("Validé")
     var opacity: CGFloat = 1
     var tilted = true
+    var family: String?
+    var bold = true, italic = false, underline = false, strike = false
+    var align: TextAlign?
 }
 
 extension Style {
@@ -74,13 +77,16 @@ extension Style {
         try read(.dashed, &dashed); try read(.tinted, &tinted); try read(.rounded, &rounded)
         try read(.arrow, &arrow); try read(.look, &look); try read(.font, &font)
         try read(.stamp, &stamp); try read(.opacity, &opacity); try read(.tilted, &tilted)
+        try read(.bold, &bold); try read(.italic, &italic); try read(.underline, &underline); try read(.strike, &strike)
+        family = try c.decodeIfPresent(String.self, forKey: .family); align = try c.decodeIfPresent(TextAlign.self, forKey: .align)
     }
 
     init(_ a: Annotation) {
         self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
                   callout: a.callout, blur: a.blur, area: a.points.isEmpty ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength,
                   dashed: a.dashed, tinted: a.tinted, rounded: a.rounded, arrow: a.arrow, look: a.look, font: a.fontStyle,
-                  stamp: a.stamp ?? .words("Validé"), opacity: a.opacity, tilted: a.tilted)
+                  stamp: a.stamp ?? .words("Validé"), opacity: a.opacity, tilted: a.tilted,
+                  family: a.family, bold: a.bold, italic: a.italic, underline: a.underline, strike: a.strike, align: a.align)
     }
 
     func applied(to a: Annotation) -> Annotation {
@@ -88,9 +94,11 @@ extension Style {
         a.color = color; a.lineWidth = lineWidth; a.fontSize = fontSize; a.filled = filled
         a.callout = callout; a.blur = blur; a.oval = area == .oval; a.outside = outside; a.strength = strength
         a.dashed = dashed; a.tinted = tinted; a.rounded = rounded; a.arrow = arrow; a.look = look; a.fontStyle = font
+        a.family = family; a.bold = bold; a.italic = italic; a.underline = underline; a.strike = strike; a.align = align
+        if a.kind != .pixelate { a.opacity = opacity }
         if a.kind == .stamp {
             let side = a.stampSide, center = CGPoint(x: a.frame.midX, y: a.frame.midY), changed = a.stamp != stamp || a.tilted != tilted
-            a.stamp = stamp; a.opacity = opacity; a.tilted = tilted
+            a.stamp = stamp; a.tilted = tilted
             if changed, side > 0 { a = a.stamped(at: center, side: side) } // un autre contenu a d'autres proportions
         }
         return a
@@ -159,6 +167,10 @@ final class AppModel: ObservableObject {
     private var committed = EditState()
     /// Renseignés par le canevas.
     var endTextEditing: () -> Void = {}
+    /// Change l'allure du texte en cours de saisie, sans la terminer. Renvoie le texte ainsi habillé.
+    var restyleWriting: (Style) -> Annotation? = { _ in nil }
+    /// Texte, bulle ou numéro en cours de saisie : les réglages le concernent.
+    @Published var writing: Annotation?
     var zoom: (ZoomAction) -> Void = { _ in }
     enum ZoomAction { case fit, actual, zoomIn, zoomOut }
 
@@ -212,6 +224,9 @@ final class AppModel: ObservableObject {
         for (a, d) in zip(list, how.moves(list.map(\.frame))) { update(a.moved(dx: d.dx, dy: d.dy)) }
         commit(how.minimum == 3 ? "Répartir" : "Aligner")
     }
+    /// Opacité commune des éléments choisis ; un floutage reste toujours opaque.
+    var groupOpacity: CGFloat { picked.first { $0.kind != .pixelate }?.opacity ?? 1 }
+    func setGroupOpacity(_ v: CGFloat) { for var a in picked where a.kind != .pixelate { a.opacity = v; update(a) } }
     func colorGroup(_ c: RGBA) {
         for var a in picked { a.color = c; update(a) }
         commit("Changer la couleur")
@@ -413,6 +428,11 @@ final class AppModel: ObservableObject {
         case .duplicate: duplicateSelection()
         case .front: reorder(front: true)
         case .back: reorder(front: false)
+        case .bold, .italic, .underline:
+            guard styledKind?.isWritten == true else { return false }
+            var s = style
+            switch c { case .bold: s.bold.toggle(); case .italic: s.italic.toggle(); default: s.underline.toggle() }
+            setStyle(s)
         case .fit: zoom(.fit)
         case .actual: zoom(.actual)
         }
@@ -539,7 +559,7 @@ final class AppModel: ObservableObject {
     // MARK: Réglages
 
     /// Type auquel s'appliquent les réglages : l'élément sélectionné, sinon l'outil actif.
-    var styledKind: AnnotationKind? { selected?.kind ?? toolKind }
+    var styledKind: AnnotationKind? { writing?.kind ?? selected?.kind ?? toolKind }
 
     /// Ce que l'outil actif dessine.
     var toolKind: AnnotationKind? { tool == .shape ? shape : AnnotationKind(rawValue: tool.rawValue) }
@@ -597,6 +617,15 @@ final class AppModel: ObservableObject {
         commit("Placer dans un coin")
     }
 
+    static let textSizes: [CGFloat] = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96, 120, 144]
+    /// Taille suivante ou précédente dans la liste.
+    func stepTextSize(up: Bool) {
+        var s = style
+        guard let n = up ? Self.textSizes.first(where: { $0 > s.fontSize }) : Self.textSizes.last(where: { $0 < s.fontSize }) else { return }
+        s.fontSize = n
+        setStyle(s)
+    }
+
     /// Retire tous les points de courbure de la flèche choisie.
     func straighten() {
         guard var a = selected, !a.via.isEmpty else { return }
@@ -626,16 +655,17 @@ final class AppModel: ObservableObject {
     func style(for kind: AnnotationKind) -> Style { styles[kind.styleKey] ?? Style() }
 
     var style: Style {
-        if let a = selected { return Style(a) }
+        if let a = writing ?? selected { return Style(a) }
         return styledKind.map(style(for:)) ?? Style()
     }
 
     /// `final` à faux pendant qu'un curseur glisse : une seule étape d'annulation à la fin.
     func setStyle(_ s: Style, final: Bool = true) {
-        endTextEditing()
         guard let kind = styledKind else { return }
         if s.fontSize != style.fontSize { sizeChosen.insert(kind) }
         styles[kind.styleKey] = s
+        // Pendant la saisie, on continue d'écrire : le tout ne fera qu'une étape d'annulation.
+        if writing != nil { writing = restyleWriting(s); return }
         if let a = selected {
             update(s.applied(to: a))
             if final { commit("Modifier le style") }
@@ -675,9 +705,9 @@ final class AppModel: ObservableObject {
 
     /// Applique un style rapide, forme comprise, à l'outil et à l'élément choisi. Une seule étape d'annulation.
     func apply(_ q: QuickStyle) {
-        endTextEditing()
         guard let kind = styledKind, kind.styleKey == q.kind.styleKey else { return }
         let s = q.applied(to: style)
+        if writing != nil { setStyle(s); return }
         if q.kind.isShape { shape = q.kind }
         styles[q.kind.styleKey] = s
         if var a = selected {

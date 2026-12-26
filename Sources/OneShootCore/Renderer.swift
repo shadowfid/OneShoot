@@ -63,6 +63,17 @@ public enum Renderer {
     }
 
     public static func draw(_ a: Annotation, in ctx: CGContext) {
+        guard a.opacity < 1, a.kind != .pixelate else { return drawSolid(a, in: ctx) }
+        // D'un seul bloc : sinon le fond se verrait à travers les lettres, ou le trait à travers la pointe.
+        ctx.saveGState()
+        ctx.setAlpha(max(0, a.opacity))
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        drawSolid(a, in: ctx)
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
+
+    private static func drawSolid(_ a: Annotation, in ctx: CGContext) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         switch a.kind {
@@ -110,6 +121,7 @@ public enum Renderer {
     }
 
     private static func drawText(_ a: Annotation, at p: CGPoint, _ ctx: CGContext) {
+        let room = CGSize(width: a.isShifted || a.kind.isWritten && a.textWidth != nil ? a.textSize.width : 100_000, height: 100_000)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         if a.kind == .text, a.look == .halo {
@@ -117,10 +129,9 @@ public enum Renderer {
             let edge = NSMutableAttributedString(attributedString: a.attributedText)
             edge.addAttributes([.strokeWidth: 22, .strokeColor: a.color.readableInk.nsColor], range: NSRange(location: 0, length: edge.length))
             ctx.setLineJoin(.round)
-            edge.draw(with: CGRect(origin: p, size: CGSize(width: 100_000, height: 100_000)), options: [.usesLineFragmentOrigin])
+            edge.draw(with: CGRect(origin: p, size: room), options: [.usesLineFragmentOrigin])
         }
-        a.attributedText.draw(with: CGRect(origin: p, size: CGSize(width: a.kind == .callout ? a.textSize.width : 100_000, height: 100_000)),
-                              options: [.usesLineFragmentOrigin])
+        a.attributedText.draw(with: CGRect(origin: p, size: room), options: [.usesLineFragmentOrigin])
         NSGraphicsContext.restoreGraphicsState()
     }
 

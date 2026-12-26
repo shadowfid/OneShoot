@@ -642,3 +642,62 @@ private func logoData() throws -> Data {
     try FileManager.default.removeItem(at: store.logos()[0].url)
     #expect(store.logos().isEmpty)
 }
+
+private func text(_ s: String, _ size: CGFloat = 20) -> Annotation {
+    Annotation(kind: .text, start: CGPoint(x: 20, y: 20), end: .zero, color: .red, text: s, fontSize: size)
+}
+
+@Test func lettersTakeTheChosenLook() throws {
+    var a = text("Abc")
+    #expect(a.font == FontStyle.system.font(20)) // l'allure des captures déjà faites ne change pas
+    a.bold = false
+    #expect(a.font == NSFont.systemFont(ofSize: 20, weight: .regular))
+    for style in FontStyle.allCases { // italique, vrai ou penché au dessin, pour chaque police
+        a.fontStyle = style; a.italic = true
+        let at = a.textAttributes
+        #expect((at[.font] as? NSFont)?.fontDescriptor.symbolicTraits.contains(.italic) == true || at[.obliqueness] != nil, "\(style)")
+    }
+    a.fontStyle = .system
+    a.family = "Georgia"; a.bold = true
+    #expect(a.font.familyName == "Georgia" && a.font.fontDescriptor.symbolicTraits.isSuperset(of: [.bold, .italic]))
+    a.bold = false; a.italic = false
+    #expect(a.font.familyName == "Georgia" && a.font.fontDescriptor.symbolicTraits.isDisjoint(with: [.bold, .italic]))
+    a.family = "Police Inconnue 42"
+    #expect(a.font == NSFont.systemFont(ofSize: 20, weight: .regular))
+    a.underline = true; a.strike = true; a.align = .right
+    #expect(a.textAttributes[.underlineStyle] != nil && a.textAttributes[.strikethroughStyle] != nil)
+    #expect(try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(a)) == a)
+}
+
+@Test func textFillsTheChosenArea() throws {
+    let long = text("Un texte assez long pour passer à la ligne plusieurs fois")
+    var a = long
+    a.textWidth = 120; a.textHeight = 200
+    #expect(a.frame == CGRect(x: 20, y: 20, width: 136, height: 208))
+    a.textHeight = nil
+    #expect(a.frame.width == 136 && a.frame.height > long.frame.height * 3)
+    // Tiré par la gauche, le bord droit reste ; plus bas que son texte, il reprend sa hauteur.
+    let b = a.resized(Grip(-1, 1), to: CGPoint(x: 0, y: 21))
+    #expect(b.frame.minX == 0 && b.frame.maxX == a.frame.maxX && b.frame.minY == 20 && b.textHeight == nil)
+    // Aligné à droite, le texte touche le bord droit de sa zone et pas le gauche.
+    var r = text("Fin")
+    r.look = .plain; r.textWidth = 150
+    for (align, side) in [(TextAlign.left, 0), (.right, 1)] {
+        r.align = align
+        let i = try #require(Renderer.render(image: plain(200, 80), scale: 1, state: EditState(annotations: [r])))
+        let halves = [28..<103, 103..<178].map { xs in xs.reduce(0) { n, x in n + (20..<60).filter { isRed(pixel(i, x, $0)) }.count } }
+        #expect(halves[side] > 20 && halves[1 - side] == 0, "\(align) \(halves)")
+    }
+}
+
+@Test func opacityLightensEverythingButBlurs() throws {
+    var shape = Annotation(kind: .rectangle, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 90, y: 90), color: .black, filled: true)
+    func shown(_ a: Annotation) throws -> Int { pixel(try #require(Renderer.render(image: plain(100, 100), scale: 1, state: EditState(annotations: [a]))), 50, 50)[0] }
+    let back = pixel(plain(100, 100), 50, 50)[0], solid = try shown(shape)
+    shape.opacity = 0.5
+    #expect(abs(try shown(shape) - (back + solid) / 2) < 6)
+    // Un cache reste entier : le rendre transparent montrerait ce qu'il cache.
+    var hide = Annotation(kind: .pixelate, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 90, y: 90), color: .black)
+    hide.blur = .solid; hide.opacity = 0.2
+    #expect(try shown(hide) == solid)
+}

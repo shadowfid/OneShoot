@@ -36,14 +36,26 @@ quit_app() {
   exit 1
 }
 
+# Copiée et contrôlée à côté, puis mise en place d'un coup : macOS ne voit jamais une app à moitié copiée.
+NEXT="$DEST/.OneShoot-nouvelle.app"
+rm -rf "$NEXT"
+ditto "$STAGE/OneShoot.app" "$NEXT"
+codesign --verify --strict "$NEXT"
 quit_app
 rm -rf "$APP"
-ditto "$STAGE/OneShoot.app" "$APP"
+mv "$NEXT" "$APP"
 rm -rf "$STAGE"
 echo "OneShoot est installée : $APP"
 if [[ -z "${ONESHOOT_DEST:-}" ]]; then
   # Une seule copie par Mac : deux apps du même nom se confondent à l'ouverture.
   quit_app
   rm -rf dist/OneShoot.app
-  open "$APP"
+  # Ouverte trop vite après le remplacement, l'app est parfois refusée par macOS : on attend, et on réessaie.
+  for i in {1..4}; do
+    sleep 1.5
+    open "$APP" 2>/dev/null || true
+    sleep 1.5
+    pgrep -x OneShoot >/dev/null && exit 0
+  done
+  echo "OneShoot est installée, mais macOS ne l'a pas ouverte. Ouvrez-la depuis le dossier Applications."
 fi

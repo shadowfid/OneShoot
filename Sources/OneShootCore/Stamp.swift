@@ -101,10 +101,6 @@ extension Annotation {
         guard let stamp, f.width > 0.5, f.height > 0.5 else { return }
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        // D'un seul bloc : sinon le fond se verrait à travers les lettres.
-        ctx.setAlpha(opacity)
-        ctx.beginTransparencyLayer(in: f.insetBy(dx: -2, dy: -2), auxiliaryInfo: nil)
-        defer { ctx.endTransparencyLayer() }
         switch stamp {
         case .picture(let d):
             guard let i = Pictures.shared.image(d) else { return }
