@@ -12,6 +12,8 @@ public struct CaptureRecord: Codable, Identifiable, Equatable, Sendable {
     public var state: EditState
     /// Absent des captures plus anciennes, et de celles qui ne sont pas favorites.
     public var favorite: Bool?
+    /// Texte de l'étape, quand la capture sert dans un guide.
+    public var note: String?
     public var isFavorite: Bool { favorite == true }
 
     public var size: CGSize { CGSize(width: CGFloat(pixelWidth) / scale, height: CGFloat(pixelHeight) / scale) }
@@ -54,9 +56,9 @@ public struct CaptureStore: Sendable {
         }.sorted { $0.createdAt > $1.createdAt }
     }
 
-    public func add(image: CGImage, scale: CGFloat, title: String, date: Date = Date()) throws -> CaptureRecord {
+    public func add(image: CGImage, scale: CGFloat, title: String, date: Date = Date(), annotations: [Annotation] = []) throws -> CaptureRecord {
         let rec = CaptureRecord(id: UUID(), title: title, createdAt: date, pixelWidth: image.width,
-                                pixelHeight: image.height, scale: scale, state: EditState())
+                                pixelHeight: image.height, scale: scale, state: EditState(annotations: annotations))
         guard let png = Renderer.pngData(image, scale: scale) else { throw StoreError.encoding }
         try FileManager.default.createDirectory(at: folder(rec.id), withIntermediateDirectories: true)
         try png.write(to: originalURL(rec.id), options: .atomic)

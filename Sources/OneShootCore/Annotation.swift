@@ -35,7 +35,11 @@ public enum AnnotationKind: String, Codable, Sendable {
 public enum CalloutStyle: String, Codable, CaseIterable, Sendable { case bubble, outline, leader, thought }
 
 /// Façon de cacher une zone.
-public enum BlurMode: String, Codable, CaseIterable, Sendable { case mosaic, soft, solid }
+public enum BlurMode: String, Codable, CaseIterable, Sendable {
+    case mosaic, soft, solid
+    /// Assombrit sans cacher : sert à attirer l'œil sur une zone.
+    case shade
+}
 
 /// Une annotation posée sur une capture. Les coordonnées sont en points,
 /// origine en haut à gauche de l'image d'origine (jamais de la version recadrée).
@@ -330,6 +334,7 @@ public struct EditState: Codable, Equatable, Sendable {
     public var crop: CGRect?
     /// Couleur de la feuille autour de l'image ; blanche si elle n'est pas choisie.
     public var paper: RGBA?
+    public var backdrop: Backdrop?
     public init(annotations: [Annotation] = [], crop: CGRect? = nil) {
         self.annotations = annotations; self.crop = crop
     }

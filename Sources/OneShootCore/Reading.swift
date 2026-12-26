@@ -22,10 +22,11 @@ public struct Reading: Codable, Equatable, Sendable {
 
     /// Texte visible : dans la feuille, et pas sous un floutage.
     public func visibleText(_ state: EditState) -> String {
-        let blurs = state.annotations.filter { $0.kind == .pixelate }
+        let blurs = state.annotations.filter { $0.kind == .pixelate && $0.blur != .shade }, around = blurs.filter(\.outside)
         return lines.filter { l in
             let c = CGPoint(x: l.box.midX, y: l.box.midY)
-            return state.crop?.contains(c) != false && !blurs.contains { $0.blurArea.contains(c) != $0.outside }
+            return state.crop?.contains(c) != false && !blurs.contains { !$0.outside && $0.blurArea.contains(c) }
+                && (around.isEmpty || around.contains { $0.blurArea.contains(c) })
         }.map(\.text).joined(separator: "\n")
     }
 

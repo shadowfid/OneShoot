@@ -41,7 +41,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// Partie visible : la feuille, ou tout l'espace autour pendant qu'on la règle.
-    var visible: CGRect { model.tool == .crop ? model.workspace : model.sheet }
+    var visible: CGRect { model.tool == .crop ? model.workspace : model.outer }
     private var mag: CGFloat { max(0.05, enclosingScrollView?.magnification ?? 1) }
 
     func refresh() {
@@ -82,8 +82,11 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .create(let a), .place(let a), .callout(let a): shown.append(a)
         default: break
         }
-        Renderer.drawPaper(model.state.paper, sheet: model.tool == .crop ? model.pendingCrop ?? model.sheet : model.sheet, size: model.fullRect.size, in: ctx)
-        Renderer.draw(image: image, size: model.fullRect.size, annotations: shown, in: ctx)
+        var state = model.state
+        state.annotations = shown
+        if model.tool == .crop { state.crop = nil; state.backdrop = nil } // le fond revient une fois la feuille réglée
+        if model.tool == .crop { Renderer.drawPaper(state.paper, sheet: model.pendingCrop ?? model.sheet, size: model.fullRect.size, in: ctx) }
+        Renderer.drawSheet(image: image, size: model.fullRect.size, state: state, in: ctx)
         // Pendant la saisie, le champ transparent est posé sur la bulle dessinée sans son texte.
         if let a = written {
             if a.kind == .callout { Renderer.drawCallout(a, ctx) }
@@ -243,8 +246,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         var a = fresh(.callout, at: p, text: "Texte")
         if !model.sizeChosen.contains(.callout) { a.fontSize = max(a.fontSize, min(48, (16 / mag).rounded())) }
         let pad = CGSize(width: a.padding.width * 2, height: a.padding.height * 2)
-        a.textWidth = max(a.fontSize * 3, min(max(a.fontSize * 14, 224 / mag), visible.width / 2 - pad.width))
-        a.textHeight = max(a.fontSize * 1.3, min(max(a.fontSize * 5, 80 / mag), visible.height / 3 - pad.height))
+        a.textWidth = max(a.fontSize * 3, min(max(a.fontSize * 14, 224 / mag), model.sheet.width / 2 - pad.width))
+        a.textHeight = max(a.fontSize * 1.3, min(max(a.fontSize * 5, 80 / mag), model.sheet.height / 3 - pad.height))
         return a
     }
 
@@ -390,7 +393,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private var written: Annotation? {
         guard let tv = editor, var a = editing else { return nil }
         a.text = tv.string.isEmpty || tv.string.hasSuffix("\n") ? tv.string + " " : tv.string
-        return placedByHand ? a : a.settled(in: visible)
+        return placedByHand ? a : a.settled(in: model.sheet)
     }
 
     private func sizeEditor() {
@@ -435,7 +438,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             a.text = Int(a.text).flatMap { $0 > 0 ? String($0) : nil } ?? old
             if a.text != old { model.lastNumber = a.id }
         }
-        if !placedByHand { a = a.settled(in: visible) }
+        if !placedByHand { a = a.settled(in: model.sheet) }
         tv.delegate = nil
         tv.removeFromSuperview()
         textUndo.removeAllActions()

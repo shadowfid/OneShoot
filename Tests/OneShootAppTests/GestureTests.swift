@@ -397,6 +397,52 @@ struct GestureTests {
         #expect(e.model.store.load().allSatisfy { !$0.isFavorite })
     }
 
+    @Test func backdropKeepsDrawingAccurate() throws {
+        let e = try Editor()
+        e.step { e.model.setBackdrop(Backdrop(tint: .navy, margin: 40)) }
+        #expect(e.canvas.frame.size == CGSize(width: 480, height: 380))
+        // Le canevas commence dans la marge : le tracé doit tomber au même endroit de l'image.
+        e.step { e.driver.drag(CGPoint(x: 90, y: 80), CGPoint(x: 190, y: 160)) }
+        #expect(e.model.state.annotations.first?.frame == CGRect(x: 50, y: 40, width: 100, height: 80))
+        e.model.pick(.crop); e.canvas.refresh()
+        #expect(e.canvas.visible == e.model.workspace)
+        e.model.cancelCrop(); e.canvas.refresh()
+        #expect(e.model.state.backdrop?.margin == 40)
+        e.model.undo.undo(); e.model.undo.undo(); e.canvas.refresh()
+        #expect(e.model.state.backdrop == nil && e.canvas.frame.size == CGSize(width: 400, height: 300))
+    }
+
+    @Test func spotlightModeTurnsAround() throws {
+        let e = try Editor()
+        e.model.pick(.pixelate)
+        e.model.setBlur(.shade)
+        #expect(e.model.style.outside)
+        // Une ombre ne protège rien : le floutage des données prend alors le cache.
+        e.step { e.model.addBlurs([CGRect(x: 10, y: 10, width: 50, height: 20)]) }
+        #expect(e.model.state.annotations.first?.blur == .solid && e.model.state.annotations.first?.outside == false)
+        e.model.setBlur(.soft)
+        #expect(!e.model.style.outside)
+    }
+
+    @Test func severalCapturesMakeAMontageAndAGuide() throws {
+        let e = try Editor()
+        e.model.add(image: blank(600, 600), scale: 2, title: "Deux")
+        let ids = Set(e.model.captures.map(\.id)), order = e.model.inOrder(ids)
+        #expect(order.compactMap { id in e.model.captures.first { $0.id == id }?.title } == ["Essai", "Deux"])
+        e.model.setNote(order[0], "  Ouvrez la page.  ")
+        #expect(e.model.store.load().first { $0.id == order[0] }?.note == "Ouvrez la page.")
+        #expect(e.model.captures.filter { e.model.matches($0, "ouvrez") }.count == 1)
+        let pdf = try #require(e.model.guide(title: "", steps: order.map { ($0, "Étape") }))
+        #expect(pdf.starts(with: Data("%PDF".utf8)))
+        #expect(e.model.guide(title: "", steps: [(UUID(), "")]) == nil)
+
+        e.model.compare(ids)
+        #expect(e.model.captures.count == 3 && e.model.record?.title == "Avant / après")
+        #expect(e.model.state.annotations.map(\.text) == ["Avant", "Après"])
+        e.model.compare([order[0]]) // il en faut deux
+        #expect(e.model.captures.count == 3)
+    }
+
     @Test func optionsAreRemembered() throws {
         let (d, clean) = try freshDefaults(); defer { clean() }
         let e = try Editor()
@@ -841,6 +887,26 @@ struct SelectionTests {
             model.pick(.crop); model.extend(.right); model.extend(.bottom)
             try await shoot("feuille", RootView(model: model) { _ in }, size)
             model.cancelCrop()
+            // Projecteur sur fond marine, sans rien enregistrer dans la bibliothèque d'essai.
+            var spot = Annotation(kind: .pixelate, start: CGPoint(x: 130, y: 20), end: CGPoint(x: 330, y: 190))
+            spot.blur = .shade; spot.outside = true
+            let kept = model.state
+            model.state.annotations.append(spot)
+            model.state.backdrop = Backdrop()
+            try await shoot("fond", RootView(model: model) { _ in }, size)
+            model.pick(.pixelate); model.setBlur(.shade)
+            try await shoot("ombre", RootView(model: model) { _ in }, size)
+            model.setBlur(.mosaic); model.state = kept
         }
+        let all = model.inOrder(Set(model.captures.map(\.id)))
+        try await shoot("choix", LibraryView(model: model, capture: { _ in }, picked: Set(all.prefix(2))).background(Color.white), CGSize(width: 990, height: 600))
+        try await shoot("guide", GuideSheet(model: model, steps: all) {}, CGSize(width: 640, height: 560))
+        let texts = ["Ouvrez l’onglet Éditeur, puis choisissez un outil dans la barre.", "Placez une bulle à côté du montant à vérifier.", "Contrôlez que les données sensibles sont bien cachées."]
+        let logoFile = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources/olorun-logo.png")
+        let logo = try #require(NSImage(contentsOf: logoFile)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let steps = zip(all, texts).compactMap { id, t in
+            model.captures.first { $0.id == id }.flatMap { r in model.store.rendered(r).flatMap { Guide.Step(image: $0, scale: r.scale, text: t) } }
+        }
+        try #require(Guide.pdf(title: "Annoter une capture", steps: steps, logo: logo)).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("guide.pdf"))
     }
 }

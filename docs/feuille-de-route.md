@@ -12,12 +12,13 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.4** Recherche dans le texte des images, copie de ce texte, floutage en un clic des e-mails, téléphones, IBAN et numéros de carte, favoris. Tout est lu sur le Mac.
 
-## 0.5 Présenter
+**0.5** Projecteur, fond avec marge et ombre, montage avant / après, guide pas à pas en PDF.
 
-- Projecteur : assombrir tout sauf la zone importante (G)
-- Fond, marge et ombre autour de l'image (G)
-- Guide en PDF à partir de plusieurs captures (G)
-- Deux captures côte à côte, avant et après (G)
+## 0.6 Viser plus facilement
+
+- Mire plus grande, au choix entre plusieurs modèles, tailles et couleurs
+- Loupe plus grande
+- Réglage au pixel près avec les flèches du clavier
 
 ## Ensuite
 

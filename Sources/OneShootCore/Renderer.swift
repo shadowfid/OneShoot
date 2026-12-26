@@ -24,7 +24,9 @@ public enum Renderer {
     public static func render(image: CGImage, scale: CGFloat, state: EditState) -> CGImage? {
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         var px = full
-        if let c = state.crop {
+        let points = CGSize(width: full.width / scale, height: full.height / scale)
+        if state.crop != nil || state.backdrop != nil {
+            let c = state.outer(points)
             px = CGRect(x: c.minX * scale, y: c.minY * scale, width: c.width * scale, height: c.height * scale)
                 .integral
         }
@@ -38,9 +40,7 @@ public enum Renderer {
         ctx.scaleBy(x: 1, y: -1)
         ctx.translateBy(x: -px.minX, y: -px.minY)
         ctx.scaleBy(x: scale, y: scale)
-        if let c = state.crop { drawPaper(state.paper, sheet: c, size: CGSize(width: full.width / scale, height: full.height / scale), in: ctx) }
-        draw(image: image, size: CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale),
-             annotations: state.annotations, in: ctx)
+        drawSheet(image: image, size: points, state: state, in: ctx)
         return ctx.makeImage()
     }
 
@@ -183,6 +183,11 @@ public enum Renderer {
     static func blockSize(_ strength: CGFloat) -> CGFloat { 12 + max(0, min(1, strength)) * 28 }
 
     static func drawBlurs(_ list: [Annotation], image: CGImage, size: CGSize, ctx: CGContext) {
+        // Les ombres en dernier, et à part : un projecteur ne doit jamais remettre au jour ce qui est caché.
+        for part in [list.filter { $0.blur != .shade }, list.filter { $0.blur == .shade }] { drawLayer(part, image: image, size: size, ctx: ctx) }
+    }
+
+    private static func drawLayer(_ list: [Annotation], image: CGImage, size: CGSize, ctx: CGContext) {
         let full = CGRect(origin: .zero, size: size)
         // Plusieurs flous « autour » : chaque zone reste nette, et le dernier réglage s'applique au reste.
         let around = list.filter(\.outside)
@@ -201,8 +206,8 @@ public enum Renderer {
         defer { ctx.restoreGState() }
         ctx.addPath(clip)
         ctx.clip()
-        if a.blur == .solid {
-            ctx.setFillColor(a.color.cgColor())
+        if a.blur == .solid || a.blur == .shade {
+            ctx.setFillColor(a.blur == .solid ? a.color.cgColor() : CGColor(gray: 0, alpha: 0.35 + 0.5 * max(0, min(1, a.strength))))
             ctx.fill(rect)
             return
         }

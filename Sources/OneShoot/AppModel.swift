@@ -131,17 +131,19 @@ final class AppModel: ObservableObject {
     var scale: CGFloat { record?.scale ?? 2 }
     /// Partie visible hors réglage : l'image, recadrée ou agrandie.
     var sheet: CGRect { state.crop ?? fullRect }
+    /// Ce qui est exporté : la feuille et la marge de son fond.
+    var outer: CGRect { state.outer(fullRect.size) }
     var fullRect: CGRect { CGRect(origin: .zero, size: record?.size ?? .zero) }
     var selected: Annotation? { state.annotations.first { $0.id == selection } }
 
     // MARK: Bibliothèque
 
-    func add(image: CGImage, scale: CGFloat, title: String) {
+    func add(image: CGImage, scale: CGFloat, title: String, annotations: [Annotation] = []) {
         do {
-            let rec = try store.add(image: image, scale: scale, title: title)
+            let rec = try store.add(image: image, scale: scale, title: title, annotations: annotations)
             captures.insert(rec, at: 0)
             open(rec.id)
-            if autoCopy { copy() }
+            if autoCopy, annotations.isEmpty { copy() } // un montage n'est pas une nouvelle prise
             readTexts()
         } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
     }
@@ -211,7 +213,7 @@ final class AppModel: ObservableObject {
     func finishReading() async { await readingTask?.value }
 
     func matches(_ rec: CaptureRecord, _ q: String) -> Bool {
-        rec.title.localizedStandardContains(q) || texts[rec.id]?.localizedStandardContains(q) == true
+        rec.title.localizedStandardContains(q) || texts[rec.id]?.localizedStandardContains(q) == true || rec.note?.localizedStandardContains(q) == true
     }
 
     private func withReading(_ id: UUID?, _ use: @escaping (Reading, CaptureRecord) -> Void) {
@@ -249,7 +251,7 @@ final class AppModel: ObservableObject {
     }
 
     func addBlurs(_ boxes: [CGRect]) {
-        let blurs = state.annotations.filter { $0.kind == .pixelate && !$0.outside }
+        let blurs = state.annotations.filter { $0.kind == .pixelate && !$0.outside && $0.blur != .shade }
         let new = boxes.filter { b in !blurs.contains { $0.frame.contains(b.insetBy(dx: 2, dy: 2)) } }
         guard !new.isEmpty else {
             notice = boxes.isEmpty ? "Aucun e-mail, téléphone, IBAN ou numéro de carte n’a été trouvé. Regardez tout de même l’image avant de l’envoyer."
@@ -258,6 +260,7 @@ final class AppModel: ObservableObject {
         }
         var s = style(for: .pixelate)
         s.area = .rectangle; s.outside = false
+        if s.blur == .shade { s.blur = .solid } // une ombre ne cache rien
         state.annotations += new.map { s.applied(to: Annotation(kind: .pixelate, start: $0.origin, end: CGPoint(x: $0.maxX, y: $0.maxY))) }
         selection = nil
         commit("Flouter les données")
@@ -358,6 +361,20 @@ final class AppModel: ObservableObject {
         state.paper = committed.paper
         pendingCrop = sheet
         pick(.select)
+    }
+
+    func setBackdrop(_ b: Backdrop?, final: Bool = true) {
+        endTextEditing()
+        state.backdrop = b
+        if final { commit("Changer le fond") }
+    }
+
+    /// Le projecteur assombrit autour de la zone tracée ; les autres modes cachent la zone elle-même.
+    func setBlur(_ m: BlurMode) {
+        var s = style
+        if (m == .shade) != (s.blur == .shade) { s.outside = m == .shade }
+        s.blur = m
+        setStyle(s)
     }
 
     func setPaper(_ c: RGBA) { state.paper = c == .white ? nil : c }
@@ -519,6 +536,55 @@ final class AppModel: ObservableObject {
         } catch {
             self.error = "L’export a échoué. \(error.localizedDescription)"
         }
+    }
+
+    // MARK: Plusieurs captures
+
+    /// De la plus ancienne à la plus récente : l'ordre dans lequel elles ont été prises.
+    func inOrder(_ ids: Set<UUID>) -> [UUID] { captures.filter { ids.contains($0.id) }.reversed().map(\.id) }
+
+    func setNote(_ id: UUID, _ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let i = captures.firstIndex(where: { $0.id == id }), (captures[i].note ?? "") != t else { return }
+        captures[i].note = t.isEmpty ? nil : t
+        save(captures[i])
+    }
+
+    /// Crée une capture de plus ; les deux premières ne changent pas.
+    func compare(_ ids: Set<UUID>) {
+        let pair = inOrder(ids)
+        guard pair.count == 2, let (a, first) = rendered(pair[0]), let (b, second) = rendered(pair[1]) else { return }
+        guard let m = Montage.sideBySide((a, first.scale), (b, second.scale), titles: ("Avant", "Après")) else {
+            error = "Le montage n’a pas pu être créé."
+            return
+        }
+        add(image: m.image, scale: m.scale, title: "Avant / après", annotations: m.annotations)
+    }
+
+    func guide(title: String, steps: [(UUID, String)]) -> Data? {
+        var out: [Guide.Step] = []
+        for (id, text) in steps {
+            guard let (img, rec) = rendered(id), let s = Guide.Step(image: img, scale: rec.scale, text: text) else { return nil }
+            out.append(s)
+        }
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Guide.pdf(title: t.isEmpty ? "Guide" : t, steps: out, logo: Theme.logo?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    }
+
+    func exportGuide(title: String, steps: [(UUID, String)]) {
+        guard let data = guide(title: title, steps: steps) else {
+            error = error ?? "Le guide n’a pas pu être créé."
+            return
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        let name = title.components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: "-").trimmingCharacters(in: .whitespaces)
+        panel.nameFieldStringValue = "\(name.isEmpty ? "Guide" : String(name.prefix(80))).pdf"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch { self.error = "Le guide n’a pas pu être enregistré. \(error.localizedDescription)" }
     }
 
     func pin(_ id: UUID? = nil) {

@@ -1,4 +1,5 @@
 import ImageIO
+import PDFKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -156,7 +157,8 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
     #expect(a.resized(Grip(-1, 0), to: CGPoint(x: 5000, y: 0)).frame.width >= 48)
 }
 
-@Test(arguments: BlurMode.allCases) func blurCoversInsideOrAround(mode: BlurMode) throws {
+// « Ombre » n’en fait pas partie : elle assombrit sans rien cacher.
+@Test(arguments: [BlurMode.mosaic, .soft, .solid]) func blurCoversInsideOrAround(mode: BlurMode) throws {
     // Rayures verticales d'un pixel : le moindre détail conservé se voit.
     let w = 200, h = 200
     var px = [UInt32](repeating: 0xFFFF_FFFF, count: w * h)
@@ -250,4 +252,79 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
     blur.outside = true
     #expect(r.visibleText(EditState(annotations: [blur])) == "paul@exemple.fr")
     #expect(r.visibleText(EditState(crop: CGRect(x: 0, y: 0, width: 400, height: 80))) == "Bonjour Paul")
+}
+
+private func shade(_ img: CGImage, _ x: Int, _ y: Int) -> [Int] {
+    var p = [UInt8](repeating: 0, count: 4)
+    let ctx = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(img, in: CGRect(x: -x, y: y - img.height + 1, width: img.width, height: img.height))
+    return p.map(Int.init)
+}
+private func plain(_ w: Int, _ h: Int, _ c: RGBA = .white) -> CGImage {
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(c.cgColor()); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    return ctx.makeImage()!
+}
+
+@Test func spotlightDarkensAroundAndNeverUncovers() throws {
+    var spot = Annotation(kind: .pixelate, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 60, y: 60))
+    spot.blur = .shade; spot.outside = true
+    var hide = Annotation(kind: .pixelate, start: CGPoint(x: 30, y: 30), end: CGPoint(x: 50, y: 50), color: .red)
+    hide.blur = .solid
+    let out = try #require(Renderer.render(image: plain(100, 100), scale: 1, state: EditState(annotations: [hide, spot])))
+    #expect(shade(out, 25, 25)[0] == 255)                    // la zone garde ses couleurs
+    #expect((80...160).contains(shade(out, 5, 5)[0]))        // le reste est assombri, pas noir
+    #expect(shade(out, 40, 40)[1] < 80)                      // ce qui est caché le reste
+    // Un flou « autour » reste entier sous un projecteur posé après lui.
+    var around = Annotation(kind: .pixelate, start: CGPoint(x: 60, y: 60), end: CGPoint(x: 90, y: 90), color: .red)
+    around.blur = .solid; around.outside = true
+    let both = try #require(Renderer.render(image: plain(100, 100), scale: 1, state: EditState(annotations: [around, spot])))
+    #expect(shade(both, 40, 40)[1] < 80)
+}
+
+@Test func backdropAddsAMarginAndKeepsTheImage() throws {
+    var s = EditState()
+    s.backdrop = Backdrop(tint: .red, margin: 30)
+    let out = try #require(Renderer.render(image: plain(400, 200), scale: 2, state: s))
+    #expect(out.width == 520 && out.height == 320)
+    #expect(shade(out, 260, 160) == [255, 255, 255, 255])
+    let corner = shade(out, 2, 2)
+    #expect(corner[0] > 200 && corner[1] < 120 && corner[3] == 255)
+    // Avec un recadrage, la marge entoure la partie gardée.
+    s.crop = CGRect(x: 50, y: 20, width: 100, height: 50)
+    let cut = try #require(Renderer.render(image: plain(400, 200), scale: 2, state: s))
+    #expect(cut.width == 320 && cut.height == 220)
+    // Une capture d'avant cette version se relit sans fond.
+    #expect(try JSONDecoder().decode(EditState.self, from: Data(#"{"annotations":[]}"#.utf8)).backdrop == nil)
+    #expect(try JSONDecoder().decode(EditState.self, from: JSONEncoder().encode(s)) == s)
+}
+
+@Test func montageKeepsProportions() throws {
+    let m = try #require(Montage.sideBySide((plain(400, 200, .red), 2), (plain(300, 300, .blue), 1), titles: ("Avant", "Après")))
+    // Hauteur commune : 100 points, celle de la première image.
+    #expect(m.scale == 2 && m.image.width == 2 * (24 + 200 + 24 + 100 + 24) && m.image.height == 2 * (60 + 100 + 24))
+    #expect(m.annotations.map(\.text) == ["Avant", "Après"])
+    #expect(shade(m.image, 200, 200)[0] > 200 && shade(m.image, 600, 200)[2] > 200)
+}
+
+@Test func guideFlowsOverPages() throws {
+    let long = String(repeating: "Vérifiez chaque ligne avant de valider. ", count: 300)
+    let steps = ["Ouvrez le menu Factures.", "", long, "Cliquez sur Envoyer."].compactMap { Guide.Step(image: plain(1200, 800), scale: 2, text: $0) }
+    let data = try #require(Guide.pdf(title: "Envoyer une facture", steps: steps))
+    let doc = try #require(PDFDocument(data: data))
+    let text = try #require(doc.string)
+    #expect(doc.pageCount >= 3 && doc.page(at: 0)?.bounds(for: .mediaBox).size == CGSize(width: 595, height: 842))
+    #expect(text.contains("Envoyer une facture") && text.contains("Ouvrez le menu Factures.") && text.contains("Cliquez sur Envoyer."))
+    #expect(text.contains("Page 1 sur \(doc.pageCount)"))
+    #expect(Guide.pdf(title: "Vide", steps: []) == nil)
+}
+
+@Test func shadedTextIsStillCopied() {
+    var r = Reading()
+    r.lines = [.init(text: "haut", box: CGRect(x: 10, y: 10, width: 20, height: 10)), .init(text: "bas", box: CGRect(x: 10, y: 80, width: 20, height: 10))]
+    var a = Annotation(kind: .pixelate, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 50, y: 30)), b = Annotation(kind: .pixelate, start: CGPoint(x: 0, y: 70), end: CGPoint(x: 50, y: 100))
+    a.outside = true; b.outside = true
+    #expect(r.visibleText(EditState(annotations: [a, b])) == "haut\nbas") // les deux zones restent nettes
+    a.blur = .shade
+    #expect(r.visibleText(EditState(annotations: [a])) == "haut\nbas")
 }

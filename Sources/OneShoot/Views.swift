@@ -239,7 +239,7 @@ private struct EditorView: View {
             HStack(spacing: 0) {
                 Canvas(model: model)
                 Divider()
-                Properties(model: model).frame(width: 224)
+                Properties(model: model).frame(width: 244)
             }
             Divider()
             Tray(model: model)
@@ -319,13 +319,14 @@ private struct Properties: View {
                             .help(model.shortcuts.hint("Copier le texte lu dans l’image", .copyText))
                         Button("Agrandir la feuille…") { model.pick(.crop) }.buttonStyle(BoxButton())
                             .help(model.shortcuts.hint("Ajouter de la place autour de l’image, ou la recadrer", .tool(.crop)))
+                        backdrop
                     }
                 }
                 .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize).padding(.horizontal, -4)
             if let r = model.record {
-                let c = model.state.crop ?? model.fullRect
+                let c = model.outer
                 VStack(alignment: .leading, spacing: 3) {
                     Text(r.title).font(.system(size: 13, weight: .semibold)).lineLimit(3)
                     Text("\(Int((c.width * r.scale).rounded())) × \(Int((c.height * r.scale).rounded())) px").font(.system(size: 12)).foregroundStyle(Theme.slate)
@@ -345,6 +346,39 @@ private struct Properties: View {
     private var title: String {
         if let k = model.selected?.kind { return k.tool.label }
         return model.tool.label
+    }
+
+    /// Fond de présentation, avec une ombre et des coins arrondis.
+    private var backdrop: some View {
+        section("Fond autour de l’image") {
+            HStack(spacing: 5) {
+                swatch("Sans fond", model.state.backdrop == nil) { model.setBackdrop(nil) } fill: {
+                    Image(systemName: "nosign").font(.system(size: 15)).foregroundStyle(Theme.slate).frame(width: 26, height: 26)
+                }
+                ForEach(Backdrop.Tint.allCases, id: \.self) { t in
+                    let name = switch t { case .navy: "Marine"; case .red: "Rouge"; case .blue: "Bleu"; case .light: "Gris clair"; case .white: "Blanc" }
+                    let (a, b) = Backdrop(tint: t).colors
+                    swatch("Fond \(name.lowercased())", model.state.backdrop?.tint == t) {
+                        model.setBackdrop(Backdrop(tint: t, margin: model.state.backdrop?.margin ?? 48))
+                    } fill: {
+                        RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Color(nsColor: a.nsColor), Color(nsColor: b.nsColor)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 26, height: 26).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line))
+                    }
+                }
+            }
+            if let b = model.state.backdrop {
+                Text("Marge : \(Int(b.margin)) pt").font(.system(size: 12)).foregroundStyle(Theme.slate)
+                Slider(value: Binding(get: { b.margin }, set: { model.setBackdrop(Backdrop(tint: b.tint, margin: $0.rounded()), final: false) }), in: 16...160) {
+                    if !$0 { model.commit("Changer le fond") }
+                }
+                .accessibilityLabel("Marge du fond")
+            }
+        }
+    }
+
+    private func swatch(_ name: String, _ on: Bool, _ action: @escaping () -> Void, @ViewBuilder fill: () -> some View) -> some View {
+        Button(action: action) { fill().padding(2).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.navy : .clear, lineWidth: 2)) }
+            .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var crop: some View {
@@ -421,7 +455,13 @@ private struct Properties: View {
                     .help("Trouve et floute les e-mails, téléphones, IBAN et numéros de carte")
             }
             section("Mode") {
-                choice("Mode", \.blur, [(.mosaic, "Pavés"), (.soft, "Flou"), (.solid, "Cache")])
+                Picker("Mode", selection: Binding(get: { model.style.blur }, set: { model.setBlur($0) })) {
+                    Text("Pavés").tag(BlurMode.mosaic)
+                    Text("Flou").tag(BlurMode.soft)
+                    Text("Cache").tag(BlurMode.solid)
+                    Text("Ombre").tag(BlurMode.shade)
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
             }
             // Une zone déjà tracée au pinceau n'a pas d'autre forme possible, et inversement.
             if model.selected == nil {
@@ -436,7 +476,7 @@ private struct Properties: View {
                         .accessibilityLabel("Taille du pinceau")
                 }
             }
-            section("Zone à cacher") { choice("Zone à cacher", \.outside, [(false, "Dedans"), (true, "Autour")]) }
+            section(model.style.blur == .shade ? "Zone à assombrir" : "Zone à cacher") { choice("Zone concernée", \.outside, [(false, "Dedans"), (true, "Autour")]) }
             if model.style.blur == .solid { colors } else {
                 section("Force : \(Int((model.style.strength * 100).rounded())) %") {
                     Slider(value: Binding(get: { model.style.strength }, set: { var s = model.style; s.strength = $0; model.setStyle(s, final: false) }),
@@ -444,7 +484,8 @@ private struct Properties: View {
                         .accessibilityLabel("Force")
                 }
             }
-            Text(model.style.blur == .solid ? "Rien ne reste de la zone dans l’image copiée ou exportée. L’original reste dans la bibliothèque."
+            Text(model.style.blur == .shade ? "Attire l’œil sur une zone. Ce qui est assombri reste lisible : ce mode ne cache rien."
+                 : model.style.blur == .solid ? "Rien ne reste de la zone dans l’image copiée ou exportée. L’original reste dans la bibliothèque."
                  : "Pour un mot de passe ou un numéro, préférez « Cache » : lui ne laisse rien deviner.")
                 .font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
         } else {
@@ -631,13 +672,15 @@ private struct Tray: View {
 
 // MARK: - Bibliothèque
 
-private struct LibraryView: View {
+struct LibraryView: View {
     @ObservedObject var model: AppModel
     let capture: (CaptureMode) -> Void
     @ViewState private var search = ""
     @ViewState private var onlyFavorites = false
     /// Captures cochées, ou `nil` hors du mode sélection.
-    @ViewState private var picked: Set<UUID>?
+    @ViewState var picked: Set<UUID>?
+    @ViewState private var guide: GuideDraft?
+    private struct GuideDraft: Identifiable { let id = UUID(), steps: [UUID] }
 
     private var days: [(Date, [CaptureRecord])] {
         let q = search.trimmingCharacters(in: .whitespaces)
@@ -662,15 +705,24 @@ private struct LibraryView: View {
                         Button { onlyFavorites.toggle() } label: { Label("Favoris", systemImage: onlyFavorites ? "star.fill" : "star") }
                             .buttonStyle(BoxButton()).accessibilityAddTraits(onlyFavorites ? .isSelected : [])
                         Spacer()
-                        if let ids = picked {
-                            Text(ids.isEmpty ? "Cliquez sur les images à supprimer" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
-                                .font(.system(size: 13)).foregroundStyle(Theme.slate)
-                            Button { model.delete(ids); picked = nil } label: { Label("Mettre à la corbeille", systemImage: "trash") }
-                                .buttonStyle(BoxButton(filled: true)).disabled(ids.isEmpty)
-                            Button("Annuler") { picked = nil }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
-                        } else {
+                        if picked == nil {
                             Button { picked = [] } label: { Label("Sélectionner", systemImage: "checkmark.circle") }.buttonStyle(BoxButton())
                         }
+                    }
+                    if let ids = picked {
+                        HStack(spacing: 8) {
+                            Text(ids.isEmpty ? "Cliquez sur les images à choisir" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
+                                .font(.system(size: 13, weight: .semibold))
+                            Spacer()
+                            Button { guide = GuideDraft(steps: model.inOrder(ids)) } label: { Label("Guide PDF…", systemImage: "list.number") }
+                                .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Un guide pas à pas, une étape par image")
+                            Button { model.compare(ids); picked = nil } label: { Label("Avant / après", systemImage: "rectangle.split.2x1") }
+                                .buttonStyle(BoxButton()).disabled(ids.count != 2).help("Choisissez deux images : la plus ancienne devient « Avant »")
+                            Button { model.delete(ids); picked = nil } label: { Label("Corbeille", systemImage: "trash") }
+                                .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Mettre à la corbeille")
+                            Button("Annuler") { picked = nil }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
+                        }
+                        .padding(10).background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
                     }
                     if days.isEmpty {
                         Text(!search.isEmpty ? "Aucune capture ne correspond à « \(search) »." : "Aucun favori. Survolez une capture et cliquez sur l’étoile.").foregroundStyle(Theme.slate)
@@ -691,6 +743,7 @@ private struct LibraryView: View {
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .sheet(item: $guide) { d in GuideSheet(model: model, steps: d.steps) { guide = nil; picked = nil } }
         }
     }
 
@@ -786,7 +839,7 @@ private struct Cell: View {
     }
 }
 
-private struct Thumb: View {
+struct Thumb: View {
     let store: CaptureStore
     let rec: CaptureRecord
     @ViewState private var image: CGImage?
