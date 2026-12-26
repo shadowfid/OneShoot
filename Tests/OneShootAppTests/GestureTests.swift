@@ -982,6 +982,56 @@ struct GestureTests {
         #expect(gone.count == 1)
     }
 
+    @Test func styleGoesFromOneItemToOthers() throws {
+        let e = try Editor(), m = e.model
+        func item(_ k: AnnotationKind, _ x: CGFloat) -> Annotation { Annotation(kind: k, start: CGPoint(x: x, y: 20), end: CGPoint(x: x + 40, y: 60), text: k.isWritten ? "Mot" : "") }
+        var model = item(.rectangle, 10), stamp = item(.stamp, 210), brush = item(.pixelate, 260)
+        model.color = .blue; model.lineWidth = 9; model.dashed = true; model.opacity = 0.5
+        stamp.stamp = .words("Urgent"); brush.points = [brush.start, brush.end]; brush.lineWidth = 32
+        let other = item(.ellipse, 60), arrow = item(.arrow, 110), text = item(.text, 160)
+        e.step { m.state.annotations = [model, other, arrow, text, stamp, brush]; m.commit("Essai") }
+        #expect(!m.canPasteStyle && !m.perform(.pasteStyle))
+        e.step { m.selection = model.id; #expect(m.perform(.copyStyle)) }
+        e.step { m.selection = other.id; #expect(m.perform(.pasteStyle)) }
+        let a = m.state.annotations
+        #expect(a[1].kind == .ellipse && Style(a[1]) == Style(model) && a[1].frame == other.frame)
+        e.step { m.choose([arrow.id, text.id, stamp.id, brush.id]); m.pasteStyle() }
+        let b = m.state.annotations
+        #expect(b.dropFirst().allSatisfy { $0.color == .blue })
+        #expect(b[2].lineWidth == 9 && b[2].opacity == 0.5 && b[2].arrow == arrow.arrow)
+        #expect(b[3].fontSize == text.fontSize && b[3].text == "Mot")
+        #expect(b[4].stamp == .words("Urgent"))
+        #expect(b[5].points == brush.points && b[5].lineWidth == 32 && b[5].opacity == 1) // un floutage reste opaque
+        m.undo.undo()
+        #expect(m.state.annotations == a)
+        // Entre deux tampons, les mots restent.
+        var second = item(.stamp, 10)
+        second.stamp = .words("Payé"); second.color = .green
+        #expect(Style(second).pasted(on: stamp, from: .stamp).stamp == .words("Urgent") && Style(second).pasted(on: stamp, from: .stamp).color == .green)
+    }
+
+    @Test func pointerIsAnItemOfTheCapture() throws {
+        let p = try #require(Pointer.now())
+        #expect(p.frame.width > 4 && p.frame.height > 4 && NSImage(data: p.png) != nil)
+        // Image prise en (1000, 200) sur le bureau : le pointeur s'y retrouve à sa place, ou pas du tout.
+        let q = Pointer(png: p.png, frame: CGRect(x: 1030, y: 240, width: 17, height: 23))
+        let a = try #require(q.annotation(in: CGRect(x: 1000, y: 200, width: 200, height: 100)))
+        #expect(a.frame == CGRect(x: 30, y: 40, width: 17, height: 23) && a.kind == .stamp)
+        #expect(q.annotation(in: CGRect(x: 0, y: 0, width: 500, height: 500)) == nil)
+
+        let e = try Editor(), m = e.model
+        #expect(!m.showPointer) // éteint au départ
+        m.autoCopy = true
+        testBoard.clearContents()
+        m.add(image: blank(200, 100), scale: 1, title: "Zone", pointer: a)
+        #expect(m.state.annotations.count == 1 && testBoard.canReadObject(forClasses: [NSImage.self])) // copiée comme toute prise
+        e.canvas.refresh()
+        e.step { m.pick(.select); e.driver.drag(CGPoint(x: 38, y: 50), CGPoint(x: 98, y: 60)) }
+        #expect(m.state.annotations[0].start.x > 80)
+        e.step { m.deleteSelection() }
+        #expect(m.state.annotations.isEmpty)
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -1481,7 +1531,7 @@ struct SelectionTests {
         if let first = model.captures.first, !first.isFavorite { model.toggleFavorite(first.id) }
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
-        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 520))
+        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 560))
         try await shoot("mire", CaptureOptions(model: model, keys: model.shortcuts, page: .reticle) { _ in }.background(Color.white), CGSize(width: 320, height: 580))
         // L'écran de capture avec chaque mire, sur une image réelle agrandie à la taille de l'écran.
         if let screen = NSScreen.screens.first, let rec = model.captures.first, let img = model.store.original(rec.id) {
@@ -1568,6 +1618,7 @@ struct SelectionTests {
             var square = glass; square.id = UUID(); square.start = CGPoint(x: 250, y: 260); square.end = CGPoint(x: 210, y: 92); square.rounded = true; square.zoom = 3; square.color = .blue; square.loupeSide = 170
             model.state.annotations = [pen, under, glass, square]
             model.pick(.select); model.selection = glass.id
+            model.copyStyle()
             try await shoot("loupe-choisie", RootView(model: model) { _ in }, CGSize(width: 990, height: 900))
             model.pick(.pen)
             try await shoot("crayon", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))

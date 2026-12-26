@@ -43,6 +43,8 @@ enum Tool: String, CaseIterable, Identifiable {
 extension AnnotationKind {
     var tool: Tool { isShape ? .shape : Tool(rawValue: rawValue) ?? .select }
     /// Les formes partagent couleur, épaisseur et remplissage.
+    /// Fait d'un trait dont l'épaisseur se règle.
+    var isDrawn: Bool { isShape || self == .arrow || self == .pen || self == .loupe }
     var styleKey: AnnotationKind { isShape ? .rectangle : self }
 }
 
@@ -94,6 +96,27 @@ extension Style {
                   family: a.family, bold: a.bold, italic: a.italic, underline: a.underline, strike: a.strike, align: a.align, zoom: a.zoom)
     }
 
+    /// Style pris sur un élément `kind` et posé sur `a`. Entre deux sortes d'éléments, seul ce qu'elles ont en commun passe.
+    /// Le contenu d'un tampon et la zone d'un floutage ne changent jamais.
+    func pasted(on a: Annotation, from kind: AnnotationKind) -> Annotation {
+        let own = Style(a)
+        var s = own
+        if kind.styleKey == a.kind.styleKey {
+            s = self
+            s.stamp = own.stamp; s.tilted = own.tilted; s.area = own.area
+            if kind == .pixelate, area != .brush || own.area != .brush { s.lineWidth = own.lineWidth } // la taille du pinceau
+        } else {
+            s.color = color
+            if kind != .pixelate { s.opacity = opacity }
+            if kind.isDrawn, a.kind.isDrawn { s.lineWidth = lineWidth }
+            if kind.isWritten, a.kind.isWritten {
+                s.fontSize = fontSize; s.font = font; s.family = family; s.align = align
+                s.bold = bold; s.italic = italic; s.underline = underline; s.strike = strike
+            }
+        }
+        return s.applied(to: a)
+    }
+
     func applied(to a: Annotation) -> Annotation {
         var a = a
         a.color = color; a.lineWidth = lineWidth; a.fontSize = fontSize; a.filled = filled
@@ -143,6 +166,8 @@ final class AppModel: ObservableObject {
         .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black, lineWidth: 32),
         .stamp: Style(color: .green), .loupe: Style(lineWidth: 3)]
     @Published private(set) var logos: [Logo] = []
+    /// Style copié, avec la sorte d'élément d'où il vient ; il reste d'une capture à l'autre.
+    @Published private(set) var copiedStyle: (Style, AnnotationKind)?
     /// Taille du dernier tampon réglé à la main : le suivant la reprend.
     var stampSide: CGFloat?
     /// Taille de la dernière loupe réglée à la main.
@@ -171,6 +196,8 @@ final class AppModel: ObservableObject {
     /// Montre une vignette après la capture au lieu d'ouvrir l'éditeur.
     /// OneShoot est dans les captures, au lieu de s'effacer.
     @Published var includeSelf: Bool { didSet { defaults.set(includeSelf, forKey: "inclureOneShoot") } }
+    /// Le pointeur de la souris est posé sur la capture, là où il était.
+    @Published var showPointer: Bool { didSet { defaults.set(showPointer, forKey: "pointeur") } }
     @Published var useVignette: Bool { didSet { defaults.set(useVignette, forKey: "vignette") } }
     /// Le surligneur se cale sur les lignes de texte.
     @Published var followText: Bool { didSet { defaults.set(followText, forKey: "surligneurTexte") } }
@@ -207,6 +234,7 @@ final class AppModel: ObservableObject {
         shortcuts = Shortcuts(defaults: defaults)
         timer = CaptureTimer.saved(defaults)
         reticle = Reticle.saved(defaults)
+        showPointer = defaults.bool(forKey: "pointeur")
         useVignette = defaults.bool(forKey: "vignette")
         includeSelf = defaults.bool(forKey: "inclureOneShoot")
         followText = defaults.object(forKey: "surligneurTexte") as? Bool ?? true
@@ -257,9 +285,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Bibliothèque
 
-    func add(image: CGImage, scale: CGFloat, title: String, annotations: [Annotation] = [], state: EditState? = nil) {
+    func add(image: CGImage, scale: CGFloat, title: String, annotations: [Annotation] = [], state: EditState? = nil, pointer: Annotation? = nil) {
         do {
-            var rec = try store.add(image: image, scale: scale, title: title, annotations: annotations)
+            var rec = try store.add(image: image, scale: scale, title: title, annotations: annotations + [pointer].compactMap { $0 })
             if let state { rec.state = state; try store.save(rec) }
             captures.insert(rec, at: 0)
             open(rec.id)
@@ -528,6 +556,8 @@ final class AppModel: ObservableObject {
         case _ where !editing: return false
         case .tool(let t): pick(t)
         case .duplicate: duplicateSelection()
+        case .copyStyle: guard selected != nil else { return false }; copyStyle()
+        case .pasteStyle: guard canPasteStyle else { return false }; pasteStyle()
         case .front: reorder(front: true)
         case .back: reorder(front: false)
         case .bold, .italic, .underline:
@@ -835,6 +865,18 @@ final class AppModel: ObservableObject {
                 if let error { self.error = "OneShoot n’a pas pu se rouvrir. \(error.localizedDescription)" } else { NSApp.terminate(nil) }
             }
         }
+    }
+
+    func copyStyle() {
+        endTextEditing()
+        if let a = selected { copiedStyle = (Style(a), a.kind) }
+    }
+    var canPasteStyle: Bool { copiedStyle != nil && !picked.isEmpty }
+    func pasteStyle() {
+        endTextEditing()
+        guard canPasteStyle, let (s, kind) = copiedStyle else { return }
+        for a in picked { update(s.pasted(on: a, from: kind)) }
+        commit("Coller le style")
     }
 
     func styles(for kind: AnnotationKind) -> [Style] { myStyles[kind.styleKey.rawValue] ?? [] }

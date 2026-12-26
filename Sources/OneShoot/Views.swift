@@ -156,6 +156,8 @@ struct CaptureOptions: View {
                 .help("Pour une capture lancée au clavier depuis une autre app")
             option("Inclure OneShoot dans les captures", $model.includeSelf)
                 .help("Pour capturer la fenêtre de OneShoot elle-même. Sinon, elle s’efface.")
+            option("Montrer le pointeur de la souris", $model.showPointer)
+                .help("Il est posé là où il se trouvait. Dans l’éditeur, vous pouvez le déplacer ou l’enlever.")
             option("Ouvrir OneShoot au démarrage du Mac", Binding(get: { atLogin }, set: { on in
                 if let m = LoginItem.set(on) { model.error = m }
                 atLogin = LoginItem.isOn
@@ -420,6 +422,10 @@ private struct Properties: View {
                             small("square.2.layers.3d.bottom.filled", model.shortcuts.hint("Mettre derrière", .back), model.canReorder(front: false)) { model.reorder(front: false) }
                             small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
                         }
+                        HStack(spacing: 6) {
+                            Button("Copier le style") { model.copyStyle() }.buttonStyle(BoxButton()).help(model.shortcuts.hint("Pour le coller sur un autre élément", .copyStyle))
+                            if model.copiedStyle != nil { pasteStyle("Coller") }
+                        }
                     }
                     if !model.group.isEmpty { EmptyView() } else if model.cutting { cut } else if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
                         Text("Cliquez sur une annotation pour la modifier. Tracez un cadre, ou cliquez avec Maj, pour en choisir plusieurs.").font(.system(size: 13)).foregroundStyle(Theme.slate)
@@ -461,12 +467,17 @@ private struct Properties: View {
         return model.tool.label
     }
 
+    private func pasteStyle(_ name: String) -> some View {
+        Button(name) { model.pasteStyle() }.buttonStyle(BoxButton()).help(model.shortcuts.hint("Donner ici le style copié", .pasteStyle))
+    }
+
     /// Réglages de plusieurs éléments à la fois.
     @ViewBuilder private var several: some View {
         HStack(spacing: 6) {
             small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() }
             small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
         }
+        if model.copiedStyle != nil { pasteStyle("Coller le style") }
         section("Aligner") {
             HStack(spacing: 6) {
                 small("align.horizontal.left", "Aligner à gauche") { model.arrange(.left) }

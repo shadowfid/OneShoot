@@ -1,5 +1,29 @@
 import AppKit
+import OneShootCore
 import ScreenCaptureKit
+
+/// Pointeur de la souris au moment de la capture. Il devient un élément à part : on peut le déplacer ou l'enlever.
+struct Pointer {
+    let png: Data
+    /// Position dans l'espace global de Quartz.
+    let frame: CGRect
+
+    @MainActor static func now() -> Pointer? {
+        // macOS cessera un jour de donner le pointeur des autres apps : la flèche le remplace alors.
+        let c = NSCursor.currentSystem ?? .arrow
+        guard let p = CGEvent(source: nil)?.location, let png = Stamp.picture(c.image, largest: 256) else { return nil }
+        return Pointer(png: png, frame: CGRect(origin: CGPoint(x: p.x - c.hotSpot.x, y: p.y - c.hotSpot.y), size: c.image.size))
+    }
+
+    /// Sa place dans une image prise sur `area`, ou rien s'il était ailleurs.
+    func annotation(in area: CGRect) -> Annotation? {
+        guard frame.intersects(area) else { return nil }
+        let f = frame.offsetBy(dx: -area.minX, dy: -area.minY)
+        var a = Annotation(kind: .stamp, start: f.origin, end: CGPoint(x: f.maxX, y: f.maxY), color: .black)
+        a.stamp = .picture(png); a.tilted = false
+        return a
+    }
+}
 
 /// Image figée d'un écran, prise avant d'afficher la sélection.
 struct ScreenShot {
@@ -8,6 +32,7 @@ struct ScreenShot {
     let scale: CGFloat
     /// Position dans l'espace global de Quartz (origine en haut à gauche de l'écran principal).
     let bounds: CGRect
+    var pointer: Pointer?
     var display: CGDirectDisplayID { screen.displayID ?? 0 }
 }
 
@@ -77,7 +102,8 @@ enum ScreenCapture {
     }
 
     /// Capture tous les écrans. Les fenêtres de OneShoot n'y sont que si on le demande.
-    static func grabScreens(includingSelf: Bool) async throws -> [ScreenShot] {
+    static func grabScreens(includingSelf: Bool, pointer: Bool = false) async throws -> [ScreenShot] {
+        let cursor = pointer ? Pointer.now() : nil
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         var shots: [ScreenShot] = []
         for screen in NSScreen.screens {
@@ -85,7 +111,7 @@ enum ScreenCapture {
                   let display = content.displays.first(where: { $0.displayID == id }) else { continue }
             let image = try await shoot(filter(display, content, includingSelf: includingSelf))
             shots.append(ScreenShot(screen: screen, image: image,
-                                    scale: CGFloat(image.width) / screen.frame.width, bounds: CGDisplayBounds(id)))
+                                    scale: CGFloat(image.width) / screen.frame.width, bounds: CGDisplayBounds(id), pointer: cursor))
         }
         if shots.isEmpty { throw CaptureError.noScreen }
         return shots

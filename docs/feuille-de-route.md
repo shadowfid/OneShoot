@@ -38,10 +38,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.15** Effacement définitif de ce qui est flouté ou recadré. Nettoyage automatique des vieilles captures, en option.
 
+**0.16** Copier le style d'un élément sur d'autres. Pointeur de la souris dans la capture, en option.
+
 ## Ensuite
 
-- Copier le style d'un élément sur un autre
-- Pointeur de la souris dans la capture, en option
 - Plan de travail : réunir plusieurs captures en une seule image (maquette E)
 
 ## Windows

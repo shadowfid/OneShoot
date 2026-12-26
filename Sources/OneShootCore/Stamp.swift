@@ -10,7 +10,10 @@ public enum Stamp: Codable, Equatable, Sendable {
 
     /// Image prête à servir de tampon, en PNG, transparence comprise. Une image immense est réduite.
     public static func picture(from url: URL, largest: CGFloat = 1000) -> Data? {
-        guard let image = NSImage(contentsOf: url), image.isValid, image.size.width > 0, image.size.height > 0 else { return nil }
+        NSImage(contentsOf: url).flatMap { picture($0, largest: largest) }
+    }
+    public static func picture(_ image: NSImage, largest: CGFloat = 1000) -> Data? {
+        guard image.isValid, image.size.width > 0, image.size.height > 0 else { return nil }
         let bitmap = image.representations.filter { $0 is NSBitmapImageRep }.max { $0.pixelsWide < $1.pixelsWide }
         // Un dessin PDF ou SVG n'a pas de pixels : il est tracé à la plus grande taille.
         let px = bitmap.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? CGSize(width: image.size.width * 100, height: image.size.height * 100)

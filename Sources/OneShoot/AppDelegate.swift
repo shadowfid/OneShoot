@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 try ScreenCapture.ensureAllowed()
                 // Le temps que le volet Options, d'où part le clic, ait fini de se fermer.
                 if shown, fromWindow { try await Task.sleep(for: .milliseconds(300)) }
-                let shots = try await ScreenCapture.grabScreens(includingSelf: shown)
+                let shots = try await ScreenCapture.grabScreens(includingSelf: shown, pointer: model.showPointer)
                 let choice: Selection?
                 if mode == .fullScreen {
                     let p = NSEvent.mouseLocation
@@ -222,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Même choix, sur l'écran tel qu'il est après le décompte.
     private func fresh(_ choice: Selection, shown: Bool) async throws -> Selection {
         let old = choice.shot
-        guard let now = try await ScreenCapture.grabScreens(includingSelf: shown).first(where: { $0.display == old.display }) else { throw CaptureError.noScreen }
+        guard let now = try await ScreenCapture.grabScreens(includingSelf: shown, pointer: model.showPointer).first(where: { $0.display == old.display }) else { throw CaptureError.noScreen }
         switch choice {
         case .screen: return .screen(now)
         case .region(_, let r): return .region(now, r)
@@ -234,19 +234,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func store(_ choice: Selection) async throws {
         switch choice {
         case .screen(let s):
-            model.add(image: s.image, scale: s.scale, title: "Plein écran")
+            model.add(image: s.image, scale: s.scale, title: "Plein écran", pointer: s.pointer?.annotation(in: s.bounds))
         case .region(let s, let r):
             guard let img = crop(s, r) else { return }
-            model.add(image: img, scale: s.scale, title: "Zone")
+            model.add(image: img, scale: s.scale, title: "Zone", pointer: s.pointer?.annotation(in: r.offsetBy(dx: s.bounds.minX, dy: s.bounds.minY)))
             LastRegion(display: s.display, rect: r).save()
         case .window(let s, let w):
             // La fenêtre a pu se fermer entre-temps : on se rabat sur l'image figée.
             if let (img, scale) = try? await ScreenCapture.grabWindow(w.id) {
-                model.add(image: img, scale: scale, title: w.label)
+                model.add(image: img, scale: scale, title: w.label, pointer: s.pointer?.annotation(in: w.frame))
             } else { try await store(.framed(s, w)) }
         case .framed(let s, let w):
             guard let img = crop(s, w.frame.offsetBy(dx: -s.bounds.minX, dy: -s.bounds.minY)) else { return }
-            model.add(image: img, scale: s.scale, title: w.label)
+            model.add(image: img, scale: s.scale, title: w.label, pointer: s.pointer?.annotation(in: w.frame))
         }
     }
 
@@ -292,6 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                          free("Couper", #selector(NSText.cut(_:)), "x"), free("Copier", #selector(NSText.copy(_:)), "c"),
                          free("Coller", #selector(NSText.paste(_:)), "v"), free("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), .separator(),
                          set(.duplicate, #selector(duplicateItem)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack)), .separator(),
+                         set(.copyStyle, #selector(copyItemStyle)), set(.pasteStyle, #selector(pasteItemStyle)), .separator(),
                          set(.bold, #selector(toggleBold)), set(.italic, #selector(toggleItalic)), set(.underline, #selector(toggleUnderline)), .separator(),
                          set(.pickColor, #selector(pickAColor))])
         menu("Outils", Tool.allCases.enumerated().map { i, t in
@@ -340,6 +341,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func toggleBold() { _ = model.perform(.bold) }
     @objc private func toggleItalic() { _ = model.perform(.italic) }
     @objc private func toggleUnderline() { _ = model.perform(.underline) }
+    @objc private func copyItemStyle() { model.copyStyle() }
+    @objc private func pasteItemStyle() { model.pasteStyle() }
     @objc private func bringToFront() { model.reorder(front: true) }
     @objc private func sendToBack() { model.reorder(front: false) }
     @objc private func zoomFit() { model.zoom(.fit) }
@@ -354,6 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(pickAColor): return model.tab == .editor && model.current != nil && model.tool != .crop
         case #selector(toggleBold), #selector(toggleItalic), #selector(toggleUnderline): return model.tab == .editor && model.styledKind?.isWritten == true
         case #selector(duplicateItem): return model.tab == .editor && !model.picked.isEmpty
+        case #selector(copyItemStyle): return model.tab == .editor && model.selected != nil
+        case #selector(pasteItemStyle): return model.tab == .editor && model.canPasteStyle
         case #selector(bringToFront): return model.tab == .editor && model.canReorder(front: true)
         case #selector(sendToBack): return model.tab == .editor && model.canReorder(front: false)
         case #selector(pickTool(_:)):

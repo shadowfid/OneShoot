@@ -23,6 +23,8 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Crayon** : dessiner à main levée, en trait plein ou pointillé. ⇧ enfoncée, le trait reste droit.
 - **Loupe** : agrandir un détail de l'image, relié à l'endroit d'où il vient. Un détail flouté, couvert ou recadré le reste dans la loupe.
 - **Nettoyage automatique**, en option : les captures de plus de 30 jours, 90 jours ou un an vont à la corbeille. Les favoris et les dossiers restent.
+- **Copier le style** d'un élément et le coller sur un ou plusieurs autres.
+- **Pointeur de la souris**, en option : il est posé sur la capture là où il était. On peut le déplacer ou l'enlever.
 - **Pipette** : relever une couleur dans l'image, avec une loupe, et copier son code (`#1F7AF2`).
 - **QR codes** : lire ceux de la capture, copier leur contenu ou ouvrir le site. La lecture se fait sur le Mac.
 - **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole. Un tampon garde ses proportions, se range dans un coin et peut être transparent.
@@ -55,6 +57,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌥⌘L | Choisir l'outil Loupe |
 | ⌥⌘C | Relever une couleur |
 | ⌥⌘K | Lire un QR code |
+| ⌥⌘S / ⌥⌘V | Copier / coller le style d'un élément |
 | ⌘B / ⌘I / ⌘U | Gras / italique / souligné, pour un texte ou une bulle |
 | Espace + glisser | Se déplacer dans l'image zoomée (bouton du milieu aussi) |
 | ⌥⌘P | Épingler la capture à l'écran |

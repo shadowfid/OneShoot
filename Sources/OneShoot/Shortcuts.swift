@@ -88,11 +88,11 @@ struct Shortcut: Codable, Hashable {
 enum Command: Hashable, CaseIterable {
     case captureRegion, captureScreen, captureAgain, captureScroll
     case tool(Tool)
-    case duplicate, front, back, bold, italic, underline, pickColor, export, copyText, readCodes, pin, fit, actual
+    case duplicate, copyStyle, pasteStyle, front, back, bold, italic, underline, pickColor, export, copyText, readCodes, pin, fit, actual
 
     static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll]
     static let tools = Tool.allCases.map(Command.tool)
-    static let edits: [Command] = [.duplicate, .front, .back, .bold, .italic, .underline, .pickColor, .export, .copyText, .readCodes, .pin, .fit, .actual]
+    static let edits: [Command] = [.duplicate, .copyStyle, .pasteStyle, .front, .back, .bold, .italic, .underline, .pickColor, .export, .copyText, .readCodes, .pin, .fit, .actual]
     static let allCases = captures + tools + edits
 
     /// Marche même quand une autre app est devant.
@@ -110,6 +110,8 @@ enum Command: Hashable, CaseIterable {
         case .captureScroll: return "Page longue"
         case .tool(let t): return t.label
         case .duplicate: return "Dupliquer"
+        case .copyStyle: return "Copier le style"
+        case .pasteStyle: return "Coller le style"
         case .front: return "Mettre devant"
         case .back: return "Mettre derrière"
         case .bold: return "Gras"
@@ -137,6 +139,8 @@ enum Command: Hashable, CaseIterable {
             let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
             return Shortcut(keys[Tool.allCases.firstIndex(of: t)!], .command)
         case .duplicate: return Shortcut(kVK_ANSI_D, .command)
+        case .copyStyle: return Shortcut(kVK_ANSI_S, [.command, .option])
+        case .pasteStyle: return Shortcut(kVK_ANSI_V, [.command, .option])
         case .front: return Shortcut(kVK_UpArrow, [.command, .option])
         case .back: return Shortcut(kVK_DownArrow, [.command, .option])
         case .bold: return Shortcut(kVK_ANSI_B, .command)
