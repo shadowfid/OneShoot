@@ -19,6 +19,14 @@ if [[ -e "$APP" && "$(defaults read "$APP/Contents/Info" CFBundleIdentifier 2>/d
   exit 1
 fi
 
+# Une seule installation à la fois : deux en même temps se partageraient les mêmes fichiers. Le verrou tombe avec le script.
+zmodload zsh/system
+mkdir -p .build && : >> .build/installation.verrou
+if ! zsystem flock -t 0 .build/installation.verrou 2>/dev/null; then
+  echo "Une installation de OneShoot est déjà en cours. Attendez qu'elle se termine."
+  exit 1
+fi
+
 scripts/make-certificate.sh
 # Fabriquée à part : l'app ouverte n'est pas touchée, et rien ne change si la fabrication échoue.
 STAGE="$PWD/.build/install"
