@@ -1,0 +1,280 @@
+import AppKit
+import OneShootCore
+import UniformTypeIdentifiers
+
+enum Tool: String, CaseIterable, Identifiable {
+    case select, shape, arrow, text, callout, number, highlight, pixelate, crop
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .select: return "Sélection"
+        case .shape: return "Formes"
+        case .arrow: return "Flèche"
+        case .text: return "Texte"
+        case .callout: return "Bulle"
+        case .number: return "Numéro"
+        case .highlight: return "Surligneur"
+        case .pixelate: return "Flouter"
+        case .crop: return "Recadrer"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .select: return "cursorarrow"
+        case .shape: return "square.on.circle"
+        case .arrow: return "arrow.up.right"
+        case .text: return "textformat"
+        case .callout: return "text.bubble"
+        case .number: return "1.circle.fill"
+        case .highlight: return "highlighter"
+        case .pixelate: return "checkerboard.rectangle"
+        case .crop: return "crop"
+        }
+    }
+}
+
+extension AnnotationKind {
+    var tool: Tool { isShape ? .shape : Tool(rawValue: rawValue) ?? .select }
+    /// Les formes partagent couleur, épaisseur et remplissage.
+    var styleKey: AnnotationKind { isShape ? .rectangle : self }
+}
+
+struct Style: Equatable {
+    var color = RGBA.red
+    var lineWidth: CGFloat = 4
+    var fontSize: CGFloat = 20
+    var filled = false
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    enum Tab { case library, editor }
+
+    let store: CaptureStore
+    let undo = UndoManager()
+    @Published var tab = Tab.library
+    @Published private(set) var captures: [CaptureRecord]
+    @Published private(set) var current: UUID?
+    @Published private(set) var image: CGImage?
+    /// État affiché ; il devient définitif (et annulable) à l'appel de `commit`.
+    @Published var state = EditState()
+    @Published var selection: UUID?
+    @Published var pendingCrop: CGRect?
+    @Published private(set) var tool = Tool.shape
+    @Published private(set) var shape = AnnotationKind.rectangle
+    @Published private var styles: [AnnotationKind: Style] = [.highlight: Style(color: .yellow)]
+    @Published var error: String?
+    @Published var needsPermission = false
+
+    private var committed = EditState()
+    /// Renseignés par le canevas.
+    var endTextEditing: () -> Void = {}
+    var zoom: (ZoomAction) -> Void = { _ in }
+    enum ZoomAction { case fit, actual, zoomIn, zoomOut }
+
+    init(store: CaptureStore) {
+        self.store = store
+        captures = store.load()
+        undo.levelsOfUndo = 200
+    }
+
+    var record: CaptureRecord? { captures.first { $0.id == current } }
+    var scale: CGFloat { record?.scale ?? 2 }
+    var fullRect: CGRect { CGRect(origin: .zero, size: record?.size ?? .zero) }
+    var selected: Annotation? { state.annotations.first { $0.id == selection } }
+
+    // MARK: Bibliothèque
+
+    func add(image: CGImage, scale: CGFloat, title: String) {
+        do {
+            let rec = try store.add(image: image, scale: scale, title: title)
+            captures.insert(rec, at: 0)
+            open(rec.id)
+        } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
+    }
+
+    func open(_ id: UUID) {
+        endTextEditing()
+        tab = .editor
+        guard id != current, let rec = captures.first(where: { $0.id == id }) else { return }
+        guard let img = store.original(id) else {
+            error = "L’image de cette capture est introuvable ou illisible."
+            return
+        }
+        undo.removeAllActions()
+        selection = nil
+        pendingCrop = nil
+        current = id
+        committed = rec.state
+        state = rec.state
+        image = img
+        if tool == .crop { tool = .select }
+    }
+
+    func delete(_ id: UUID) {
+        do { try store.trash(id) } catch {
+            self.error = "La capture n’a pas pu être mise à la corbeille. \(error.localizedDescription)"
+            return
+        }
+        captures.removeAll { $0.id == id }
+        guard id == current else { return }
+        undo.removeAllActions()
+        current = nil; image = nil; selection = nil; pendingCrop = nil
+        state = EditState(); committed = state
+        if let next = captures.first, tab == .editor { open(next.id) } else { tab = .library }
+    }
+
+    func rename(_ id: UUID, to title: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let i = captures.firstIndex(where: { $0.id == id }) else { return }
+        captures[i].title = t
+        save(captures[i])
+    }
+
+    private func save(_ rec: CaptureRecord) {
+        do { try store.save(rec) } catch {
+            self.error = "Les modifications n’ont pas pu être enregistrées. \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Édition
+
+    func commit(_ name: String) {
+        guard state != committed else { return }
+        let old = committed
+        undo.registerUndo(withTarget: self) { m in
+            MainActor.assumeIsolated {
+                m.state = old
+                m.commit(name)
+            }
+        }
+        undo.setActionName(name)
+        committed = state
+        if selected == nil { selection = nil }
+        guard let i = captures.firstIndex(where: { $0.id == current }) else { return }
+        captures[i].state = state
+        save(captures[i])
+    }
+
+    func pick(_ t: Tool) {
+        endTextEditing()
+        tool = t
+        if t != .select { selection = nil }
+        pendingCrop = t == .crop ? (state.crop ?? fullRect) : nil
+    }
+
+    func applyCrop() {
+        guard let c = pendingCrop?.intersection(fullRect), c.width >= 4, c.height >= 4 else { return }
+        state.crop = c == fullRect ? nil : c
+        commit("Recadrer")
+        pick(.select)
+    }
+
+    func resetCrop() { pendingCrop = fullRect }
+
+    func deleteSelection() {
+        guard let id = selection else { return }
+        state.annotations.removeAll { $0.id == id }
+        commit("Supprimer")
+    }
+
+    func update(_ a: Annotation) {
+        if let i = state.annotations.firstIndex(where: { $0.id == a.id }) { state.annotations[i] = a }
+    }
+
+    // MARK: Réglages
+
+    /// Type auquel s'appliquent les réglages : l'élément sélectionné, sinon l'outil actif.
+    var styledKind: AnnotationKind? { selected?.kind ?? toolKind }
+
+    /// Ce que l'outil actif dessine.
+    var toolKind: AnnotationKind? { tool == .shape ? shape : AnnotationKind(rawValue: tool.rawValue) }
+
+    /// Change la forme à tracer, et celle de l'élément sélectionné.
+    func setShape(_ kind: AnnotationKind) {
+        shape = kind
+        if var a = selected, a.kind.isShape {
+            a.kind = kind
+            update(a)
+            commit("Changer la forme")
+        }
+    }
+
+    func setNumber(_ n: Int) {
+        guard var a = selected, a.kind == .number, n > 0 else { return }
+        a.text = String(n)
+        update(a)
+        commit("Changer le numéro")
+    }
+
+    func style(for kind: AnnotationKind) -> Style { styles[kind.styleKey] ?? Style() }
+
+    var style: Style {
+        if let a = selected { return Style(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled) }
+        return styledKind.map(style(for:)) ?? Style()
+    }
+
+    /// `final` à faux pendant qu'un curseur glisse : une seule étape d'annulation à la fin.
+    func setStyle(_ s: Style, final: Bool = true) {
+        endTextEditing()
+        guard let kind = styledKind else { return }
+        styles[kind.styleKey] = s
+        if var a = selected {
+            a.color = s.color; a.lineWidth = s.lineWidth; a.fontSize = s.fontSize; a.filled = s.filled
+            update(a)
+            if final { commit("Modifier le style") }
+        }
+    }
+
+    // MARK: Sortie
+
+    private func rendered(_ id: UUID?) -> (CGImage, CaptureRecord)? {
+        endTextEditing()
+        guard let rec = captures.first(where: { $0.id == id }) else { return nil }
+        let base = id == current ? image : store.original(rec.id)
+        guard let img = base.flatMap({ Renderer.render(image: $0, scale: rec.scale, state: rec.state) }) else {
+            error = "L’image de cette capture est introuvable ou illisible."
+            return nil
+        }
+        return (img, rec)
+    }
+
+    func copy(_ id: UUID? = nil) {
+        guard let (img, rec) = rendered(id ?? current), let png = Renderer.pngData(img, scale: rec.scale) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let item = NSPasteboardItem()
+        item.setData(png, forType: .png)
+        if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+        pb.writeObjects([item])
+    }
+
+    func export(_ id: UUID? = nil) {
+        guard let (img, rec) = rendered(id ?? current), let png = Renderer.pngData(img, scale: rec.scale) else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = Self.fileName(rec)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try png.write(to: url, options: .atomic) } catch {
+            self.error = "L’export a échoué. \(error.localizedDescription)"
+        }
+    }
+
+    static func fileName(_ rec: CaptureRecord) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let title = rec.title.components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: "-").prefix(80)
+        return "\(title) \(f.string(from: rec.createdAt)).png"
+    }
+
+    /// Fichier temporaire pour glisser une capture vers une autre app.
+    func dragItem(_ rec: CaptureRecord) -> NSItemProvider {
+        guard let (img, rec) = rendered(rec.id), let png = Renderer.pngData(img, scale: rec.scale) else { return NSItemProvider() }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("OneShoot-\(rec.id.uuidString)")
+        let url = dir.appendingPathComponent(Self.fileName(rec))
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        guard (try? png.write(to: url)) != nil else { return NSItemProvider() }
+        return NSItemProvider(contentsOf: url) ?? NSItemProvider()
+    }
+}

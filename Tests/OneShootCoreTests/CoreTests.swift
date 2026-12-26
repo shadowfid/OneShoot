@@ -1,0 +1,133 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import OneShootCore
+
+private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+/// Image de test : moitié gauche noire, moitié droite blanche ; un pixel sur deux inversé dans `noisy`.
+private func image(_ w: Int, _ h: Int, noisy: Bool = false) -> CGImage {
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+    if noisy {
+        for x in stride(from: 0, to: w, by: 2) { ctx.fill(CGRect(x: x, y: 0, width: 1, height: h)) }
+    } else {
+        ctx.fill(CGRect(x: 0, y: 0, width: w / 2, height: h))
+    }
+    return ctx.makeImage()!
+}
+
+/// Couleur d'un pixel, origine en haut à gauche.
+private func pixel(_ img: CGImage, _ x: Int, _ y: Int) -> [Int] {
+    var d = [UInt8](repeating: 0, count: 4)
+    let ctx = CGContext(data: &d, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: sRGB,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(img, in: CGRect(x: -x, y: y - img.height + 1, width: img.width, height: img.height))
+    return d.map(Int.init)
+}
+
+private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
+
+@Test func rendersAtFullResolutionAndRightWayUp() throws {
+    // Encadré en haut à gauche, sur une image Retina (2 pixels par point).
+    let a = Annotation(kind: .rectangle, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 60, y: 40), lineWidth: 4)
+    let out = try #require(Renderer.render(image: image(400, 200), scale: 2, state: EditState(annotations: [a])))
+    #expect(out.width == 400 && out.height == 200)
+    #expect(isRed(pixel(out, 60, 22)))        // bord haut
+    #expect(pixel(out, 60, 50)[0] < 10)       // intérieur transparent
+    #expect(!isRed(pixel(out, 60, 178)))      // rien en bas : l'image n'est pas retournée
+    #expect(pixel(out, 390, 100)[0] > 245)
+}
+
+@Test func cropKeepsAnnotationsInPlace() throws {
+    let a = Annotation(kind: .rectangle, start: CGPoint(x: 100, y: 50), end: CGPoint(x: 150, y: 80), lineWidth: 6)
+    let state = EditState(annotations: [a], crop: CGRect(x: 90, y: 40, width: 80, height: 50))
+    let out = try #require(Renderer.render(image: image(400, 200), scale: 2, state: state))
+    #expect(out.width == 160 && out.height == 100)
+    #expect(isRed(pixel(out, 60, 24)))
+}
+
+@Test func pixelateDestroysDetail() throws {
+    let src = image(400, 200, noisy: true)
+    let a = Annotation(kind: .pixelate, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 180, y: 80))
+    let out = try #require(Renderer.render(image: src, scale: 2, state: EditState(annotations: [a])))
+    let inside = (100..<120).map { pixel(out, $0, 100)[0] }
+    #expect(inside.max()! - inside.min()! < 12)
+    let outside = (0..<20).map { pixel(out, $0, 5)[0] }
+    #expect(outside.max()! - outside.min()! > 200)
+}
+
+@Test func rectangleIsGrabbedByItsBorder() {
+    let a = Annotation(kind: .rectangle, start: .zero, end: CGPoint(x: 100, y: 100), lineWidth: 4)
+    #expect(a.contains(CGPoint(x: 2, y: 50), tolerance: 3))
+    #expect(!a.contains(CGPoint(x: 50, y: 50), tolerance: 3))
+}
+
+@Test func arrowHitFollowsTheSegment() {
+    let a = Annotation(kind: .arrow, start: .zero, end: CGPoint(x: 100, y: 100), lineWidth: 4)
+    #expect(a.contains(CGPoint(x: 52, y: 48), tolerance: 3))
+    #expect(!a.contains(CGPoint(x: 90, y: 10), tolerance: 3))
+}
+
+@Test func resizingPastTheOppositeSideFlips() {
+    let r = Grip(1, 0).resize(CGRect(x: 10, y: 10, width: 50, height: 20), to: CGPoint(x: 0, y: 99))
+    #expect(r == CGRect(x: 0, y: 10, width: 10, height: 20))
+}
+
+@Test func storeRoundTrips() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CaptureStore(root: root)
+    let old = try store.add(image: image(40, 20), scale: 2, title: "Ancienne", date: Date(timeIntervalSince1970: 1000))
+    var new = try store.add(image: image(80, 60), scale: 2, title: "Récente")
+    new.state = EditState(annotations: [Annotation(kind: .text, start: .zero, end: .zero, text: "Été")], crop: CGRect(x: 1, y: 2, width: 3, height: 4))
+    try store.save(new)
+    // Un dossier abîmé ne doit pas empêcher de charger le reste.
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("abime"), withIntermediateDirectories: true)
+    #expect(store.load() == [new, old])
+    #expect(store.original(new.id)?.width == 80)
+    #expect(store.thumbnail(old, maxPixels: 10)?.width == 10)
+}
+
+@Test(arguments: AnnotationKind.shapes) func shapesAreHollowOrFilled(kind: AnnotationKind) throws {
+    // Sur la moitié noire de l'image ; le centre bas du cadre est dans les trois formes.
+    var a = Annotation(kind: kind, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 90, y: 90), lineWidth: 4)
+    let middle = CGPoint(x: 50, y: 60)
+    let hollow = try #require(Renderer.render(image: image(400, 200), scale: 2, state: EditState(annotations: [a])))
+    #expect(pixel(hollow, 100, 120)[0] < 10)
+    #expect(!a.contains(middle, tolerance: 3))
+    a.filled = true
+    let full = try #require(Renderer.render(image: image(400, 200), scale: 2, state: EditState(annotations: [a])))
+    #expect(isRed(pixel(full, 100, 120)))
+    #expect(a.contains(middle, tolerance: 3))
+}
+
+@Test func annotationsFromVersion01StillOpen() throws {
+    let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","kind":"rectangle","start":[1,2],"end":[30,40],"color":{"r":1,"g":0,"b":0},"lineWidth":4,"text":"","fontSize":20}"#
+    let a = try JSONDecoder().decode(Annotation.self, from: Data(json.utf8))
+    #expect(a.filled == false && a.frame == CGRect(x: 1, y: 2, width: 29, height: 38))
+}
+
+@Test func calloutTailReachesItsTip() throws {
+    let a = Annotation(kind: .callout, start: CGPoint(x: 50, y: 25), end: CGPoint(x: 50, y: 90), text: "Ici", fontSize: 12)
+    let out = try #require(Renderer.render(image: image(400, 200), scale: 2, state: EditState(annotations: [a])))
+    #expect(isRed(pixel(out, 100, 150)))
+    #expect(!isRed(pixel(out, 100, 190)))
+    #expect(a.contains(CGPoint(x: 50, y: 75), tolerance: 0))
+    #expect(!a.contains(CGPoint(x: 70, y: 75), tolerance: 0))
+}
+
+@Test func calloutNeverHidesWhatItShows() {
+    let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+    for tip in [CGPoint(x: 0, y: 0), CGPoint(x: 400, y: 0), CGPoint(x: 0, y: 300), CGPoint(x: 400, y: 300), CGPoint(x: 200, y: 150)] {
+        for (dx, dy) in [(0, 0), (30, 0), (-30, 0), (0, 30), (0, -30), (25, -25)] as [(CGFloat, CGFloat)] {
+            let a = Annotation(kind: .callout, start: CGPoint(x: tip.x + dx, y: tip.y + dy), end: tip, text: "Une remarque un peu longue\nsur deux lignes")
+                .settled(in: bounds)
+            #expect(bounds.contains(a.frame), "\(tip) \(dx) \(dy)")
+            #expect(!a.frame.contains(tip), "\(tip) \(dx) \(dy)")
+        }
+    }
+}

@@ -1,0 +1,97 @@
+import AppKit
+import ScreenCaptureKit
+
+/// Image figée d'un écran, prise avant d'afficher la sélection.
+struct ScreenShot {
+    let screen: NSScreen
+    let image: CGImage
+    let scale: CGFloat
+    /// Position dans l'espace global de Quartz (origine en haut à gauche de l'écran principal).
+    let bounds: CGRect
+    var display: CGDirectDisplayID { screen.displayID ?? 0 }
+}
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID }
+}
+
+struct WindowInfo {
+    let id: CGWindowID
+    let app: String
+    let title: String
+    let frame: CGRect // espace global de Quartz
+    var label: String { title.isEmpty || title == app ? app : "\(app) – \(title)" }
+}
+
+enum CaptureError: LocalizedError {
+    case notAllowed, noScreen
+    var errorDescription: String? {
+        switch self {
+        case .notAllowed: return "macOS bloque l’enregistrement de l’écran pour OneShoot."
+        case .noScreen: return "Aucun écran n’a pu être capturé."
+        }
+    }
+}
+
+@MainActor
+enum ScreenCapture {
+    static func ensureAllowed() throws {
+        if CGPreflightScreenCaptureAccess() { return }
+        // Affiche la demande de macOS la première fois, et inscrit l'app dans les Réglages.
+        if CGRequestScreenCaptureAccess() { return }
+        throw CaptureError.notAllowed
+    }
+
+    /// Capture tous les écrans, sans les fenêtres de OneShoot.
+    static func grabScreens() async throws -> [ScreenShot] {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let me = content.applications.filter { $0.processID == getpid() }
+        var shots: [ScreenShot] = []
+        for screen in NSScreen.screens {
+            guard let id = screen.displayID,
+                  let display = content.displays.first(where: { $0.displayID == id }) else { continue }
+            let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+            let image = try await shoot(filter)
+            shots.append(ScreenShot(screen: screen, image: image,
+                                    scale: CGFloat(image.width) / screen.frame.width, bounds: CGDisplayBounds(id)))
+        }
+        if shots.isEmpty { throw CaptureError.noScreen }
+        return shots
+    }
+
+    /// Capture une fenêtre seule, même si une autre la recouvre en partie.
+    static func grabWindow(_ id: CGWindowID) async throws -> (CGImage, CGFloat)? {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let window = content.windows.first(where: { $0.windowID == id }) else { return nil }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        return (try await shoot(filter), CGFloat(filter.pointPixelScale))
+    }
+
+    private static func shoot(_ filter: SCContentFilter) async throws -> CGImage {
+        let config = SCStreamConfiguration()
+        let scale = CGFloat(filter.pointPixelScale)
+        config.width = Int((filter.contentRect.width * scale).rounded())
+        config.height = Int((filter.contentRect.height * scale).rounded())
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        config.captureResolution = .best
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// Fenêtres ordinaires visibles, de l'avant vers l'arrière.
+    static func windows() -> [WindowInfo] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[CFString: Any]] ?? []
+        return list.compactMap { w in
+            guard (w[kCGWindowLayer] as? Int) == 0,
+                  (w[kCGWindowAlpha] as? Double ?? 1) > 0,
+                  let pid = w[kCGWindowOwnerPID] as? pid_t, pid != getpid(),
+                  let id = w[kCGWindowNumber] as? CGWindowID,
+                  let dict = w[kCGWindowBounds] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: dict),
+                  frame.width >= 40, frame.height >= 40 else { return nil }
+            return WindowInfo(id: id, app: w[kCGWindowOwnerName] as? String ?? "Fenêtre",
+                              title: w[kCGWindowName] as? String ?? "", frame: frame)
+        }
+    }
+}
