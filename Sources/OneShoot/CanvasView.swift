@@ -6,7 +6,11 @@ import SwiftUI
 final class CanvasView: NSView, NSTextViewDelegate {
     private let model: AppModel
 
-    private enum Handle { case start, end, edge(Grip) }
+    private enum Handle {
+        case start, end, edge(Grip)
+        /// Point de courbure d'une flèche, et endroit à tirer pour en ajouter un.
+        case via(Int), bend(Int)
+    }
     private enum Drag {
         case create(Annotation)
         case place(Annotation)
@@ -14,6 +18,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case move([Annotation], from: CGPoint)
         /// Cadre tracé dans le vide pour choisir ce qu'il touche, en plus de ce qui l'était déjà.
         case choose(from: CGPoint, to: CGPoint, with: Set<UUID>)
+        case band(from: CGFloat)
         case resize(Annotation, Handle)
         case resizeWriting(Annotation, Handle)
         case newCrop(from: CGPoint)
@@ -73,6 +78,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     func cursor(at p: CGPoint) -> NSCursor {
         if handHeld { return panFrom == nil ? .openHand : .closedHand }
         func of(_ h: Handle) -> NSCursor { if case .edge(let g) = h { return EditCursor.resize(g) } else { return EditCursor.anywhere } }
+        if model.cutting { return .crosshair }
         if model.tool == .crop, let c = model.pendingCrop {
             if let g = Grip.all.first(where: { near($0.point(in: c), p) }) { return EditCursor.resize(g) }
             return c.contains(p) && !c.contains(model.fullRect) ? .openHand : .crosshair
@@ -153,7 +159,15 @@ final class CanvasView: NSView, NSTextViewDelegate {
             ctx.setStrokeColor(.white)
             ctx.setLineWidth(1.5 / mag)
             ctx.stroke(c)
-            Grip.all.forEach { drawHandle(at: $0.point(in: c), ctx) }
+            if model.cutting {
+                if let b = model.band {
+                    let r = CGRect(x: model.fullRect.minX, y: b.lowerBound, width: model.fullRect.width, height: b.upperBound - b.lowerBound)
+                    ctx.setFillColor(Theme.redNS.withAlphaComponent(0.35).cgColor); ctx.fill(r)
+                    ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(2 / mag)
+                    for y in [r.minY, r.maxY] { ctx.move(to: CGPoint(x: r.minX, y: y)); ctx.addLine(to: CGPoint(x: r.maxX, y: y)) }
+                    ctx.strokePath()
+                }
+            } else { Grip.all.forEach { drawHandle(at: $0.point(in: c), ctx) } }
         } else if let a = editing == nil ? model.selected : written.flatMap({ $0.kind == .callout ? $0 : nil }) {
             if a.kind != .arrow {
                 ctx.setStrokeColor(Theme.navyNS.cgColor)
@@ -162,7 +176,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 ctx.stroke(a.frame.insetBy(dx: -2 / mag, dy: -2 / mag))
                 ctx.setLineDash(phase: 0, lengths: [])
             }
-            handles(of: a).forEach { drawHandle(at: $0.1, ctx) }
+            handles(of: a).forEach { h, p in if case .bend = h { drawBendSpot(at: p, ctx) } else { drawHandle(at: p, ctx) } }
         } else if editing == nil {
             ctx.setStrokeColor(Theme.navyNS.cgColor)
             ctx.setLineWidth(1.5 / mag)
@@ -191,15 +205,28 @@ final class CanvasView: NSView, NSTextViewDelegate {
         ctx.setStrokeColor(Theme.navyNS.cgColor); ctx.setLineWidth(1.5 / mag); ctx.strokeEllipse(in: box)
     }
 
+    /// Plus discret qu'une poignée : rien n'est encore courbé à cet endroit.
+    private func drawBendSpot(at p: CGPoint, _ ctx: CGContext) {
+        let r = 4 / mag
+        ctx.setFillColor(Theme.navyNS.cgColor); ctx.setStrokeColor(.white); ctx.setLineWidth(1.5 / mag)
+        ctx.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)); ctx.drawPath(using: .fillStroke)
+    }
+
     private func handles(of a: Annotation) -> [(Handle, CGPoint)] {
         switch a.kind {
-        case .arrow: return [(.start, a.start), (.end, a.end)]
+        case .arrow:
+            var all: [(Handle, CGPoint)] = [(.start, a.start), (.end, a.end)] + a.via.enumerated().map { (.via($0), $1) }
+            guard a.via.count < Annotation.maxBends else { return all }
+            // Pas de point à ajouter là où il collerait à une autre poignée.
+            for (i, p) in a.bendSpots.enumerated() where !all.contains(where: { hypot($0.1.x - p.x, $0.1.y - p.y) * mag < 20 }) { all.append((.bend(i), p)) }
+            return all
         case .text, .number: return []
         case .callout:
             // Sur une petite bulle, on garde les coins : le milieu doit rester libre pour la déplacer.
             let f = a.frame, tall = f.height * mag >= 36, wide = f.width * mag >= 36
             return [(.end, a.end)] + Grip.all.filter { ($0.dx != 0 || tall) && ($0.dy != 0 || wide) }.map { (.edge($0), $0.point(in: f)) }
         case .pixelate where !a.points.isEmpty: return []
+        case .highlight where !a.lines.isEmpty: return []
         default: return Grip.all.map { (.edge($0), $0.point(in: a.frame)) }
         }
     }
@@ -213,6 +240,11 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private func clamp(_ p: CGPoint) -> CGPoint {
         let r = model.tool == .crop ? model.workspace : model.fullRect.union(model.sheet)
         return CGPoint(x: max(r.minX, min(r.maxX, p.x)), y: max(r.minY, min(r.maxY, p.y)))
+    }
+    /// Une bande se choisit dans la partie visible de l'image.
+    private func heightInImage(_ p: CGPoint) -> CGFloat {
+        let r = model.fullRect.intersection(model.pendingCrop ?? model.sheet)
+        return max(r.minY, min(r.maxY, p.y))
     }
     private func near(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) <= 9 / mag }
     /// Poignée la plus proche de `p`, s'il y en a une à portée.
@@ -258,6 +290,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
         window?.makeFirstResponder(self)
         guard model.image != nil else { return }
 
+        if model.cutting {
+            model.band = nil
+            drag = .band(from: heightInImage(p))
+            needsDisplay = true
+            return
+        }
         if model.tool == .crop, let c = model.pendingCrop {
             if let edge = Grip.all.first(where: { near($0.point(in: c), p) }) { drag = .resizeCrop(c, edge) }
             else if c.contains(p), !c.contains(model.fullRect) { drag = .moveCrop(c, from: p) }
@@ -266,6 +304,14 @@ final class CanvasView: NSView, NSTextViewDelegate {
         }
         // Les poignées de la sélection passent avant l'outil actif.
         if let a = model.selected, let h = handle(of: a, at: p) {
+            if case .via(let i) = h, e.clickCount == 2 {
+                var b = a
+                b.via.remove(at: i)
+                model.update(b)
+                model.commit("Retirer un point")
+                needsDisplay = true
+                return
+            }
             drag = .resize(a, h)
             return
         }
@@ -345,6 +391,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
             drag = .create(a)
         case .create(var a):
             a.end = clamp(shift ? constrained(p, from: a.start, arrow: a.kind == .arrow) : p)
+            // ⌘ enfoncée : simple rectangle, comme pour l'aimant.
+            if a.kind == .highlight { a = model.followText && !e.modifierFlags.contains(.command) ? a.following(model.textLines()) : a.following([]) }
             drag = .create(a)
         case .place(var a):
             a.start = clamp(p); a.end = a.start
@@ -377,6 +425,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
             editing = resized(a, h, to: p, shift)
             placedByHand = true
             sizeEditor()
+        case .band(let from):
+            let q = heightInImage(p)
+            model.band = abs(q - from) < 2 ? nil : min(from, q)...max(from, q)
         case .newCrop(let s):
             let q = clamp(shift ? constrained(p, from: s, arrow: false) : p)
             let r = CGRect(x: min(s.x, q.x), y: min(s.y, q.y), width: abs(q.x - s.x), height: abs(q.y - s.y))
@@ -399,6 +450,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch h {
         case .start: a.start = shift ? constrained(p, from: a.end, arrow: true) : p
         case .end: a.end = shift ? constrained(p, from: a.start, arrow: true) : p
+        case .via(let i): a.via[i] = p
+        case .bend(let i): a = a.bending(at: i, to: p)
         case .edge(let edge) where a.kind == .callout: a = a.resized(edge, to: p)
         case .edge(let edge):
             let r = edge.resize(a.frame, to: p)
@@ -425,6 +478,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             a.text = ""
             beginTextEditing(a)
         case .move: model.commit("Déplacer")
+        case .resize(_, .via), .resize(_, .bend): model.commit("Courber")
         case .resize: model.commit("Redimensionner")
         case .newCrop, .moveCrop, .resizeCrop: if let c = model.pendingCrop { model.makeRoom(around: c) }
         case .resizeWriting: window?.makeFirstResponder(editor) // on continue d'écrire
@@ -447,7 +501,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case 49: handHeld = true
         case 51, 117: model.deleteSelection()
         case 36, 76: if model.tool == .crop { model.applyCrop() }
-        case 53: if model.tool == .crop { model.cancelCrop() } else { model.selection = nil }
+        case 53: if model.cutting { model.stopCut() } else if model.tool == .crop { model.cancelCrop() } else { model.selection = nil }
         case 123: nudge(-step, 0)
         case 124: nudge(step, 0)
         case 125: nudge(0, step)

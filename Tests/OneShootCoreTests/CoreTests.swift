@@ -471,3 +471,91 @@ private func blankSized(_ w: Int, _ h: Int) -> CGImage { plain(w, h) }
     // Le plus proche l'emporte, et tous les repères touchés s'affichent.
     #expect(Snap(CGRect(x: 101, y: 0, width: 50, height: 5), to: [other], within: 5).xs == [100, 125, 150])
 }
+
+@Test func highlighterFollowsLinesOfText() throws {
+    let text = [CGRect(x: 20, y: 20, width: 200, height: 14), CGRect(x: 20, y: 44, width: 120, height: 14), CGRect(x: 20, y: 68, width: 200, height: 14)]
+    func trace(_ a: CGPoint, _ b: CGPoint) -> Annotation { Annotation(kind: .highlight, start: a, end: b, color: .yellow).following(text) }
+    // Un trait presque plat dans une ligne ne prend qu'elle.
+    #expect(trace(CGPoint(x: 60, y: 28), CGPoint(x: 110, y: 30)).lines == [CGRect(x: 60, y: 19, width: 50, height: 16)])
+    // Un cadre sur deux lignes : chacune s'arrête à la fin de son texte.
+    let two = trace(CGPoint(x: 0, y: 15), CGPoint(x: 300, y: 60))
+    #expect(two.lines.map(\.maxX) == [222, 142] && two.frame == CGRect(x: 18, y: 19, width: 204, height: 40))
+    // Loin du texte : un simple rectangle.
+    #expect(trace(CGPoint(x: 300, y: 200), CGPoint(x: 340, y: 230)).lines.isEmpty)
+    // Entre les lignes, on ne la saisit pas ; déplacée ou relue, elle garde ses lignes.
+    #expect(two.contains(CGPoint(x: 30, y: 27), tolerance: 0) && !two.contains(CGPoint(x: 200, y: 50), tolerance: 0))
+    #expect(two.moved(dx: 5, dy: 3).frame == two.frame.offsetBy(dx: 5, dy: 3))
+    #expect(try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(two)) == two)
+}
+
+/// Rouge, vert puis bleu, de haut en bas.
+private func stripes() -> CGImage {
+    let ctx = CGContext(data: nil, width: 200, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    for (i, c) in [CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)].enumerated() {
+        ctx.setFillColor(c); ctx.fill(CGRect(x: 0, y: i * 200, width: 200, height: 200))
+    }
+    return ctx.makeImage()!
+}
+
+@Test func cutBandJoinsTopAndBottom() throws {
+    func box(_ y0: CGFloat, _ y1: CGFloat) -> Annotation { Annotation(kind: .rectangle, start: CGPoint(x: 10, y: y0), end: CGPoint(x: 50, y: y1)) }
+    let above = box(10, 40), inside = box(120, 180), across = box(80, 250), below = box(220, 260)
+    let state = EditState(annotations: [above, inside, across, below], crop: CGRect(x: 0, y: 20, width: 100, height: 270))
+    // À 2 pixels par point : le vert va de 100 à 200 points.
+    let r = try #require(Cut.band(image: stripes(), scale: 2, state: state, from: 200, to: 100))
+    #expect(r.image.width == 200 && r.image.height == 400)
+    #expect(pixel(r.image, 100, 199) == [255, 0, 0, 255] && pixel(r.image, 100, 200) == [0, 0, 255, 255])
+    #expect(r.state.annotations.map(\.id) == [above.id, across.id, below.id])
+    #expect(r.state.annotations.map(\.frame.minY) == [10, 80, 120] && r.state.annotations.map(\.frame.maxY) == [40, 150, 160])
+    #expect(r.state.crop == CGRect(x: 0, y: 20, width: 100, height: 170))
+    #expect(Cut.band(image: stripes(), scale: 2, state: EditState(), from: 0, to: 298) == nil)
+    #expect(Cut.band(image: stripes(), scale: 2, state: EditState(), from: 50, to: 50) == nil)
+}
+
+@Test func cutBandNeverUncoversABlur() throws {
+    var oval = Annotation(kind: .pixelate, start: CGPoint(x: 0, y: 20), end: CGPoint(x: 100, y: 180), color: .black)
+    oval.oval = true; oval.blur = .solid
+    let r = try #require(Cut.band(image: stripes(), scale: 2, state: EditState(annotations: [oval]), from: 100, to: 200))
+    // L'ovale est inscrit dans l'image : à sa plus grande largeur, le bord reste noir.
+    #expect(r.state.annotations.isEmpty && pixel(r.image, 6, 196).prefix(3).allSatisfy { $0 < 40 })
+    // Un cache rectangulaire garde son sens et reste modifiable.
+    oval.oval = false
+    let s = try #require(Cut.band(image: stripes(), scale: 2, state: EditState(annotations: [oval]), from: 100, to: 200))
+    #expect(s.state.annotations.first?.frame == CGRect(x: 0, y: 20, width: 100, height: 80))
+}
+
+@Test(arguments: ArrowStyle.allCases) func bentArrowPassesThroughItsPoints(style: ArrowStyle) throws {
+    var a = Annotation(kind: .arrow, start: CGPoint(x: 20, y: 100), end: CGPoint(x: 280, y: 100), color: .red, lineWidth: 6)
+    a.arrow = style
+    a.via = [CGPoint(x: 90, y: 40), CGPoint(x: 200, y: 160)]
+    let out = try #require(Renderer.render(image: plain(300, 200), scale: 1, state: EditState(annotations: [a])))
+    func red(_ p: CGPoint) -> Bool { let c = shade(out, Int(p.x), Int(p.y)); return c[0] > 180 && c[1] < 140 }
+    let path = a.spine
+    // Le trajet passe par chaque point ; le trait est là, sauf dans les blancs du pointillé.
+    for v in a.via {
+        #expect(path.contains { hypot($0.x - v.x, $0.y - v.y) < 0.01 } && a.contains(v, tolerance: 1))
+        #expect(style == .dashed || red(v))
+    }
+    #expect(red(Polyline.trimmed(path, end: 4).last!), "pointe")
+    #expect(!a.contains(CGPoint(x: 90, y: 100), tolerance: 1) && !red(CGPoint(x: 90, y: 100))) // plus rien sur la ligne droite
+    // Le cadre contient la courbe, qui reste sage : elle ne part pas loin de ses points.
+    #expect(path.allSatisfy { a.frame.insetBy(dx: -0.01, dy: -0.01).contains($0) } && a.frame.height < 160)
+    #expect(a.moved(dx: 7, dy: 9).via == a.via.map { CGPoint(x: $0.x + 7, y: $0.y + 9) })
+    #expect(try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(a)) == a)
+}
+
+@Test func bendingStartsFromTheShapeOnScreen() {
+    var a = Annotation(kind: .arrow, start: CGPoint(x: 20, y: 100), end: CGPoint(x: 220, y: 60), color: .red)
+    for style in [ArrowStyle.classic, .curve] {
+        a.arrow = style
+        // Poser le premier point là où la flèche passe déjà ne la change pas.
+        let b = a.bending(at: 0, to: a.bendSpots[0])
+        #expect(b.via.count == 1 && b.bendSpots.count == 2)
+        for q in b.spine { #expect(a.contains(q, tolerance: -a.lineWidth + 0.6), "\(style) \(q)") }
+    }
+    // Des points confondus ne donnent jamais de valeur absurde.
+    a.via = [a.start, a.start, a.end]
+    #expect(a.spine.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+    for _ in 0..<20 { a = a.bending(at: 1, to: CGPoint(x: 50, y: 50)) }
+    #expect(a.via.count == Annotation.maxBends)
+}

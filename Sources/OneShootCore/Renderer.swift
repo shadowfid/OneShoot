@@ -91,7 +91,9 @@ public enum Renderer {
 
         case .highlight:
             ctx.setFillColor(a.color.cgColor(alpha: 0.38))
-            ctx.fill(a.frame)
+            // Un seul tracé : deux lignes qui se touchent ne foncent pas à leur jointure.
+            ctx.addRects(a.lines.isEmpty ? [a.frame] : a.lines)
+            ctx.fillPath()
 
         case .arrow: drawArrow(a, ctx)
 
@@ -136,7 +138,53 @@ public enum Renderer {
 
     // MARK: Flèches
 
+    /// Flèche courbée à la main : chaque modèle garde son allure le long du trajet.
+    private static func drawBentArrow(_ a: Annotation, _ ctx: CGContext) {
+        let path = a.spine, len = Polyline.length(path), w = a.lineWidth
+        guard len > 0.5 else { return }
+        ctx.setStrokeColor(a.color.cgColor()); ctx.setFillColor(a.color.cgColor())
+        ctx.setLineWidth(w); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        let head = min(a.arrow == .double ? len / 2 : len, 8 + w * 3)
+        /// Pointe au bout du trajet, dans la direction qu'il a là.
+        func tip(_ p: [CGPoint], _ long: CGFloat, _ half: CGFloat, open: Bool = false) {
+            guard let t = p.last, let o = Polyline.trimmed(p, end: long).last else { return }
+            let l = max(0.01, hypot(t.x - o.x, t.y - o.y)), u = CGPoint(x: (t.x - o.x) / l, y: (t.y - o.y) / l)
+            func wing(_ s: CGFloat) -> CGPoint { CGPoint(x: t.x - u.x * long - u.y * s, y: t.y - u.y * long + u.x * s) }
+            ctx.move(to: wing(half)); ctx.addLine(to: t); ctx.addLine(to: wing(-half))
+            if open { ctx.strokePath() } else { ctx.closePath(); ctx.fillPath() }
+        }
+        func stroke(_ p: [CGPoint]) { if p.count > 1 { ctx.addLines(between: p); ctx.strokePath() } }
+        switch a.arrow {
+        case .line: stroke(path)
+        case .open:
+            stroke(path)
+            tip(path, head * 0.8, head * 0.6, open: true)
+        case .taper:
+            let wide = min(len, 10 + w * 4), thick = w * 0.8 + 1, body = Polyline.trimmed(path, end: wide * 0.8), total = max(0.01, Polyline.length(body))
+            var gone: CGFloat = 0, left: [CGPoint] = [], right: [CGPoint] = []
+            for i in body.indices {
+                let p = body[max(0, i - 1)], q = body[min(body.count - 1, i + 1)], l = max(0.01, hypot(q.x - p.x, q.y - p.y))
+                if i > 0 { gone += hypot(body[i].x - p.x, body[i].y - p.y) }
+                let half = 0.5 + (thick - 0.5) * gone / total, n = CGPoint(x: -(q.y - p.y) / l * half, y: (q.x - p.x) / l * half)
+                left.append(CGPoint(x: body[i].x + n.x, y: body[i].y + n.y)); right.append(CGPoint(x: body[i].x - n.x, y: body[i].y - n.y))
+            }
+            ctx.addLines(between: left + right.reversed()); ctx.closePath(); ctx.fillPath()
+            tip(path, wide, wide * 0.55)
+        case .classic, .double, .dashed, .dot, .curve:
+            // Le trait s'arrête dans la pointe, sinon il dépasse du sommet.
+            var line = Polyline.trimmed(path, end: head * 0.8)
+            if a.arrow == .double { line = Polyline.trimmed(line.reversed(), end: head * 0.8) }
+            if a.arrow == .dashed { ctx.setLineDash(phase: 0, lengths: [w * 1.6 + 2, w * 2 + 3]) }
+            stroke(line)
+            ctx.setLineDash(phase: 0, lengths: [])
+            tip(path, head, head * 0.55)
+            if a.arrow == .double { tip(path.reversed(), head, head * 0.55) }
+            if a.arrow == .dot { let r = w * 1.3 + 2; ctx.fillEllipse(in: CGRect(x: a.start.x - r, y: a.start.y - r, width: 2 * r, height: 2 * r)) }
+        }
+    }
+
     private static func drawArrow(_ a: Annotation, _ ctx: CGContext) {
+        if !a.via.isEmpty { return drawBentArrow(a, ctx) }
         let len = hypot(a.end.x - a.start.x, a.end.y - a.start.y), w = a.lineWidth
         guard len > 0.5 else { return }
         ctx.setStrokeColor(a.color.cgColor())

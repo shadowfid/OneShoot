@@ -281,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             i.keyEquivalentModifierMask = m
             return i
         }
-        menu("OneShoot", [free("À propos de OneShoot", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), .separator(),
+        menu("OneShoot", [item("À propos de OneShoot", #selector(showAbout), ""), .separator(),
                           free("Masquer OneShoot", #selector(NSApplication.hide(_:)), "h"),
                           free("Quitter OneShoot", #selector(NSApplication.terminate(_:)), "q")])
         menu("Capture", captureItems() + [.separator(),
@@ -310,6 +310,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Dernier maillon de la chaîne : ⌘C copie l'image quand aucun texte n'est en cours de saisie.
     @objc func copy(_ sender: Any?) { model.copy() }
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: Self.credits])
+    }
+    /// Sous le nom et la version ; le copyright vient d'Info.plist.
+    static let credits: NSAttributedString = {
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center; p.paragraphSpacing = 4
+        let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor, .paragraphStyle: p]
+        let out = NSMutableAttributedString(string: "Logiciel gratuit et libre, sous licence MIT.\n", attributes: base)
+        let site = "https://github.com/shadowfid/OneShoot"
+        for (i, (name, url)) in [("Texte de la licence", "\(site)/blob/main/LICENSE"), ("Code de l’app", site)].enumerated() {
+            if i > 0 { out.append(NSAttributedString(string: "  ·  ", attributes: base)) }
+            out.append(NSAttributedString(string: name, attributes: base.merging([.link: URL(string: url)!]) { $1 }))
+        }
+        return out
+    }()
     @objc private func exportCurrent() { model.export() }
     @objc private func copyCurrentText() { model.copyText() }
     @objc private func pinCurrent() { model.pin() }

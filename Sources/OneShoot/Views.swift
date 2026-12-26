@@ -327,7 +327,7 @@ private struct EditorView: View {
             HStack(spacing: 0) {
                 Canvas(model: model)
                 Divider()
-                Properties(model: model).frame(width: 244)
+                Properties(model: model).frame(width: 260) // place pour la barre de défilement, toujours visible avec une souris
             }
             Divider()
             Tray(model: model)
@@ -394,7 +394,7 @@ private struct Properties: View {
                             small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
                         }
                     }
-                    if !model.group.isEmpty { EmptyView() } else if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
+                    if !model.group.isEmpty { EmptyView() } else if model.cutting { cut } else if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
                         Text("Cliquez sur une annotation pour la modifier. Tracez un cadre, ou cliquez avec Maj, pour en choisir plusieurs.").font(.system(size: 13)).foregroundStyle(Theme.slate)
                         Button(model.reading ? "Lecture de l’image…" : "Copier le texte") { model.copyText() }.buttonStyle(BoxButton()).disabled(model.reading)
                             .help(model.shortcuts.hint("Copier le texte lu dans l’image", .copyText))
@@ -502,6 +502,20 @@ private struct Properties: View {
             .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    private var cut: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Tracez de haut en bas la partie à enlever. Le haut et le bas de l’image se rejoignent.")
+                .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+            if let b = model.band { Text("Bande choisie : \(Int(((b.upperBound - b.lowerBound) * model.scale).rounded())) px").font(.system(size: 13, weight: .semibold)) }
+            HStack(spacing: 6) {
+                Button("Retirer") { model.cutBand() }.buttonStyle(BoxButton(filled: true)).disabled(model.band == nil).opacity(model.band == nil ? 0.4 : 1)
+                Button("Annuler") { model.stopCut() }.buttonStyle(BoxButton())
+            }
+            Text("Le résultat devient une nouvelle capture. Celle-ci reste entière.")
+                .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var crop: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Tirez les poignées vers l’intérieur pour recadrer, ou vers l’extérieur pour agrandir la feuille autour de l’image. Vous pouvez aussi tracer la zone à garder.")
@@ -536,6 +550,10 @@ private struct Properties: View {
                 Button("Annuler") { model.cancelCrop() }.buttonStyle(BoxButton())
             }
             Button("Image entière") { model.resetCrop() }.buttonStyle(BoxButton())
+            section("Capture trop longue") {
+                Button("Retirer une bande…") { model.startCut() }.buttonStyle(BoxButton())
+                    .help("Enlève une partie au milieu et rapproche le haut et le bas")
+            }
         }
     }
 
@@ -653,6 +671,19 @@ private struct Properties: View {
                 }
             }
             colors
+            if let a = model.selected, a.kind == .arrow {
+                section("Courbure") {
+                    if !a.via.isEmpty { Button("Redresser") { model.straighten() }.buttonStyle(BoxButton()) }
+                    Text(a.via.isEmpty ? "Tirez le point sombre au milieu de la flèche pour la courber."
+                         : "Tirez un point sombre pour ajouter une courbe. Double-clic sur un point blanc pour le retirer.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if kind == .highlight, model.selected == nil {
+                Toggle("Suivre le texte", isOn: $model.followText).font(.system(size: 13))
+                Text("Le surligneur se cale sur les lignes de texte trouvées. Tenez Commande pour un simple rectangle.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+            }
             if kind == .arrow || (kind.isShape && !model.style.filled) {
                 section("Épaisseur : \(Int(model.style.lineWidth)) pt") {
                     Slider(value: Binding(get: { model.style.lineWidth }, set: { var s = model.style; s.lineWidth = $0.rounded(); model.setStyle(s, final: false) }),

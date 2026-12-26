@@ -90,6 +90,10 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var strength: CGFloat = 0.4
     /// Trajet du pinceau, pour un floutage à main levée ; `lineWidth` est alors la taille du pinceau.
     public var points: [CGPoint] = []
+    /// Points de courbure d'une flèche, réglés à la main.
+    public var via: [CGPoint] = []
+    /// Lignes de texte couvertes par un surligneur qui suit le texte ; vide pour un simple rectangle.
+    public var lines: [CGRect] = []
 
     public init(kind: AnnotationKind, start: CGPoint, end: CGPoint, color: RGBA = .red,
                 lineWidth: CGFloat = 4, text: String = "", fontSize: CGFloat = 20, filled: Bool = false) {
@@ -123,6 +127,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
         strength = try c.decodeIfPresent(CGFloat.self, forKey: .strength) ?? 0.4
         points = try c.decodeIfPresent([CGPoint].self, forKey: .points) ?? []
+        via = try c.decodeIfPresent([CGPoint].self, forKey: .via) ?? []
+        lines = try c.decodeIfPresent([CGRect].self, forKey: .lines) ?? []
     }
 
     /// Étiquette aux bouts ronds.
@@ -165,10 +171,12 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
 
     /// Rectangle englobant de l'annotation.
     public var frame: CGRect {
+        if let first = lines.first { return lines.dropFirst().reduce(first) { $0.union($1) } }
         if let first = points.first {
             let box = points.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
             return box.insetBy(dx: -lineWidth / 2, dy: -lineWidth / 2)
         }
+        if !via.isEmpty { return spine.dropFirst().reduce(CGRect(origin: start, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) } }
         if kind.isWritten {
             let s = textSize
             let w = s.width + padding.width * 2, h = s.height + padding.height * 2
@@ -190,6 +198,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         if kind == .callout { return a } // la pointe reste sur ce qu'elle montre
         a.end.x += dx; a.end.y += dy
         a.points = points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+        a.lines = lines.map { $0.offsetBy(dx: dx, dy: dy) }
+        a.via = via.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
         return a
     }
 
@@ -199,6 +209,20 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         a.id = UUID()
         if kind == .callout { a.end.x += d; a.end.y += d }
         if kind == .number { a.text = String(Self.nextNumber(in: list)) }
+        return a
+    }
+
+    /// Surligneur calé sur les lignes de texte que le cadre tracé touche ; un simple rectangle s'il n'y en a pas.
+    public func following(_ text: [CGRect]) -> Annotation {
+        var a = self
+        a.lines = []
+        let r = a.frame
+        a.lines = text.compactMap { t in
+            // Une ligne compte si le cadre passe par son milieu, ou si le trait est tiré à l'intérieur d'elle.
+            guard (r.minY...r.maxY).contains(t.midY) || (t.minY...t.maxY).contains(r.midY) else { return nil }
+            let x0 = max(r.minX, t.minX - 2), x1 = min(r.maxX, t.maxX + 2)
+            return x1 - x0 < 4 ? nil : CGRect(x: x0, y: t.minY - 1, width: x1 - x0, height: t.height + 2)
+        }
         return a
     }
 
@@ -346,10 +370,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public func contains(_ p: CGPoint, tolerance: CGFloat) -> Bool {
         switch kind {
         case .arrow:
-            let parts = arrow == .curve ? 16 : 1
-            return (0..<parts).contains { i in
-                Self.distance(from: p, toSegment: bent(CGFloat(i) / CGFloat(parts)), bent(CGFloat(i + 1) / CGFloat(parts))) <= lineWidth + tolerance
-            }
+            let path = spine
+            return zip(path, path.dropFirst()).contains { Self.distance(from: p, toSegment: $0, $1) <= lineWidth + tolerance }
         case .rectangle, .ellipse, .triangle:
             // Une forme vide se saisit par son trait : ce qu'elle entoure reste cliquable.
             let path = shapePath
@@ -367,6 +389,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             // Un flou « autour » se saisit par le bord : ce qui reste net doit rester cliquable.
             if outside { return area.copy(strokingWithWidth: 2 * tolerance + 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(p) }
             return area.contains(p) || frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) && !oval && points.isEmpty
+        case .highlight where !lines.isEmpty:
+            return lines.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(p) }
         case .text, .number, .highlight:
             return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
         }

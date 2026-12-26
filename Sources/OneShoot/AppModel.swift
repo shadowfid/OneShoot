@@ -101,6 +101,9 @@ final class AppModel: ObservableObject {
     /// Au moins deux éléments choisis ensemble ; `selection` est alors vide.
     @Published private(set) var group: Set<UUID> = []
     @Published var pendingCrop: CGRect?
+    /// Choix d'une bande à retirer, dans l'outil Recadrer : hauteurs de début et de fin.
+    @Published private(set) var cutting = false
+    @Published var band: ClosedRange<CGFloat>?
     /// Espace montré pendant le réglage de la feuille : elle et de la place autour.
     @Published private(set) var workspace = CGRect.zero
     @Published private(set) var tool = Tool.shape
@@ -114,6 +117,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var texts: [UUID: String] = [:]
     @Published private(set) var reading = false
     private var readingTask: Task<Void, Never>?
+    private var lineCache: (id: UUID, lines: [CGRect])?
     @Published var needsPermission = false
     @Published var needsRelaunch = false
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
@@ -123,6 +127,8 @@ final class AppModel: ObservableObject {
     /// OneShoot est dans les captures, au lieu de s'effacer.
     @Published var includeSelf: Bool { didSet { defaults.set(includeSelf, forKey: "inclureOneShoot") } }
     @Published var useVignette: Bool { didSet { defaults.set(useVignette, forKey: "vignette") } }
+    /// Le surligneur se cale sur les lignes de texte.
+    @Published var followText: Bool { didSet { defaults.set(followText, forKey: "surligneurTexte") } }
     /// Mire affichée pendant le choix d'une zone.
     @Published var reticle: Reticle { didSet { reticle.save(defaults) } }
     let shortcuts: Shortcuts
@@ -152,6 +158,7 @@ final class AppModel: ObservableObject {
         reticle = Reticle.saved(defaults)
         useVignette = defaults.bool(forKey: "vignette")
         includeSelf = defaults.bool(forKey: "inclureOneShoot")
+        followText = defaults.object(forKey: "surligneurTexte") as? Bool ?? true
         autoCopy = defaults.object(forKey: "copieAuto") as? Bool ?? true // allumée tant qu'on ne l'a pas éteinte
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
@@ -195,12 +202,13 @@ final class AppModel: ObservableObject {
 
     // MARK: Bibliothèque
 
-    func add(image: CGImage, scale: CGFloat, title: String, annotations: [Annotation] = []) {
+    func add(image: CGImage, scale: CGFloat, title: String, annotations: [Annotation] = [], state: EditState? = nil) {
         do {
-            let rec = try store.add(image: image, scale: scale, title: title, annotations: annotations)
+            var rec = try store.add(image: image, scale: scale, title: title, annotations: annotations)
+            if let state { rec.state = state; try store.save(rec) }
             captures.insert(rec, at: 0)
             open(rec.id)
-            if autoCopy, annotations.isEmpty { copy() } // un montage n'est pas une nouvelle prise
+            if autoCopy, annotations.isEmpty, state == nil { copy() } // un montage n'est pas une nouvelle prise
             readTexts()
         } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
     }
@@ -217,6 +225,7 @@ final class AppModel: ObservableObject {
         selection = nil
         lastNumber = nil
         pendingCrop = nil
+        stopCut()
         current = id
         committed = rec.state
         state = rec.state
@@ -232,6 +241,7 @@ final class AppModel: ObservableObject {
         captures.removeAll { $0.id == id }
         texts[id] = nil
         guard id == current else { return }
+        stopCut()
         undo.removeAllActions()
         current = nil; image = nil; selection = nil; pendingCrop = nil
         state = EditState(); committed = state
@@ -266,6 +276,16 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    /// Lignes de texte de la capture ouverte ; vide tant qu'elle n'est pas lue.
+    func textLines() -> [CGRect] {
+        guard let id = current else { return [] }
+        if let l = lineCache, l.id == id { return l.lines }
+        guard let r = store.reading(id) else { return [] }
+        let lines = r.lines.map(\.box)
+        lineCache = (id, lines)
+        return lines
+    }
+
     /// Pour les tests : attend la fin de la lecture.
     func finishReading() async { await readingTask?.value }
 
@@ -354,6 +374,7 @@ final class AppModel: ObservableObject {
 
     func pick(_ t: Tool) {
         endTextEditing()
+        stopCut()
         if tool == .crop, t != .crop { keepSheet() } // changer d'outil garde la feuille réglée ; ⌘Z l'annule
         tool = t
         if t != .select { selection = nil }
@@ -381,6 +402,23 @@ final class AppModel: ObservableObject {
     }
 
     func applyCrop() { pick(.select) }
+
+    func startCut() { guard tool == .crop else { return }; cutting = true; band = nil }
+    func stopCut() { if cutting || band != nil { cutting = false; band = nil } }
+    /// Crée une capture sans la bande choisie. Celle de départ ne change pas.
+    func cutBand() {
+        guard let band, let image, let rec = record else { return }
+        var from = state
+        // La feuille en cours de réglage sert à la nouvelle capture.
+        if let c = pendingCrop { from.crop = c == fullRect ? nil : c }
+        guard let r = Cut.band(image: image, scale: rec.scale, state: from, from: band.lowerBound, to: band.upperBound) else {
+            error = "Il ne resterait presque rien de l’image. Choisissez une bande moins haute."
+            return
+        }
+        state.paper = committed.paper // la couleur essayée sur la feuille ne reste pas sur la capture de départ
+        add(image: r.image, scale: rec.scale, title: "\(rec.title) – raccourcie", state: r.state)
+        notice = "Bande retirée dans une nouvelle capture. Celle de départ reste entière dans la bibliothèque."
+    }
 
     private func keepSheet() {
         guard let c = pendingCrop?.intersection(limit), c.width >= 4, c.height >= 4 else { return }
@@ -496,6 +534,14 @@ final class AppModel: ObservableObject {
             update(a)
             commit("Changer la forme")
         }
+    }
+
+    /// Retire tous les points de courbure de la flèche choisie.
+    func straighten() {
+        guard var a = selected, !a.via.isEmpty else { return }
+        a.via = []
+        update(a)
+        commit("Redresser")
     }
 
     func setNumber(_ n: Int) {

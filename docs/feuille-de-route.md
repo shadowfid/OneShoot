@@ -24,10 +24,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.8** Sélection de plusieurs annotations à la fois, alignement, répartition et repères aimantés.
 
+**0.9** Flèches à courber avec des points. Surligneur qui suit les lignes de texte. Retrait d'une bande au milieu d'une capture trop longue. Licence dans « À propos ».
+
 ## Ensuite
 
-- Surligneur qui suit les lignes de texte (G)
-- Retirer une bande au milieu d'une capture trop longue (G)
 - Logo et tampons (G)
 - Pipette de couleur et lecture de QR code (G)
 - Dossiers par client ou projet (G)

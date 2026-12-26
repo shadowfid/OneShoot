@@ -657,6 +657,77 @@ struct GestureTests {
         #expect(m.picked.isEmpty)
     }
 
+    @Test func highlighterSticksToTheTextRead() async throws {
+        let e = try Editor(), m = e.model
+        let text = Annotation(kind: .text, start: CGPoint(x: 20, y: 40), end: .zero, color: .white, text: "Total du devis Kouassi", fontSize: 24)
+        let img = try #require(Renderer.render(image: blank(800, 600), scale: 2, state: EditState(annotations: [text])))
+        m.add(image: img, scale: 2, title: "Texte")
+        await m.finishReading()
+        let line = try #require(m.textLines().first)
+        e.step { m.pick(.highlight) }
+        e.step { e.driver.drag(CGPoint(x: line.minX + 20, y: line.midY), CGPoint(x: line.maxX + 40, y: line.midY + 3)) }
+        let a = try #require(m.state.annotations.first)
+        #expect(a.lines.count == 1 && a.frame.minX == line.minX + 20 && abs(a.frame.maxX - line.maxX - 2) < 0.01 && abs(a.frame.midY - line.midY) < 0.01)
+        // Avec ⌘, ou l'option éteinte, le rectangle reste celui qu'on trace.
+        e.step { e.driver.drag(CGPoint(x: 30, y: line.midY), CGPoint(x: 90, y: line.midY + 20), flags: .command) }
+        #expect(m.state.annotations.last?.lines.isEmpty == true && m.state.annotations.last?.frame.height == 20)
+    }
+
+    @Test func arrowBendsByItsMiddle() throws {
+        let e = try Editor(), m = e.model
+        e.step { m.pick(.arrow) }
+        e.step { e.driver.drag(CGPoint(x: 50, y: 150), CGPoint(x: 350, y: 150)) }
+        func arrow() -> Annotation { m.state.annotations[0] }
+        // Juste tracée, elle se courbe par le milieu, sans changer d'outil.
+        e.step { e.driver.drag(CGPoint(x: 200, y: 150), CGPoint(x: 200, y: 80)) }
+        #expect(m.state.annotations.count == 1 && arrow().via == [CGPoint(x: 200, y: 80)] && arrow().start == CGPoint(x: 50, y: 150))
+        // Un second point apparaît de chaque côté ; on en tire un.
+        let spot = arrow().bendSpots[1]
+        e.step { e.driver.drag(spot, CGPoint(x: spot.x, y: 220)) }
+        #expect(arrow().via == [CGPoint(x: 200, y: 80), CGPoint(x: spot.x, y: 220)])
+        // Un point posé se déplace, puis un double-clic le retire.
+        e.step { e.driver.drag(CGPoint(x: 200, y: 80), CGPoint(x: 180, y: 60)) }
+        #expect(arrow().via.first == CGPoint(x: 180, y: 60) && arrow().via.count == 2)
+        e.step { e.driver.click(CGPoint(x: 180, y: 60), clicks: 2) }
+        #expect(arrow().via == [CGPoint(x: spot.x, y: 220)])
+        e.step { m.straighten() }
+        #expect(arrow().via.isEmpty)
+        m.undo.undo()
+        #expect(arrow().via.count == 1 && m.store.load().first?.state == m.state)
+    }
+
+    @Test func aboutNamesTheLicence() {
+        let c = AppDelegate.credits
+        var links: [String] = []
+        c.enumerateAttribute(.link, in: NSRange(location: 0, length: c.length)) { v, _, _ in if let u = v as? URL { links.append(u.absoluteString) } }
+        #expect(c.string.contains("licence MIT") && links == ["https://github.com/shadowfid/OneShoot/blob/main/LICENSE", "https://github.com/shadowfid/OneShoot"])
+    }
+
+    @Test func bandIsCutIntoANewCapture() throws {
+        let e = try Editor(), m = e.model, first = try #require(m.current)
+        testBoard.clearContents()
+        let low = Annotation(kind: .rectangle, start: CGPoint(x: 50, y: 200), end: CGPoint(x: 90, y: 240))
+        e.step { m.state.annotations = [low]; m.commit("Essai") }
+        e.step { m.pick(.crop) }
+        // La feuille se dessine avec de la place autour : on vise en tenant compte de ce décalage.
+        let off = m.workspace.origin
+        func at(_ y: CGFloat) -> CGPoint { CGPoint(x: 100 - off.x, y: y - off.y) }
+        e.step { m.startCut() }
+        e.step { e.driver.drag(at(150), at(50)) }
+        #expect(m.band == 50...150)
+        m.cutBand() // ouvre une autre capture, donc vide l'historique : hors d'une étape d'annulation
+        #expect(m.captures.count == 2 && m.current != first && !m.cutting && m.tool == .select)
+        #expect(m.record?.size == CGSize(width: 400, height: 200) && m.state.annotations.first?.frame.minY == 100)
+        #expect(m.store.load().first { $0.id == m.current }?.state == m.state)
+        let kept = try #require(m.captures.first { $0.id == first })
+        #expect(kept.size.height == 300 && kept.state.annotations == [low])
+        #expect(testBoard.pasteboardItems?.isEmpty != false) // pas une nouvelle prise : le presse-papiers ne change pas
+        // Échap quitte le choix de la bande sans quitter l'outil.
+        e.step { m.pick(.crop); m.startCut() }
+        e.driver.key(53)
+        #expect(!m.cutting && m.tool == .crop)
+    }
+
     @Test func movingSnapsToNeighbours() throws {
         let e = try Editor(), m = e.model
         let a = Annotation(kind: .rectangle, start: CGPoint(x: 100, y: 30), end: CGPoint(x: 160, y: 60), filled: true)
@@ -1155,6 +1226,10 @@ struct SelectionTests {
             model.open(rec.id); model.hinted = nil
             model.pick(.crop); model.extend(.right); model.extend(.bottom)
             try await shoot("feuille", RootView(model: model) { _ in }, size)
+            model.resetCrop(); model.startCut()
+            model.band = model.fullRect.height * 0.4...model.fullRect.height * 0.6
+            try await shoot("bande", RootView(model: model) { _ in }, size)
+            model.stopCut()
             model.cancelCrop()
             // Projecteur sur fond marine, sans rien enregistrer dans la bibliothèque d'essai.
             var spot = Annotation(kind: .pixelate, start: CGPoint(x: 130, y: 20), end: CGPoint(x: 330, y: 190))
@@ -1163,6 +1238,18 @@ struct SelectionTests {
             model.state.annotations.append(spot)
             model.state.backdrop = Backdrop()
             try await shoot("fond", RootView(model: model) { _ in }, size)
+            await model.finishReading()
+            model.state.annotations = [Annotation(kind: .highlight, start: CGPoint(x: 20, y: 640), end: CGPoint(x: 700, y: 740), color: .yellow).following(model.textLines())]
+            var bent = Annotation(kind: .arrow, start: CGPoint(x: 120, y: 120), end: CGPoint(x: 820, y: 300), color: .red, lineWidth: 6)
+            bent.via = [CGPoint(x: 330, y: 330), CGPoint(x: 590, y: 110)]
+            var tapered = bent.moved(dx: 0, dy: 230); tapered.arrow = .taper; tapered.color = .blue
+            let marked = model.state.annotations
+            model.state.annotations = [tapered, bent]; model.pick(.select); model.selection = bent.id
+            try await shoot("fleche", RootView(model: model) { _ in }, size)
+            model.state.annotations = marked
+            model.pick(.highlight)
+            try await shoot("surligneur", RootView(model: model) { _ in }, size)
+            model.state.annotations = kept.annotations + [spot]
             model.pick(.pixelate); model.setBlur(.shade)
             try await shoot("ombre", RootView(model: model) { _ in }, size)
             model.setBlur(.mosaic); model.state = kept
