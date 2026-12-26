@@ -138,6 +138,8 @@ struct CaptureOptions: View {
             option("Copier chaque capture dans le presse-papiers", $model.autoCopy)
             option("Montrer une vignette au lieu d’ouvrir l’éditeur", $model.useVignette)
                 .help("Pour une capture lancée au clavier depuis une autre app")
+            option("Inclure OneShoot dans les captures", $model.includeSelf)
+                .help("Pour capturer la fenêtre de OneShoot elle-même. Sinon, elle s’efface.")
             option("Ouvrir OneShoot au démarrage du Mac", Binding(get: { atLogin }, set: { on in
                 if let m = LoginItem.set(on) { model.error = m }
                 atLogin = LoginItem.isOn

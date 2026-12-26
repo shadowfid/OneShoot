@@ -580,11 +580,53 @@ struct GestureTests {
         #expect(width() == 5120)
     }
 
+    @Test func oneShootCanBeCapturedButNotItsTools() {
+        func window(_ id: Int, _ pid: pid_t, _ layer: Int = 0) -> [CFString: Any] {
+            [kCGWindowLayer: layer, kCGWindowAlpha: 1.0, kCGWindowOwnerPID: pid, kCGWindowNumber: NSNumber(value: id), kCGWindowOwnerName: "App",
+             kCGWindowName: "Titre", kCGWindowBounds: CGRect(x: 0, y: 0, width: 300, height: 200).dictionaryRepresentation]
+        }
+        let list = [window(1, getpid()), window(2, getpid()), window(3, 1), window(4, 1, 25)]
+        func ids(_ mine: Bool) -> [CGWindowID] { ScreenCapture.windows(in: list, includingSelf: mine, helpers: [2]).map(\.id) }
+        #expect(ids(false) == [3])
+        #expect(ids(true) == [1, 3]) // la fenêtre de OneShoot, jamais son voile ni son décompte
+        #expect(Countdown.panel(CGRect(x: 0, y: 0, width: 10, height: 10)).identifier == ScreenCapture.helper)
+    }
+
+    /// Vraie prise d'écran, à la demande : ONESHOOT_REEL=1. Rien n'est enregistré.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_REEL"] != nil && CGPreflightScreenCaptureAccess()))
+    func realScreenShowsOneShootOnlyWhenAsked() async throws {
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.main), f = screen.visibleFrame
+        func show(_ color: NSColor, _ x: CGFloat, tool: Bool) -> NSPanel {
+            let p = Countdown.panel(CGRect(x: f.maxX - x, y: f.minY + 20, width: 40, height: 40))
+            p.backgroundColor = color
+            if !tool { p.identifier = nil }
+            p.orderFrontRegardless()
+            return p
+        }
+        let panels = [show(.magenta, 60, tool: false), show(.green, 120, tool: true)]
+        defer { panels.forEach { $0.orderOut(nil) } }
+        try await Task.sleep(for: .milliseconds(400))
+        func seen(_ mine: Bool) async throws -> [Bool] {
+            let all = try await ScreenCapture.grabScreens(includingSelf: mine)
+            let shot = try #require(all.first { $0.screen == screen })
+            return panels.enumerated().map { i, p in
+                let c = NSBitmapImageRep(cgImage: shot.image).colorAt(x: Int((p.frame.midX - screen.frame.minX) * shot.scale), y: Int((screen.frame.maxY - p.frame.midY) * shot.scale))
+                guard let c else { return false }
+                return i == 0 ? c.redComponent > 0.8 && c.greenComponent < 0.35 && c.blueComponent > 0.8 : c.greenComponent > 0.8 && c.redComponent < 0.5 && c.blueComponent < 0.35
+            }
+        }
+        #expect(try await seen(false) == [false, false])
+        #expect(try await seen(true) == [true, false])
+    }
+
     @Test func optionsAreRemembered() throws {
         let (d, clean) = try freshDefaults(); defer { clean() }
         let e = try Editor()
         let m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
-        #expect(m.autoCopy && !m.useVignette)
+        #expect(m.autoCopy && !m.useVignette && !m.includeSelf)
+        m.includeSelf = true
+        #expect(AppModel(store: e.model.store, defaults: d, pasteboard: testBoard).includeSelf)
         m.autoCopy = false
         m.useVignette = true
         #expect(AppModel(store: e.model.store, defaults: d, pasteboard: testBoard).useVignette)

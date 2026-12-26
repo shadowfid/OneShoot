@@ -118,6 +118,8 @@ final class AppModel: ObservableObject {
     /// Copie l'image dès qu'elle est prise.
     @Published var autoCopy: Bool { didSet { defaults.set(autoCopy, forKey: "copieAuto") } }
     /// Montre une vignette après la capture au lieu d'ouvrir l'éditeur.
+    /// OneShoot est dans les captures, au lieu de s'effacer.
+    @Published var includeSelf: Bool { didSet { defaults.set(includeSelf, forKey: "inclureOneShoot") } }
     @Published var useVignette: Bool { didSet { defaults.set(useVignette, forKey: "vignette") } }
     /// Mire affichée pendant le choix d'une zone.
     @Published var reticle: Reticle { didSet { reticle.save(defaults) } }
@@ -147,6 +149,7 @@ final class AppModel: ObservableObject {
         timer = CaptureTimer.saved(defaults)
         reticle = Reticle.saved(defaults)
         useVignette = defaults.bool(forKey: "vignette")
+        includeSelf = defaults.bool(forKey: "inclureOneShoot")
         autoCopy = defaults.object(forKey: "copieAuto") as? Bool ?? true // allumée tant qu'on ne l'a pas éteinte
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()

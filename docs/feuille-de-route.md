@@ -18,6 +18,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.7** Capture d'une page longue en défilant, vignette flottante après la capture (en option). Styles rapides en un clic pour les formes, les flèches et les textes. Pointeur propre aux bords et aux coins. Chaque capture va dans le presse-papiers.
 
+**0.7.1** OneShoot peut capturer sa propre fenêtre, en option.
+
 ## Ensuite
 
 - Sélection de plusieurs annotations à la fois

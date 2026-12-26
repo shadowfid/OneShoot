@@ -22,8 +22,8 @@ final class ScrollCapture {
     func finish() { done = true }
 
     /// `rect` : zone en points, origine en haut à gauche de l'écran. `area` : la même en coordonnées AppKit globales.
-    func run(shot: ScreenShot, rect: CGRect, area: CGRect) async throws -> (image: CGImage, scale: CGFloat, full: Bool)? {
-        let source = try await ScreenCapture.Source(shot.screen)
+    func run(shot: ScreenShot, rect: CGRect, area: CGRect, includingSelf: Bool) async throws -> (image: CGImage, scale: CGFloat, full: Bool)? {
+        let source = try await ScreenCapture.Source(shot.screen, includingSelf: includingSelf)
         let size = ScrollBar.size, visible = shot.screen.visibleFrame
         let bar = Countdown.panel(CGRect(origin: Countdown.place(beside: area, in: visible, size: size), size: size))
         let view = ScrollBar(finish: { [weak self] in self?.done = true }, cancel: { [weak self] in self?.cancelled = true })

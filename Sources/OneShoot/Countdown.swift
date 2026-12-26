@@ -56,6 +56,7 @@ final class Countdown {
     /// Sans activation : l'app que l'on prépare garde le clavier et ses menus ouverts.
     static func panel(_ frame: CGRect) -> NSPanel {
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.identifier = ScreenCapture.helper
         p.level = .screenSaver
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.isOpaque = false

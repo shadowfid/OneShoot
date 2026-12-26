@@ -44,6 +44,7 @@ final class SelectionOverlay {
             for shot in shots {
                 let panel = OverlayPanel(contentRect: shot.screen.frame, styleMask: [.borderless, .nonactivatingPanel],
                                          backing: .buffered, defer: false)
+                panel.identifier = ScreenCapture.helper
                 panel.level = .screenSaver
                 panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
                 panel.hasShadow = false

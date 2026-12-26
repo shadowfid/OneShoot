@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = "OneShoot"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: RootView(model: model) { [weak self] in self?.capture($0) })
+        window.contentViewController = NSHostingController(rootView: RootView(model: model) { [weak self] in self?.capture($0, fromWindow: true) })
         window.setContentSize(NSSize(width: 1240, height: 820))
         window.center()
         window.setFrameAutosaveName("Principale")
@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let k = model.shortcuts
         func title(_ c: Command) -> String { k.label(c).map { "\(c.label)  (\($0))" } ?? c.label }
         return [item(title(.captureRegion), #selector(captureInteractive)), item(title(.captureScreen), #selector(captureFullScreen)),
-                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item("Minuteur", #selector(toggleTimer))]
+                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item("Minuteur", #selector(toggleTimer)), item("Inclure OneShoot", #selector(toggleSelf))]
     }
 
     // MARK: Raccourcis
@@ -120,8 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func captureSameRegion() { capture(.sameRegion) }
     @objc private func captureScrolling() { capture(.scrolling) }
     @objc private func toggleTimer() { model.timer.on.toggle() }
+    @objc private func toggleSelf() { model.includeSelf.toggle() }
 
-    private func capture(_ mode: CaptureMode) {
+    private func capture(_ mode: CaptureMode, fromWindow: Bool = false) {
         // Pendant un défilement, n'importe quel raccourci de capture le termine.
         if let scroll { scroll.finish(); return }
         guard !capturing else { return }
@@ -129,12 +130,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         vignette.close()
         model.endTextEditing()
         let previous = NSWorkspace.shared.frontmostApplication
-        let timer = model.timer
+        let timer = model.timer, shown = model.includeSelf
         Task {
             defer { capturing = false }
             do {
                 try ScreenCapture.ensureAllowed()
-                let shots = try await ScreenCapture.grabScreens()
+                // Le temps que le volet Options, d'où part le clic, ait fini de se fermer.
+                if shown, fromWindow { try await Task.sleep(for: .milliseconds(300)) }
+                let shots = try await ScreenCapture.grabScreens(includingSelf: shown)
                 let choice: Selection?
                 if mode == .fullScreen {
                     let p = NSEvent.mouseLocation
@@ -142,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else if mode == .sameRegion, let again = LastRegion.load()?.selection(in: shots) {
                     choice = again
                 } else {
-                    let windows = ScreenCapture.windows()
+                    let windows = ScreenCapture.windows(includingSelf: shown)
                     NSApp.activate(ignoringOtherApps: true) // sinon le curseur en croix ne s'affiche pas
                     choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, scrolling: mode == .scrolling) { self.model.reticle = $0 }
                 }
@@ -152,18 +155,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     return
                 }
                 if mode == .scrolling {
-                    try await self.scrollPage(choice, back: mine ? nil : previous)
+                    try await self.scrollPage(choice, back: mine ? nil : previous, shown: shown)
                     return
                 }
                 if timer.on {
-                    // La fenêtre de OneShoot s'efface et l'app de départ reprend la main.
-                    NSApp.hide(nil)
+                    // La fenêtre de OneShoot s'efface, sauf si on veut la montrer, et l'app de départ reprend la main.
+                    if !shown { NSApp.hide(nil) }
                     if !mine { previous?.activate() }
                     guard await Countdown().run(seconds: timer.seconds, around: choice.area, on: choice.shot.screen) else {
                         if mine { showWindow() } else { NSApp.unhideWithoutActivation() }
                         return
                     }
-                    choice = try await fresh(choice)
+                    choice = try await fresh(choice, shown: shown)
                 }
                 try await store(choice)
                 present(on: choice.shot.screen, back: mine ? nil : previous)
@@ -192,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         back.activate()
     }
 
-    private func scrollPage(_ choice: Selection, back: NSRunningApplication?) async throws {
+    private func scrollPage(_ choice: Selection, back: NSRunningApplication?, shown: Bool) async throws {
         let shot = choice.shot, f = shot.screen.frame
         // Une fenêtre peut dépasser de l'écran : seule sa partie visible peut défiler sous nos yeux.
         let area = (choice.area ?? f).intersection(f)
@@ -202,12 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         let rect = CGRect(x: area.minX - f.minX, y: f.maxY - area.maxY, width: area.width, height: area.height).integral
-        NSApp.hide(nil)
+        if !shown { NSApp.hide(nil) }
         back?.activate()
         let s = ScrollCapture()
         scroll = s
         defer { scroll = nil }
-        guard let page = try await s.run(shot: shot, rect: rect, area: area) else {
+        guard let page = try await s.run(shot: shot, rect: rect, area: area, includingSelf: shown) else {
             if back == nil { showWindow() } else { NSApp.unhideWithoutActivation() }
             return
         }
@@ -217,14 +220,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Même choix, sur l'écran tel qu'il est après le décompte.
-    private func fresh(_ choice: Selection) async throws -> Selection {
+    private func fresh(_ choice: Selection, shown: Bool) async throws -> Selection {
         let old = choice.shot
-        guard let now = try await ScreenCapture.grabScreens().first(where: { $0.display == old.display }) else { throw CaptureError.noScreen }
+        guard let now = try await ScreenCapture.grabScreens(includingSelf: shown).first(where: { $0.display == old.display }) else { throw CaptureError.noScreen }
         switch choice {
         case .screen: return .screen(now)
         case .region(_, let r): return .region(now, r)
         // Prise sur l'écran, et non la fenêtre seule : un menu ouvert par-dessus doit être dans l'image.
-        case .window(_, let w), .framed(_, let w): return .framed(now, ScreenCapture.windows().first { $0.id == w.id } ?? w)
+        case .window(_, let w), .framed(_, let w): return .framed(now, ScreenCapture.windows(includingSelf: shown).first { $0.id == w.id } ?? w)
         }
     }
 
@@ -333,6 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(toggleTimer):
             i.title = "Minuteur (\(model.timer.seconds) s)"
             i.state = model.timer.on ? .on : .off
+            return true
+        case #selector(toggleSelf):
+            i.state = model.includeSelf ? .on : .off
             return true
         case #selector(trashCurrent), #selector(zoomFit), #selector(zoomActual), #selector(zoomIn), #selector(zoomOut):
             return model.current != nil && model.tab == .editor

@@ -61,16 +61,29 @@ enum ScreenCapture {
         throw CaptureError.notAllowed
     }
 
-    /// Capture tous les écrans, sans les fenêtres de OneShoot.
-    static func grabScreens() async throws -> [ScreenShot] {
+    /// Marque les fenêtres qui servent à capturer (voile, décompte, vignette) : elles ne sont jamais dans l'image.
+    static let helper = NSUserInterfaceItemIdentifier("outil-de-capture")
+    static var helpers: Set<CGWindowID> {
+        Set(NSApp.windows.filter { $0.identifier == helper && $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
+    }
+
+    /// Tout l'écran sauf OneShoot, ou sauf ses seuls outils de capture quand on veut la montrer.
+    private static func filter(_ display: SCDisplay, _ content: SCShareableContent, includingSelf: Bool) -> SCContentFilter {
+        if includingSelf {
+            let tools = helpers
+            return SCContentFilter(display: display, excludingWindows: content.windows.filter { tools.contains($0.windowID) })
+        }
+        return SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
+    }
+
+    /// Capture tous les écrans. Les fenêtres de OneShoot n'y sont que si on le demande.
+    static func grabScreens(includingSelf: Bool) async throws -> [ScreenShot] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let me = content.applications.filter { $0.processID == getpid() }
         var shots: [ScreenShot] = []
         for screen in NSScreen.screens {
             guard let id = screen.displayID,
                   let display = content.displays.first(where: { $0.displayID == id }) else { continue }
-            let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
-            let image = try await shoot(filter)
+            let image = try await shoot(filter(display, content, includingSelf: includingSelf))
             shots.append(ScreenShot(screen: screen, image: image,
                                     scale: CGFloat(image.width) / screen.frame.width, bounds: CGDisplayBounds(id)))
         }
@@ -78,16 +91,16 @@ enum ScreenCapture {
         return shots
     }
 
-    /// Un écran, sans les fenêtres de OneShoot, prêt à être repris plusieurs fois de suite.
+    /// Un écran prêt à être repris plusieurs fois de suite.
     @MainActor
     struct Source {
         private let filter: SCContentFilter
         let scale: CGFloat
 
-        init(_ screen: NSScreen) async throws {
+        init(_ screen: NSScreen, includingSelf: Bool) async throws {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let id = screen.displayID, let display = content.displays.first(where: { $0.displayID == id }) else { throw CaptureError.noScreen }
-            filter = SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
+            filter = ScreenCapture.filter(display, content, includingSelf: includingSelf)
             scale = CGFloat(filter.pointPixelScale)
         }
 
@@ -123,14 +136,18 @@ enum ScreenCapture {
     }
 
     /// Fenêtres ordinaires visibles, de l'avant vers l'arrière.
-    static func windows() -> [WindowInfo] {
+    static func windows(includingSelf: Bool) -> [WindowInfo] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[CFString: Any]] ?? []
-        return list.compactMap { w in
+        return windows(in: list, includingSelf: includingSelf, helpers: helpers)
+    }
+
+    static func windows(in list: [[CFString: Any]], includingSelf: Bool, helpers: Set<CGWindowID>) -> [WindowInfo] {
+        list.compactMap { w in
             guard (w[kCGWindowLayer] as? Int) == 0,
                   (w[kCGWindowAlpha] as? Double ?? 1) > 0,
-                  let pid = w[kCGWindowOwnerPID] as? pid_t, pid != getpid(),
-                  let id = w[kCGWindowNumber] as? CGWindowID,
+                  let pid = w[kCGWindowOwnerPID] as? pid_t, includingSelf || pid != getpid(),
+                  let id = w[kCGWindowNumber] as? CGWindowID, !helpers.contains(id),
                   let dict = w[kCGWindowBounds] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: dict),
                   frame.width >= 40, frame.height >= 40 else { return nil }
