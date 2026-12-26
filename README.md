@@ -30,7 +30,17 @@ scripts/build-app.sh
 
 L'app est créée dans `dist/OneShoot.app` ; la glisser dans Applications. À la première capture, macOS demande d'autoriser l'enregistrement de l'écran, puis de relancer l'app.
 
-L'app est signée localement (« ad hoc »). Après une recompilation, macOS peut redemander l'autorisation.
+Pour que macOS garde cette autorisation d'une version à l'autre, créer une fois sur chaque Mac un certificat local, avant de compiler :
+
+```bash
+scripts/make-certificate.sh
+```
+
+À la première signature, macOS demande le mot de passe de session : choisir « Toujours autoriser ». Sans ce certificat, l'app est signée « ad hoc » et macOS redemande l'autorisation après chaque recompilation. Si la capture reste bloquée alors que OneShoot est activée dans les Réglages, effacer l'ancienne autorisation puis relancer l'app :
+
+```bash
+tccutil reset ScreenCapture local.oneshoot.app
+```
 
 ## Développer
 

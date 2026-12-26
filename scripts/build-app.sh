@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Compile OneShoot et assemble dist/OneShoot.app (signature locale « ad hoc »).
+# Compile OneShoot et assemble dist/OneShoot.app .
 set -euo pipefail
 cd "${0:A:h}/.."
 
@@ -23,7 +23,9 @@ fi
 cp Resources/olorun-logo.png "$APP/Contents/Resources/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --sign - "$APP"
+# Certificat local s'il existe (scripts/make-certificate.sh), sinon signature « ad hoc ».
+IDENTITY="$(security find-identity -p codesigning | awk '/"OneShoot Signature locale"/ { print $2; exit }')"
+codesign --force --sign "${IDENTITY:--}" "$APP"
 rm -rf "$FINAL"
 mv "$APP" "$FINAL"
 rmdir "${APP:h}"
