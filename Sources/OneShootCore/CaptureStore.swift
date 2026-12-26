@@ -18,6 +18,12 @@ public struct CaptureRecord: Codable, Identifiable, Equatable, Sendable {
     public var project: String?
     public var isFavorite: Bool { favorite == true }
 
+    /// La même capture, avec une autre image d'origine.
+    func with(state: EditState, pixelWidth: Int, pixelHeight: Int) -> CaptureRecord {
+        CaptureRecord(id: id, title: title, createdAt: createdAt, pixelWidth: pixelWidth, pixelHeight: pixelHeight, scale: scale,
+                      state: state, favorite: favorite, note: note, project: project)
+    }
+
     public var size: CGSize { CGSize(width: CGFloat(pixelWidth) / scale, height: CGFloat(pixelHeight) / scale) }
 }
 

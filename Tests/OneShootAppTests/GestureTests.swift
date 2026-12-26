@@ -934,6 +934,54 @@ struct GestureTests {
         #expect(m.store.load().first?.state == m.state)
     }
 
+    @Test func erasingTheOriginalCannotBeUndone() async throws {
+        let e = try Editor(), m = e.model
+        let id = try #require(m.current)
+        m.askErase(id)
+        #expect(m.erasing == nil) // rien n'est caché
+        var hide = Annotation(kind: .pixelate, start: CGPoint(x: 50, y: 50), end: CGPoint(x: 150, y: 100), color: .blue)
+        hide.blur = .solid
+        let mark = Annotation(kind: .rectangle, start: CGPoint(x: 200, y: 50), end: CGPoint(x: 260, y: 100))
+        e.step { m.state.annotations = [hide, mark]; m.commit("Essai") }
+        m.askErase(id)
+        #expect(m.erasing == id)
+        await m.eraseOriginal(id)
+        e.canvas.refresh()
+        #expect(m.state.annotations == [mark] && !m.undo.canUndo && m.current == id && m.error == nil && m.notice != nil)
+        #expect(m.sample(at: CGPoint(x: 100, y: 75), side: 1)?.color?.hex == RGBA.blue.hex)
+        #expect(m.store.load().first?.state == m.state)
+        // On continue de travailler sur la même capture.
+        e.step { m.pick(.shape) }
+        e.step { e.driver.drag(CGPoint(x: 20, y: 200), CGPoint(x: 80, y: 260)) }
+        #expect(m.state.annotations.count == 2 && m.store.load().first?.state == m.state)
+        await m.finishReading()
+        #expect(m.store.reading(id) != nil)
+    }
+
+    @Test func oldCapturesLeaveOnlyWhenAsked() throws {
+        let e = try Editor(), name = "oneshoot-essai-\(UUID().uuidString)", d = try #require(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        let old = try e.model.store.add(image: blank(20, 20), scale: 1, title: "Vieille", date: Date().addingTimeInterval(-100 * 86_400))
+        let m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        var gone: [UUID] = []
+        m.bin = { gone.append($0) }
+        #expect(m.keepDays == 0 && m.captures.count == 2)
+        m.cleanUp()
+        m.setKeepDays(365) // rien d'assez vieux : pas de question
+        #expect(m.keepDays == 365 && m.askedDays == nil && gone.isEmpty)
+        m.setKeepDays(90)
+        #expect(m.keepDays == 365 && m.askedDays == 90 && gone.isEmpty)
+        m.confirmKeepDays(90)
+        #expect(gone == [old.id] && m.captures.count == 1)
+        #expect(AppModel(store: m.store, defaults: d, pasteboard: testBoard).keepDays == 90)
+        // La capture ouverte reste, quel que soit son âge.
+        let again = AppModel(store: m.store, defaults: d, pasteboard: testBoard)
+        again.bin = { gone.append($0) }
+        again.open(old.id)
+        again.cleanUp()
+        #expect(gone.count == 1)
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -1433,7 +1481,7 @@ struct SelectionTests {
         if let first = model.captures.first, !first.isFavorite { model.toggleFavorite(first.id) }
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
-        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 460))
+        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 520))
         try await shoot("mire", CaptureOptions(model: model, keys: model.shortcuts, page: .reticle) { _ in }.background(Color.white), CGSize(width: 320, height: 580))
         // L'écran de capture avec chaque mire, sur une image réelle agrandie à la taille de l'écran.
         if let screen = NSScreen.screens.first, let rec = model.captures.first, let img = model.store.original(rec.id) {
@@ -1523,6 +1571,13 @@ struct SelectionTests {
             try await shoot("loupe-choisie", RootView(model: model) { _ in }, CGSize(width: 990, height: 900))
             model.pick(.pen)
             try await shoot("crayon", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))
+            let beforeHiding = model.state
+            var secret = Annotation(kind: .pixelate, start: CGPoint(x: 230, y: 480), end: CGPoint(x: 420, y: 540), color: .black)
+            secret.blur = .solid
+            model.state.annotations = [secret]
+            model.pick(.pixelate)
+            try await shoot("effacer", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))
+            model.state = beforeHiding
             var zone = Annotation(kind: .text, start: CGPoint(x: 120, y: 150), end: .zero, color: .blue, text: "Une zone d’écriture tracée à la souris : le texte passe seul à la ligne.", fontSize: 26)
             zone.textWidth = 330; zone.look = .box; zone.align = .center; zone.italic = true
             var pale = Annotation(kind: .text, start: CGPoint(x: 560, y: 180), end: .zero, color: .red, text: "Opacité 50 %", fontSize: 34)

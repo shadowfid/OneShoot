@@ -25,6 +25,20 @@ struct RootView: View {
         .alert("OneShoot", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
             Button("OK") {}
         } message: { Text(model.notice ?? "") }
+        .alert("Effacer l’original pour de bon ?", isPresented: Binding(get: { model.erasing != nil }, set: { if !$0 { model.erasing = nil } })) {
+            Button("Effacer", role: .destructive) { if let id = model.erasing { Task { await model.eraseOriginal(id) } } }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Ce qui est flouté ou recadré sera retiré de l’image gardée par OneShoot. Vous ne pourrez plus enlever ces floutages, élargir le cadre, ni annuler.\n\nUne forme pleine posée sur un détail ne l’efface pas : utilisez Flouter pour cela.")
+        }
+        .alert("Mettre les vieilles captures à la corbeille ?", isPresented: Binding(get: { model.askedDays != nil }, set: { if !$0 { model.askedDays = nil } })) {
+            Button("Mettre à la corbeille", role: .destructive) { if let d = model.askedDays { model.confirmKeepDays(d) } }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            let n = model.askedDays.map { model.old($0).count } ?? 0
+            Text((n == 1 ? "1 capture a plus de \(CaptureOptions.age(model.askedDays ?? 0)) et part tout de suite." : "\(n) captures ont plus de \(CaptureOptions.age(model.askedDays ?? 0)) et partent tout de suite.")
+                 + " Les suivantes partiront en atteignant cet âge. Vos favoris et vos dossiers restent.")
+        }
         .alert("OneShoot a été mise à jour", isPresented: $model.needsRelaunch) {
             Button("Relancer") { model.relaunch() }
             Button("Plus tard", role: .cancel) {}
@@ -95,6 +109,8 @@ struct CaptureOptions: View {
     @ViewState private var atLogin = LoginItem.isOn
     let capture: (CaptureMode) -> Void
 
+    static func age(_ days: Int) -> String { days == 0 ? "Jamais" : days == 365 ? "un an" : "\(days) jours" }
+
     /// Libellé à gauche, sur deux lignes au besoin, interrupteurs alignés à droite.
     private func option(_ name: String, _ on: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
@@ -144,6 +160,15 @@ struct CaptureOptions: View {
                 if let m = LoginItem.set(on) { model.error = m }
                 atLogin = LoginItem.isOn
             }))
+            HStack(spacing: 12) {
+                Text("Mettre les vieilles captures à la corbeille").font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Picker("Âge", selection: Binding(get: { model.keepDays }, set: { model.setKeepDays($0) })) {
+                    ForEach(Cleanup.choices, id: \.self) { Text($0 == 0 ? "Jamais" : "Après \(Self.age($0))").tag($0) }
+                }
+                .labelsHidden().controlSize(.small).fixedSize()
+            }
+            .help("Les favoris et les captures rangées dans un dossier restent toujours. La corbeille permet de les reprendre.")
             Divider()
             HStack(spacing: 8) {
                 Button { capture(.interactive) } label: { Label("Capturer", systemImage: "viewfinder") }
@@ -692,6 +717,10 @@ private struct Properties: View {
                 Button(model.reading ? "Lecture de l’image…" : "Flouter les données") { model.blurSensitive() }.buttonStyle(BoxButton()).disabled(model.reading)
                     .help("Trouve et floute les e-mails, téléphones, IBAN et numéros de carte")
             }
+            if let id = model.current, !model.state.hiding.isEmpty {
+                Button("Effacer l’original…") { model.askErase(id) }.buttonStyle(BoxButton())
+                    .help("Retire pour de bon ce qui est flouté ou recadré de l’image gardée par OneShoot")
+            }
             section("Mode") {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 2), alignment: .leading, spacing: 8) {
                     ForEach([(BlurMode.mosaic, "Pavés"), (.soft, "Flou"), (.solid, "Cache"), (.shade, "Ombre")], id: \.0) { m, name in blurButton(m, name) }
@@ -719,7 +748,7 @@ private struct Properties: View {
                 }
             }
             Text(model.style.blur == .shade ? "Attire l’œil sur une zone. Ce qui est assombri reste lisible : ce mode ne cache rien."
-                 : model.style.blur == .solid ? "Rien ne reste de la zone dans l’image copiée ou exportée. L’original reste dans la bibliothèque."
+                 : model.style.blur == .solid ? "Rien ne reste de la zone dans l’image copiée ou exportée. L’original reste dans la bibliothèque, sauf si vous l’effacez."
                  : "Pour un mot de passe ou un numéro, préférez « Cache » : lui ne laisse rien deviner.")
                 .font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
         } else {
@@ -1338,6 +1367,7 @@ private struct Cell: View {
             Button("Renommer…") { name = rec.title; renaming = true }
             if inLibrary { Menu("Dossier") { FolderMenu(model: model, ids: [rec.id], ask: ask) } }
             Divider()
+            if model.hides(rec) { Button("Effacer l’original…") { model.askErase(rec.id) } }
             Button("Mettre à la corbeille", role: .destructive) { model.delete(rec.id) }
         }
         .alert("Renommer la capture", isPresented: $renaming) {

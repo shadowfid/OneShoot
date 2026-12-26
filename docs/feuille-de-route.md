@@ -36,12 +36,12 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.14** Crayon à main levée, et loupe posée sur l'image pour agrandir un détail. Une seule installation à la fois.
 
+**0.15** Effacement définitif de ce qui est flouté ou recadré. Nettoyage automatique des vieilles captures, en option.
+
 ## Ensuite
 
 - Copier le style d'un élément sur un autre
 - Pointeur de la souris dans la capture, en option
-- Nettoyage automatique des vieilles captures, en option (G)
-- Effacer définitivement l'original d'une capture floutée
 - Plan de travail : réunir plusieurs captures en une seule image (maquette E)
 
 ## Windows

@@ -155,6 +155,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var reading = false
     private var readingTask: Task<Void, Never>?
     private var lineCache: (id: UUID, lines: [CGRect])?
+    /// Capture dont on demande s'il faut effacer l'original pour de bon.
+    @Published var erasing: UUID?
+    /// Âge choisi pour le nettoyage, en jours, tant qu'il attend la réponse de l'utilisateur.
+    @Published var askedDays: Int?
+    /// Les captures plus vieilles vont à la corbeille ; zéro : jamais.
+    @Published private(set) var keepDays: Int { didSet { defaults.set(keepDays, forKey: "garderJours") } }
+    /// Met un dossier de capture à la corbeille ; les essais le remplacent pour ne pas remplir celle de l'utilisateur.
+    var bin: (UUID) throws -> Void
     @Published var needsPermission = false
     @Published var needsRelaunch = false
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
@@ -194,6 +202,8 @@ final class AppModel: ObservableObject {
         self.pasteboard = pasteboard
         self.store = store
         self.defaults = defaults
+        bin = { try store.trash($0) }
+        keepDays = defaults.integer(forKey: "garderJours")
         shortcuts = Shortcuts(defaults: defaults)
         timer = CaptureTimer.saved(defaults)
         reticle = Reticle.saved(defaults)
@@ -255,6 +265,7 @@ final class AppModel: ObservableObject {
             open(rec.id)
             if autoCopy, annotations.isEmpty, state == nil { copy() } // un montage n'est pas une nouvelle prise
             readTexts()
+            cleanUp()
         } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
     }
 
@@ -282,7 +293,7 @@ final class AppModel: ObservableObject {
     }
 
     func delete(_ id: UUID) {
-        do { try store.trash(id) } catch {
+        do { try bin(id) } catch {
             self.error = "La capture n’a pas pu être mise à la corbeille. \(error.localizedDescription)"
             return
         }
@@ -311,6 +322,50 @@ final class AppModel: ObservableObject {
         captures[i].favorite = captures[i].isFavorite ? nil : true
         save(captures[i])
     }
+
+    // MARK: Confidentialité
+
+    func hides(_ rec: CaptureRecord) -> Bool { (rec.id == current ? state : rec.state).hidesSomething(size: rec.size) }
+
+    func askErase(_ id: UUID) {
+        endTextEditing()
+        guard let rec = captures.first(where: { $0.id == id }), hides(rec) else { return }
+        erasing = id
+    }
+
+    /// Efface pour de bon ce qui est flouté ou recadré dans l'original. Rien ne permet de revenir en arrière.
+    func eraseOriginal(_ id: UUID) async {
+        endTextEditing()
+        if id == current, tool == .crop { pick(.select) } // garde la feuille réglée
+        // Une lecture en cours porte sur l'ancienne image : son texte ne doit pas être écrit après coup.
+        while let t = readingTask { await t.value; if readingTask == t { break } }
+        guard !reading else { notice = "OneShoot lit encore l’image. Réessayez dans un instant."; return }
+        guard let i = captures.firstIndex(where: { $0.id == id }), hides(captures[i]) else { return }
+        if id == current { captures[i].state = state }
+        do { captures[i] = try store.eraseHidden(captures[i]) } catch {
+            self.error = "L’original n’a pas pu être effacé. Rien n’a changé. \(error.localizedDescription)"
+            return
+        }
+        texts[id] = nil
+        if lineCache?.id == id { lineCache = nil }
+        if id == current { // l'annulation ramènerait des floutages sur une image qui n'en a plus besoin
+            let place = tab
+            current = nil
+            open(id)
+            tab = place
+        }
+        readTexts()
+        notice = "Ce qui était caché est effacé de cette capture. Les copies déjà exportées et vos sauvegardes ne changent pas."
+    }
+
+    /// Choisit l'âge du nettoyage. S'il faut mettre des captures à la corbeille tout de suite, on demande d'abord.
+    func setKeepDays(_ days: Int) {
+        if old(days).isEmpty { keepDays = days } else { askedDays = days }
+    }
+    func confirmKeepDays(_ days: Int) { keepDays = days; cleanUp() }
+    /// Captures que ce réglage enverrait à la corbeille ; jamais celle qui est ouverte.
+    func old(_ days: Int) -> [CaptureRecord] { Cleanup.old(captures, days: days).filter { $0.id != current } }
+    func cleanUp() { delete(Set(old(keepDays).map(\.id))) }
 
     // MARK: Dossiers
 

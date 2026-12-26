@@ -811,3 +811,61 @@ private func marked() -> CGImage {
     #expect(kept.start == CGPoint(x: 100, y: 200) && kept.end == CGPoint(x: 50, y: 150) && kept.loupeSide == 60)
     #expect(try after(loupe(at: CGPoint(x: 100, y: 300), on: CGPoint(x: 50, y: 150))).isEmpty) // son détail a disparu
 }
+
+@Test func hiddenPartsAreErasedForGood() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CaptureStore(root: root)
+    // Un carré noir secret sous un cache bleu, et un autre hors du cadre.
+    let marks = [CGRect(x: 60, y: 30, width: 20, height: 20), CGRect(x: 2, y: 2, width: 10, height: 10)].map {
+        Annotation(kind: .rectangle, start: $0.origin, end: CGPoint(x: $0.maxX, y: $0.maxY), color: .black, filled: true)
+    }
+    let image = try #require(Renderer.render(image: plain(400, 200), scale: 2, state: EditState(annotations: marks)))
+    var rec = try store.add(image: image, scale: 2, title: "Secret")
+    var hide = Annotation(kind: .pixelate, start: CGPoint(x: 50, y: 20), end: CGPoint(x: 90, y: 60), color: .blue)
+    hide.blur = .solid
+    var bubble = Annotation(kind: .callout, start: CGPoint(x: 140, y: 40), end: CGPoint(x: 120, y: 80), color: .red, text: "Ici", fontSize: 12)
+    bubble.textWidth = 30
+    rec.state = EditState(annotations: [hide, bubble, loupe(at: CGPoint(x: 150, y: 75), on: CGPoint(x: 100, y: 80), side: 30)], crop: CGRect(x: 20, y: 10, width: 160, height: 85))
+    rec.favorite = true; rec.project = "Banque"
+    try store.save(rec)
+    _ = store.read(rec)
+    #expect(store.reading(rec.id) != nil && rec.state.hidesSomething(size: rec.size))
+    let before = try #require(store.rendered(rec))
+
+    let new = try store.eraseHidden(rec)
+    #expect(new.id == rec.id && new.createdAt == rec.createdAt && new.isFavorite && new.project == "Banque" && new.size == CGSize(width: 160, height: 85))
+    #expect(new.state.crop == nil && new.state.annotations.map(\.kind) == [.callout, .loupe] && !new.state.hidesSomething(size: new.size))
+    #expect(new.state.annotations[0].end == CGPoint(x: 100, y: 70) && new.state.annotations[1].end == CGPoint(x: 80, y: 70))
+    // Ce qu'on voit n'a pas changé…
+    let after = try #require(store.rendered(new))
+    #expect(after.width == before.width && after.height == before.height)
+    for (x, y) in [(5, 5), (100, 50), (240, 60), (200, 140), (300, 160)] { #expect(zip(pixel(after, x, y), pixel(before, x, y)).allSatisfy { abs($0 - $1) < 6 }, "\(x) \(y)") }
+    // … et l'original ne garde plus rien : le carré noir est devenu bleu, le texte lu a disparu.
+    let kept = try #require(store.original(rec.id))
+    #expect(kept.width == 320 && pixel(kept, 100, 60)[2] > 200)
+    #expect(store.reading(rec.id) == nil && store.load() == [new])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [rec.id.uuidString])
+}
+
+@Test func shadesAndPlainCapturesHideNothing() {
+    var shade = Annotation(kind: .pixelate, start: .zero, end: CGPoint(x: 10, y: 10))
+    shade.blur = .shade
+    let size = CGSize(width: 100, height: 100)
+    #expect(!EditState(annotations: [shade]).hidesSomething(size: size))
+    #expect(!EditState(crop: CGRect(x: -20, y: -20, width: 140, height: 140)).hidesSomething(size: size)) // feuille agrandie
+    #expect(EditState(crop: CGRect(x: 0, y: 0, width: 50, height: 100)).hidesSomething(size: size))
+}
+
+@Test func cleanupSparesWhatMatters() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CaptureStore(root: root), now = Date()
+    func add(_ days: Double) throws -> CaptureRecord { try store.add(image: plain(10, 10), scale: 1, title: "\(days)", date: now.addingTimeInterval(-days * 86_400)) }
+    let recent = try add(29), old = try add(31)
+    var star = try add(400), filed = try add(400)
+    star.favorite = true; filed.project = "Client"
+    let all = [recent, old, star, filed]
+    #expect(Cleanup.old(all, days: 30, now: now).map(\.id) == [old.id])
+    #expect(Cleanup.old(all, days: 90, now: now).isEmpty && Cleanup.old(all, days: 0, now: now).isEmpty)
+}

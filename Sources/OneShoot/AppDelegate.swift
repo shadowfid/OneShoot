@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ n: Notification) {
         _ = ScreenCapture.launched
-        do { model = AppModel(store: try CaptureStore(root: CaptureStore.defaultRoot), pasteboard: .general) } catch {
+        do { model = AppModel(store: try CaptureStore(root: CaptureStore.defaultRoot), pasteboard: .general); model.cleanUp() } catch {
             let a = NSAlert()
             a.messageText = "La bibliothèque n’a pas pu être ouverte."
             a.informativeText = error.localizedDescription

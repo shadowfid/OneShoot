@@ -22,6 +22,7 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Dossiers** : ranger les captures par client ou par projet, et n'afficher qu'un dossier.
 - **Crayon** : dessiner à main levée, en trait plein ou pointillé. ⇧ enfoncée, le trait reste droit.
 - **Loupe** : agrandir un détail de l'image, relié à l'endroit d'où il vient. Un détail flouté, couvert ou recadré le reste dans la loupe.
+- **Nettoyage automatique**, en option : les captures de plus de 30 jours, 90 jours ou un an vont à la corbeille. Les favoris et les dossiers restent.
 - **Pipette** : relever une couleur dans l'image, avec une loupe, et copier son code (`#1F7AF2`).
 - **QR codes** : lire ceux de la capture, copier leur contenu ou ouvrir le site. La lecture se fait sur le Mac.
 - **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole. Un tampon garde ses proportions, se range dans un coin et peut être transparent.
@@ -107,7 +108,7 @@ scripts/test.sh
 
 Les captures sont dans `~/Library/Application Support/OneShoot/Captures`, un dossier par capture : `original.png` et `capture.json`. La variable `ONESHOOT_LIBRARY` permet d'utiliser une autre bibliothèque pour les essais.
 
-**À savoir :** le floutage s'applique à l'image copiée ou exportée. L'original non flouté reste dans la bibliothèque.
+**À savoir :** le floutage s'applique à l'image copiée ou exportée. L'original non flouté reste dans la bibliothèque, sauf si vous choisissez « Effacer l'original… » dans l'outil Flouter. Ce qui est flouté ou recadré disparaît alors pour de bon de la capture. Les copies déjà exportées et vos sauvegardes ne changent pas.
 
 ## Licence
 
