@@ -22,6 +22,12 @@ struct RootView: View {
         .alert("Un problème est survenu", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") {}
         } message: { Text(model.error ?? "") }
+        .alert("OneShoot a été mise à jour", isPresented: $model.needsRelaunch) {
+            Button("Relancer") { model.relaunch() }
+            Button("Plus tard", role: .cancel) {}
+        } message: {
+            Text("Relancez OneShoot pour pouvoir capturer. Vos captures sont conservées.")
+        }
         .alert("Autorisation nécessaire", isPresented: $model.needsPermission) {
             Button("Ouvrir les Réglages") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
@@ -197,11 +203,22 @@ private struct Properties: View {
             Text(title).font(.system(size: 14, weight: .bold))
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    // En premier : ces actions doivent rester visibles sans faire défiler.
+                    if model.selected != nil {
+                        section("Élément choisi") {
+                            HStack(spacing: 6) {
+                                Button("Dupliquer") { model.duplicateSelection() }.help("⌘D")
+                                Button("Supprimer") { model.deleteSelection() }.help("Touche Effacer")
+                            }
+                            HStack(spacing: 6) {
+                                Button("Devant") { model.reorder(front: true) }.disabled(!model.canReorder(front: true)).help("Mettre devant les autres (⌥⌘↑)")
+                                Button("Derrière") { model.reorder(front: false) }.disabled(!model.canReorder(front: false)).help("Mettre derrière les autres (⌥⌘↓)")
+                            }
+                        }
+                        .buttonStyle(BoxButton())
+                    }
                     if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
                         Text("Cliquez sur une annotation pour la modifier, ou choisissez un outil.").font(.system(size: 13)).foregroundStyle(Theme.slate)
-                    }
-                    if model.selected != nil {
-                        Button { model.deleteSelection() } label: { Label("Supprimer", systemImage: "trash") }.buttonStyle(BoxButton())
                     }
                 }
                 .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
@@ -237,12 +254,54 @@ private struct Properties: View {
         }
     }
 
+    /// Styles enregistrés pour cet outil : un clic les applique, un clic droit les retire.
+    private func mine(_ kind: AnnotationKind) -> some View {
+        section("Mes styles") {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(43), spacing: 8), count: 4), alignment: .leading, spacing: 8) {
+                ForEach(Array(model.styles(for: kind).enumerated()), id: \.offset) { i, s in
+                    Button { model.apply(s) } label: {
+                        Image(nsImage: Swatch.image(kind, s)).clipShape(RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(model.style == s ? Theme.navy : Theme.line, lineWidth: model.style == s ? 2 : 1))
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Mon style \(i + 1)").help("Clic droit pour retirer ce style")
+                    .contextMenu { Button("Retirer ce style") { model.removeStyle(s, for: kind) } }
+                }
+                if model.styles(for: kind).count < AppModel.maxStyles {
+                    Button { model.saveStyle() } label: {
+                        Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).frame(width: 43, height: 32)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Theme.canvas))
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(!model.canSaveStyle).opacity(model.canSaveStyle ? 1 : 0.4)
+                    .help("Garder les réglages actuels comme style").accessibilityLabel("Garder ces réglages comme style")
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func controls(_ kind: AnnotationKind) -> some View {
+        mine(kind)
+        settings(kind)
+    }
+
+    @ViewBuilder private func settings(_ kind: AnnotationKind) -> some View {
         if kind == .pixelate {
             section("Mode") {
                 choice("Mode", \.blur, [(.mosaic, "Pavés"), (.soft, "Flou"), (.solid, "Cache")])
             }
-            section("Forme") { choice("Forme", \.oval, [(false, "Rectangle"), (true, "Ovale")]) }
+            // Une zone déjà tracée au pinceau n'a pas d'autre forme possible, et inversement.
+            if model.selected == nil {
+                section("Forme") { choice("Forme", \.area, [(.rectangle, "Rect."), (.oval, "Ovale"), (.brush, "Pinceau")]) }
+            } else if model.style.area != .brush {
+                section("Forme") { choice("Forme", \.area, [(.rectangle, "Rectangle"), (.oval, "Ovale")]) }
+            }
+            if model.style.area == .brush {
+                section("Taille du pinceau : \(Int(model.style.lineWidth)) pt") {
+                    Slider(value: Binding(get: { model.style.lineWidth }, set: { var s = model.style; s.lineWidth = $0.rounded(); model.setStyle(s, final: false) }),
+                           in: 8...120) { if !$0 { model.commit("Modifier le style") } }
+                        .accessibilityLabel("Taille du pinceau")
+                }
+            }
             section("Zone à cacher") { choice("Zone à cacher", \.outside, [(false, "Dedans"), (true, "Autour")]) }
             if model.style.blur == .solid { colors } else {
                 section("Force : \(Int((model.style.strength * 100).rounded())) %") {
@@ -374,6 +433,46 @@ private struct Properties: View {
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.slate)
             content()
         }
+    }
+}
+
+/// Vignette d'un style, dessinée par le même code que les captures.
+@MainActor
+private enum Swatch {
+    static let size = CGSize(width: 43, height: 32)
+    private static let paper = make { ctx in ctx.setFillColor(CGColor(srgbRed: 0.93, green: 0.945, blue: 0.953, alpha: 1)); ctx.fill(CGRect(origin: .zero, size: size)) }
+    /// Faux texte, pour que l'effet d'un floutage se voie.
+    private static let lines = make { ctx in
+        ctx.setFillColor(.white); ctx.fill(CGRect(origin: .zero, size: size))
+        ctx.setFillColor(Theme.navyNS.cgColor)
+        for (y, w) in [(5, 34), (12, 24), (19, 37), (26, 18)] { ctx.fill(CGRect(x: 3, y: y, width: w, height: 3)) }
+    }
+
+    private static func make(_ draw: (CGContext) -> Void) -> CGImage {
+        let ctx = CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.scaleBy(x: 2, y: 2)
+        draw(ctx)
+        return ctx.makeImage()!
+    }
+
+    static func image(_ kind: AnnotationKind, _ style: Style) -> NSImage {
+        var s = style
+        s.fontSize = max(8, min(13, style.fontSize * 0.6))
+        var a = Annotation(kind: kind, start: CGPoint(x: 6, y: 6), end: CGPoint(x: 37, y: 26))
+        switch kind {
+        case .arrow: a.start = CGPoint(x: 7, y: 26); a.end = CGPoint(x: 36, y: 6); s.lineWidth = min(6, style.lineWidth)
+        case .text: a.start = CGPoint(x: 6, y: 6); a.text = "Ab"
+        case .callout: a.start = CGPoint(x: 25, y: 12); a.end = CGPoint(x: 6, y: 29); a.text = "A"
+        case .number: a.start = CGPoint(x: 21.5, y: 16); a.text = "1"
+        case .pixelate where style.area == .brush:
+            s.lineWidth = max(6, min(18, style.lineWidth * 0.35))
+            a.points = [CGPoint(x: 9, y: 22), CGPoint(x: 18, y: 10), CGPoint(x: 26, y: 21), CGPoint(x: 35, y: 9)]
+        default: break
+        }
+        let base = kind == .pixelate ? lines : paper
+        let out = Renderer.render(image: base, scale: 2, state: EditState(annotations: [s.applied(to: a)])) ?? base
+        return NSImage(cgImage: out, size: size)
     }
 }
 

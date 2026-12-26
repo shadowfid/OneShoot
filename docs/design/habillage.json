@@ -1,0 +1,22 @@
+{
+  "nom": "OneShoot",
+  "source": "Sources/OneShoot/Theme.swift, couleurs de la charte Olorun Technologies. L'application n'a pas de mode sombre ; celui des pages reprend le marine et l'ardoise de la charte.",
+  "couleurs": {
+    "principale": "#c62834",
+    "secondaire": "#0e2230",
+    "accent": "#e63946",
+    "fond": "#eef1f3",
+    "panneau": "#ffffff",
+    "texte": "#0e2230",
+    "info": "#1f4e66"
+  },
+  "formes": {
+    "rayon": 6,
+    "ombre": false
+  },
+  "sombre": {
+    "fond": "#0e2230",
+    "panneau": "#3b4f5c",
+    "texte": "#eef1f3"
+  }
+}

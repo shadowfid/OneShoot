@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var capturing = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        _ = ScreenCapture.launched
         do { model = AppModel(store: try CaptureStore(root: CaptureStore.defaultRoot)) } catch {
             let a = NSAlert()
             a.messageText = "La bibliothèque n’a pas pu être ouverte."
@@ -117,6 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             } catch CaptureError.notAllowed {
                 showWindow()
                 model.needsPermission = true
+            } catch CaptureError.replaced {
+                showWindow()
+                model.needsRelaunch = true
             } catch {
                 showWindow()
                 model.error = "La capture a échoué. \(error.localizedDescription)"
@@ -176,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             holder.submenu = m
             bar.addItem(holder)
         }
+        func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt32(key))!) }
         // Sans cible : ces actions vont à l'élément actif (champ de texte, fenêtre).
         func free(_ t: String, _ s: Selector, _ k: String, _ m: NSEvent.ModifierFlags = .command) -> NSMenuItem {
             let i = NSMenuItem(title: t, action: s, keyEquivalent: k)
@@ -193,7 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                          free("Fermer la fenêtre", #selector(NSWindow.performClose(_:)), "w")])
         menu("Édition", [free("Annuler", Selector(("undo:")), "z"), free("Rétablir", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                          free("Couper", #selector(NSText.cut(_:)), "x"), free("Copier", #selector(NSText.copy(_:)), "c"),
-                         free("Coller", #selector(NSText.paste(_:)), "v"), free("Tout sélectionner", #selector(NSText.selectAll(_:)), "a")])
+                         free("Coller", #selector(NSText.paste(_:)), "v"), free("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), .separator(),
+                         item("Dupliquer l’élément", #selector(duplicateItem), "d"),
+                         item("Mettre devant", #selector(bringToFront), arrow(NSUpArrowFunctionKey), [.command, .option]),
+                         item("Mettre derrière", #selector(sendToBack), arrow(NSDownArrowFunctionKey), [.command, .option])])
         menu("Présentation", [item("Ajuster à la fenêtre", #selector(zoomFit), "0"), item("Taille réelle", #selector(zoomActual), "1"),
                               item("Agrandir", #selector(zoomIn), "+"), item("Réduire", #selector(zoomOut), "-")])
         let windows = NSMenuItem(title: "Fenêtre", action: nil, keyEquivalent: "")
@@ -209,6 +217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func copy(_ sender: Any?) { model.copy() }
     @objc private func exportCurrent() { model.export() }
     @objc private func trashCurrent() { if let id = model.current { model.delete(id) } }
+    @objc private func duplicateItem() { model.duplicateSelection() }
+    @objc private func bringToFront() { model.reorder(front: true) }
+    @objc private func sendToBack() { model.reorder(front: false) }
     @objc private func zoomFit() { model.zoom(.fit) }
     @objc private func zoomActual() { model.zoom(.actual) }
     @objc private func zoomIn() { model.zoom(.zoomIn) }
@@ -217,6 +228,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
         case #selector(copy(_:)), #selector(exportCurrent): return model.current != nil
+        case #selector(duplicateItem): return model.tab == .editor && model.selected != nil
+        case #selector(bringToFront): return model.tab == .editor && model.canReorder(front: true)
+        case #selector(sendToBack): return model.tab == .editor && model.canReorder(front: false)
         case #selector(captureSameRegion): return LastRegion.load() != nil
         case #selector(toggleTimer):
             i.title = "Minuteur (\(model.timer.seconds) s)"

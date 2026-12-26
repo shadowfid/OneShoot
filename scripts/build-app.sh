@@ -6,7 +6,7 @@ cd "${0:A:h}/.."
 swift build -c release --product OneShoot
 BIN="$(swift build -c release --show-bin-path)/OneShoot"
 FINAL="dist/OneShoot.app"
-# Assemblée à part puis mise en place d'un coup : une version déjà ouverte continue de tourner.
+# Assemblée à part, puis mise en place d'un coup.
 APP="dist/.nouvelle/OneShoot.app"
 
 rm -rf "${APP:h}"
@@ -26,6 +26,11 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Certificat local s'il existe (scripts/make-certificate.sh), sinon signature « ad hoc ».
 IDENTITY="$(security find-identity -p codesigning | awk '/"OneShoot Signature locale"/ { print $2; exit }')"
 codesign --force --sign "${IDENTITY:--}" "$APP"
+# Remplacer une app ouverte la prive de l'autorisation d'enregistrer l'écran : macOS ne la reconnaît plus.
+if pgrep -qf "^$PWD/$FINAL/"; then
+  echo "OneShoot est ouverte depuis ce dossier. Quittez-la (⌘Q), puis relancez cette commande." >&2
+  exit 1
+fi
 rm -rf "$FINAL"
 mv "$APP" "$FINAL"
 rmdir "${APP:h}"

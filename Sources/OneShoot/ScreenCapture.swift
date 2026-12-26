@@ -24,18 +24,37 @@ struct WindowInfo {
 }
 
 enum CaptureError: LocalizedError {
-    case notAllowed, noScreen
+    case notAllowed, noScreen, replaced
     var errorDescription: String? {
         switch self {
         case .notAllowed: return "macOS bloque l’enregistrement de l’écran pour OneShoot."
+        case .replaced: return "OneShoot a été mise à jour pendant qu’elle était ouverte."
         case .noScreen: return "Aucun écran n’a pu être capturé."
         }
     }
 }
 
+/// Repère si les fichiers de l'app ont été remplacés depuis son ouverture, par une mise à jour par exemple.
+/// macOS ne reconnaît alors plus l'app ouverte et redemande l'autorisation, même si elle est déjà donnée.
+struct LaunchedFile {
+    let path: String
+    private let number: UInt64?
+
+    init(path: String) { self.path = path; number = Self.number(path) }
+    var replaced: Bool { Self.number(path) != number }
+
+    private static func number(_ path: String) -> UInt64? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.systemFileNumber] as? UInt64
+    }
+}
+
 @MainActor
 enum ScreenCapture {
+    /// Lu à l'ouverture de l'app, voir `AppDelegate`.
+    static let launched = LaunchedFile(path: Bundle.main.executablePath ?? CommandLine.arguments[0])
+
     static func ensureAllowed() throws {
+        if launched.replaced { throw CaptureError.replaced }
         if CGPreflightScreenCaptureAccess() { return }
         // Affiche la demande de macOS la première fois, et inscrit l'app dans les Réglages.
         if CGRequestScreenCaptureAccess() { return }

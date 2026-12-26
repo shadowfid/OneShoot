@@ -195,3 +195,17 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
     try FileManager.default.removeItem(at: url)
     #expect(store.load() == [keep])
 }
+
+@Test func brushCoversOnlyItsPath() throws {
+    var a = Annotation(kind: .pixelate, start: .zero, end: .zero, color: .red, lineWidth: 20)
+    a.blur = .solid
+    a.points = [CGPoint(x: 20, y: 20), CGPoint(x: 80, y: 20), CGPoint(x: 80, y: 80)]
+    let out = try #require(Renderer.render(image: image(400, 200), scale: 2, state: EditState(annotations: [a])))
+    #expect(isRed(pixel(out, 100, 40)) && isRed(pixel(out, 160, 120)))
+    #expect(!isRed(pixel(out, 80, 120))) // dans le cadre, mais hors du trait
+    #expect(a.frame == CGRect(x: 10, y: 10, width: 80, height: 80))
+    #expect(a.contains(CGPoint(x: 50, y: 22), tolerance: 0) && !a.contains(CGPoint(x: 30, y: 70), tolerance: 0))
+    #expect(a.moved(dx: 5, dy: 0).frame.minX == 15)
+    let back = try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(a))
+    #expect(back == a)
+}

@@ -40,27 +40,30 @@ extension AnnotationKind {
     var styleKey: AnnotationKind { isShape ? .rectangle : self }
 }
 
-struct Style: Equatable {
+enum BlurArea: String, Codable { case rectangle, oval, brush }
+
+struct Style: Equatable, Codable {
     var color = RGBA.red
     var lineWidth: CGFloat = 4
     var fontSize: CGFloat = 20
     var filled = false
     var callout = CalloutStyle.bubble
     var blur = BlurMode.mosaic
-    var oval = false, outside = false
+    var area = BlurArea.rectangle
+    var outside = false
     var strength: CGFloat = 0.4
 }
 
 extension Style {
     init(_ a: Annotation) {
         self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
-                  callout: a.callout, blur: a.blur, oval: a.oval, outside: a.outside, strength: a.strength)
+                  callout: a.callout, blur: a.blur, area: a.points.isEmpty ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength)
     }
 
     func applied(to a: Annotation) -> Annotation {
         var a = a
         a.color = color; a.lineWidth = lineWidth; a.fontSize = fontSize; a.filled = filled
-        a.callout = callout; a.blur = blur; a.oval = oval; a.outside = outside; a.strength = strength
+        a.callout = callout; a.blur = blur; a.oval = area == .oval; a.outside = outside; a.strength = strength
         return a
     }
 }
@@ -82,11 +85,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var tool = Tool.shape
     @Published private(set) var shape = AnnotationKind.rectangle
     @Published private var styles: [AnnotationKind: Style] = [
-        .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black)]
+        .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black, lineWidth: 32)]
     @Published var error: String?
     @Published var needsPermission = false
+    @Published var needsRelaunch = false
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
     private let defaults: UserDefaults
+    /// Styles enregistrés par l'utilisateur, rangés par outil.
+    @Published private(set) var myStyles: [String: [Style]] { didSet { defaults.set(try? JSONEncoder().encode(myStyles), forKey: Self.stylesKey) } }
+    private static let stylesKey = "mesStyles"
+    static let maxStyles = 8
 
     private var committed = EditState()
     /// Renseignés par le canevas.
@@ -98,6 +106,7 @@ final class AppModel: ObservableObject {
         self.store = store
         self.defaults = defaults
         timer = CaptureTimer.saved(defaults)
+        myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
         undo.levelsOfUndo = 200
     }
@@ -204,6 +213,31 @@ final class AppModel: ObservableObject {
         commit("Supprimer")
     }
 
+    func duplicateSelection() {
+        endTextEditing()
+        guard let a = selected else { return }
+        let copy = a.duplicated(in: state.annotations)
+        state.annotations.append(copy)
+        selection = copy.id
+        commit("Dupliquer")
+    }
+
+    /// Les floutages restent sous le reste : chacun ne change de place que parmi les siens.
+    private func peers(_ a: Annotation) -> [Annotation] {
+        state.annotations.filter { ($0.kind == .pixelate) == (a.kind == .pixelate) }
+    }
+    func canReorder(front: Bool) -> Bool {
+        guard let a = selected else { return false }
+        return (front ? peers(a).last : peers(a).first)?.id != a.id
+    }
+    func reorder(front: Bool) {
+        endTextEditing()
+        guard canReorder(front: front), let a = selected else { return }
+        state.annotations.removeAll { $0.id == a.id }
+        state.annotations.insert(a, at: front ? state.annotations.count : 0)
+        commit(front ? "Mettre devant" : "Mettre derrière")
+    }
+
     func update(_ a: Annotation) {
         if let i = state.annotations.firstIndex(where: { $0.id == a.id }) { state.annotations[i] = a }
     }
@@ -249,6 +283,37 @@ final class AppModel: ObservableObject {
             update(s.applied(to: a))
             if final { commit("Modifier le style") }
         }
+    }
+
+    /// Ouvre la version présente sur le disque, puis ferme celle-ci.
+    func relaunch() {
+        endTextEditing()
+        let c = NSWorkspace.OpenConfiguration()
+        c.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: c) { _, error in
+            DispatchQueue.main.async {
+                if let error { self.error = "OneShoot n’a pas pu se rouvrir. \(error.localizedDescription)" } else { NSApp.terminate(nil) }
+            }
+        }
+    }
+
+    func styles(for kind: AnnotationKind) -> [Style] { myStyles[kind.styleKey.rawValue] ?? [] }
+
+    var canSaveStyle: Bool {
+        guard let kind = styledKind else { return false }
+        return styles(for: kind).count < Self.maxStyles && !styles(for: kind).contains(style)
+    }
+    func saveStyle() {
+        guard canSaveStyle, let kind = styledKind else { return }
+        myStyles[kind.styleKey.rawValue, default: []].append(style)
+    }
+    func removeStyle(_ s: Style, for kind: AnnotationKind) { myStyles[kind.styleKey.rawValue]?.removeAll { $0 == s } }
+
+    /// Applique un style enregistré. Une zone déjà tracée garde sa forme : un trait de pinceau ne devient pas un rectangle.
+    func apply(_ saved: Style) {
+        var s = saved
+        if let a = selected, a.kind == .pixelate, a.points.isEmpty == (s.area == .brush) { s.area = style.area }
+        setStyle(s)
     }
 
     // MARK: Sortie

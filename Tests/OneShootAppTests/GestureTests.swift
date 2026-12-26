@@ -205,6 +205,85 @@ struct GestureTests {
         #expect(blur.blur == .soft && blur.outside && e.model.store.load().first?.state == e.model.state)
     }
 
+    @Test func brushFollowsTheMouse() throws {
+        let e = try Editor()
+        e.model.pick(.pixelate)
+        var s = e.model.style; s.area = .brush; s.lineWidth = 20; e.model.setStyle(s)
+        e.step { e.driver.drag(CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 50)) }
+        let a = try #require(e.model.state.annotations.first)
+        #expect(a.points.first == CGPoint(x: 50, y: 50) && a.points.last == CGPoint(x: 150, y: 50))
+        #expect(a.frame == CGRect(x: 40, y: 40, width: 120, height: 20))
+        e.step { e.driver.click(CGPoint(x: 200, y: 200)) }
+        #expect(e.model.state.annotations.count == 1) // un simple clic ne peint rien
+        e.model.pick(.select)
+        e.step { e.driver.drag(CGPoint(x: 100, y: 50), CGPoint(x: 100, y: 90)) }
+        #expect(e.model.state.annotations.first?.frame == CGRect(x: 40, y: 80, width: 120, height: 20))
+        #expect(e.model.store.load().first?.state == e.model.state)
+    }
+
+    @Test func duplicateKeepsTheOriginal() throws {
+        let e = try Editor()
+        e.model.pick(.number)
+        e.step { e.driver.click(CGPoint(x: 50, y: 60)) }
+        e.step { e.model.duplicateSelection() }
+        #expect(e.model.state.annotations.map(\.text) == ["1", "2"])
+        #expect(e.model.state.annotations[1].start == CGPoint(x: 66, y: 76) && e.model.selection == e.model.state.annotations[1].id)
+        e.model.undo.undo()
+        #expect(e.model.state.annotations.map(\.text) == ["1"])
+        // Une bulle emmène sa pointe.
+        let c = Annotation(kind: .callout, start: CGPoint(x: 100, y: 50), end: CGPoint(x: 40, y: 90), text: "Ici")
+        let d = c.duplicated(in: [c])
+        #expect(d.start == CGPoint(x: 116, y: 66) && d.end == CGPoint(x: 56, y: 106) && d.id != c.id)
+    }
+
+    @Test func frontAndBack() throws {
+        let e = try Editor()
+        for x in [20, 120, 220] { e.step { e.driver.drag(CGPoint(x: x, y: 40), CGPoint(x: x + 50, y: 90)) } }
+        let ids = e.model.state.annotations.map(\.id)
+        #expect(!e.model.canReorder(front: true) && e.model.canReorder(front: false))
+        e.step { e.model.reorder(front: false) }
+        #expect(e.model.state.annotations.map(\.id) == [ids[2], ids[0], ids[1]] && e.model.selection == ids[2])
+        e.step { e.model.reorder(front: true) }
+        #expect(e.model.state.annotations.map(\.id) == ids)
+        // Seul floutage de l'image : il n'a personne devant qui passer.
+        e.model.pick(.pixelate)
+        e.step { e.driver.drag(CGPoint(x: 20, y: 150), CGPoint(x: 90, y: 200)) }
+        #expect(!e.model.canReorder(front: true) && !e.model.canReorder(front: false))
+    }
+
+    @Test func myStylesAreSavedPerTool() throws {
+        let name = "oneshoot-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let e = try Editor()
+        let m = AppModel(store: e.model.store, defaults: defaults)
+        m.pick(.arrow)
+        let mine = Style(color: .green, lineWidth: 9)
+        m.setStyle(mine)
+        m.saveStyle()
+        #expect(!m.canSaveStyle) // déjà gardé
+        m.setStyle(Style(color: .black))
+        let again = AppModel(store: e.model.store, defaults: defaults)
+        #expect(again.styles(for: .arrow) == [mine] && again.styles(for: .text).isEmpty)
+        again.pick(.arrow)
+        again.apply(mine)
+        #expect(again.style == mine)
+        again.removeStyle(mine, for: .arrow)
+        #expect(AppModel(store: e.model.store, defaults: defaults).styles(for: .arrow).isEmpty)
+    }
+
+    @Test func seesThatTheAppWasReplaced() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+        let next = file.appendingPathExtension("neuf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("a".utf8).write(to: file)
+        try Data("a".utf8).write(to: next)
+        let app = LaunchedFile(path: file.path)
+        #expect(!app.replaced)
+        _ = try FileManager.default.replaceItemAt(file, withItemAt: next)
+        #expect(app.replaced)
+    }
+
     @Test func timerIsRemembered() throws {
         let name = "oneshoot-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -446,6 +525,17 @@ struct SelectionTests {
         for rec in model.captures {
             model.open(rec.id)
             model.pick(rec.title == "Zone" ? .callout : .pixelate)
+            let start = model.style
+            for (i, c) in [RGBA.red, .blue, .green, .yellow, .black].enumerated() {
+                var s = start
+                s.color = c
+                s.callout = CalloutStyle.allCases[i % 4]
+                s.blur = BlurMode.allCases[i % 3]
+                s.area = [.brush, .rectangle, .oval, .brush, .brush][i]
+                model.setStyle(s)
+                model.saveStyle()
+            }
+            if rec.title != "Plein écran" { model.selection = model.state.annotations.last?.id }
             try await shoot("editeur-\(rec.title)", RootView(model: model) { _ in }, rec.title == "Plein écran" ? CGSize(width: 990, height: 600) : size)
         }
     }

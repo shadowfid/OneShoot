@@ -57,6 +57,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     /// Floutage : zone ovale, tout sauf la zone, et force de 0 à 1.
     public var oval = false, outside = false
     public var strength: CGFloat = 0.4
+    /// Trajet du pinceau, pour un floutage à main levée ; `lineWidth` est alors la taille du pinceau.
+    public var points: [CGPoint] = []
 
     public init(kind: AnnotationKind, start: CGPoint, end: CGPoint, color: RGBA = .red,
                 lineWidth: CGFloat = 4, text: String = "", fontSize: CGFloat = 20, filled: Bool = false) {
@@ -82,6 +84,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         oval = try c.decodeIfPresent(Bool.self, forKey: .oval) ?? false
         outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
         strength = try c.decodeIfPresent(CGFloat.self, forKey: .strength) ?? 0.4
+        points = try c.decodeIfPresent([CGPoint].self, forKey: .points) ?? []
     }
 
     public var padding: CGSize {
@@ -107,6 +110,10 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
 
     /// Rectangle englobant de l'annotation.
     public var frame: CGRect {
+        if let first = points.first {
+            let box = points.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+            return box.insetBy(dx: -lineWidth / 2, dy: -lineWidth / 2)
+        }
         if kind.isWritten {
             let s = textSize
             let w = s.width + padding.width * 2, h = s.height + padding.height * 2
@@ -127,6 +134,16 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         a.start.x += dx; a.start.y += dy
         if kind == .callout { return a } // la pointe reste sur ce qu'elle montre
         a.end.x += dx; a.end.y += dy
+        a.points = points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+        return a
+    }
+
+    /// Copie décalée. Une pastille prend le numéro suivant ; une bulle emmène sa pointe.
+    public func duplicated(in list: [Annotation], by d: CGFloat = 16) -> Annotation {
+        var a = moved(dx: d, dy: d)
+        a.id = UUID()
+        if kind == .callout { a.end.x += d; a.end.y += d }
+        if kind == .number { a.text = String(Self.nextNumber(in: list)) }
         return a
     }
 
@@ -240,7 +257,15 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         return a
     }
 
-    var blurArea: CGPath { oval ? CGPath(ellipseIn: frame, transform: nil) : CGPath(rect: frame, transform: nil) }
+    var blurArea: CGPath {
+        guard points.isEmpty else {
+            if points.allSatisfy({ $0 == points[0] }) { return CGPath(ellipseIn: frame, transform: nil) }
+            let p = CGMutablePath()
+            p.addLines(between: points)
+            return p.copy(strokingWithWidth: lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        }
+        return oval ? CGPath(ellipseIn: frame, transform: nil) : CGPath(rect: frame, transform: nil)
+    }
 
     /// Numéro à donner à la prochaine pastille.
     public static func nextNumber(in list: [Annotation]) -> Int {
@@ -267,7 +292,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             let area = blurArea
             // Un flou « autour » se saisit par le bord : ce qui reste net doit rester cliquable.
             if outside { return area.copy(strokingWithWidth: 2 * tolerance + 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(p) }
-            return area.contains(p) || frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) && !oval
+            return area.contains(p) || frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) && !oval && points.isEmpty
         case .text, .number, .highlight:
             return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
         }

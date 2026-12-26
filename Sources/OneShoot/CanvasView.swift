@@ -44,7 +44,21 @@ final class CanvasView: NSView, NSTextViewDelegate {
         window?.invalidateCursorRects(for: self)
     }
 
+    /// Rond de la taille du pinceau.
+    private func brushCursor(_ width: CGFloat) -> NSCursor {
+        let d = max(8, min(200, width * mag)), size = NSSize(width: d + 4, height: d + 4)
+        let image = NSImage(size: size, flipped: false) { r in
+            let ring = NSBezierPath(ovalIn: r.insetBy(dx: 2, dy: 2))
+            NSColor.white.setStroke(); ring.lineWidth = 3; ring.stroke()
+            Theme.navyNS.setStroke(); ring.lineWidth = 1.5; ring.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
+    }
+
     override func resetCursorRects() {
+        let blur = model.style(for: .pixelate)
+        if model.tool == .pixelate, blur.area == .brush { addCursorRect(visibleRect, cursor: brushCursor(blur.lineWidth)); return }
         addCursorRect(visibleRect, cursor: model.tool == .select ? .arrow : model.tool == .text ? .iBeam : .crosshair)
     }
 
@@ -98,6 +112,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .arrow: return [(.start, a.start), (.end, a.end)]
         case .text, .number: return []
         case .callout: return [(.end, a.end)] + [Grip(-1, 0), Grip(1, 0)].map { (.edge($0), $0.point(in: a.frame)) }
+        case .pixelate where !a.points.isEmpty: return []
         default: return Grip.all.map { (.edge($0), $0.point(in: a.frame)) }
         }
     }
@@ -161,7 +176,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         default:
             guard let kind = model.toolKind else { return }
             model.selection = nil
-            drag = .create(fresh(kind, at: clamp(p)))
+            var a = fresh(kind, at: clamp(p))
+            if kind == .pixelate, model.style(for: kind).area == .brush { a.points = [a.start] }
+            drag = .create(a)
         }
     }
 
@@ -174,6 +191,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         autoscroll(with: e)
         let p = point(e), shift = e.modifierFlags.contains(.shift)
         switch drag {
+        case .create(var a) where !a.points.isEmpty:
+            let q = clamp(p)
+            if let l = a.points.last, hypot(q.x - l.x, q.y - l.y) >= 2 { a.points.append(q) }
+            drag = .create(a)
         case .create(var a):
             a.end = clamp(shift ? constrained(p, from: a.start, arrow: a.kind == .arrow) : p)
             drag = .create(a)
@@ -217,7 +238,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch drag {
         case .create(let a):
             // Un simple clic ne crée rien.
-            guard hypot(a.end.x - a.start.x, a.end.y - a.start.y) >= 4 else { return }
+            guard a.points.count > 1 || hypot(a.end.x - a.start.x, a.end.y - a.start.y) >= 4 else { return }
             add(a)
         case .place(let a): add(a)
         case .callout(var a):
