@@ -224,3 +224,30 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
     let img = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
     #expect(img.width == (reduced ? 200 : 400) && img.height == (reduced ? 100 : 200))
 }
+
+@Test(arguments: [
+    ("Écrire à marie.dupont@exemple.fr avant lundi", ["marie.dupont@exemple.fr"]),
+    ("Tél. 06 12 34 56 78 ou +225 07 08 09 10 11", ["+225 07 08 09 10 11", "06 12 34 56 78"]),
+    ("IBAN FR76 3000 6000 0112 3456 7890 189", ["FR76 3000 6000 0112 3456 7890 189"]),
+    ("Carte 4970 1012 3456 7890 fin 12/28", ["4970 1012 3456 7890"]),
+    ("Facture 2026-118 du 26/12/2026, total 1 250,00 EUR", []),
+    ("RÉUNION AVEC TOUT LE SERVICE COMMERCIAL", []),
+]) func findsSensitiveData(line: String, expected: [String]) {
+    #expect(Reading.sensitiveRanges(in: line).map { String(line[$0]) }.sorted() == expected.sorted())
+}
+
+@Test func readsTextInsideAnImage() throws {
+    let page = Annotation(kind: .text, start: CGPoint(x: 20, y: 20), end: .zero, color: .white, text: "Bonjour Paul", fontSize: 24)
+    let mail = Annotation(kind: .text, start: CGPoint(x: 20, y: 120), end: .zero, color: .white, text: "paul@exemple.fr", fontSize: 24)
+    let img = try #require(Renderer.render(image: image(800, 400), scale: 2, state: EditState(annotations: [page, mail])))
+    let r = try Reading.read(img, scale: 2)
+    #expect(r.text.contains("Bonjour Paul") && r.text.contains("paul@exemple.fr"))
+    let box = try #require(r.sensitive.first)
+    #expect(r.sensitive.count == 1 && box.midY > 120 && box.midY < 155 && box.minX > 10 && box.maxX < 260)
+    // Ce qui est flouté ou hors de la feuille n'est pas copié.
+    var blur = Annotation(kind: .pixelate, start: box.origin, end: CGPoint(x: box.maxX, y: box.maxY))
+    #expect(r.visibleText(EditState(annotations: [blur])) == "Bonjour Paul")
+    blur.outside = true
+    #expect(r.visibleText(EditState(annotations: [blur])) == "paul@exemple.fr")
+    #expect(r.visibleText(EditState(crop: CGRect(x: 0, y: 0, width: 400, height: 80))) == "Bonjour Paul")
+}

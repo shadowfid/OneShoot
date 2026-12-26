@@ -22,6 +22,9 @@ struct RootView: View {
         .alert("Un problème est survenu", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") {}
         } message: { Text(model.error ?? "") }
+        .alert("OneShoot", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+            Button("OK") {}
+        } message: { Text(model.notice ?? "") }
         .alert("OneShoot a été mise à jour", isPresented: $model.needsRelaunch) {
             Button("Relancer") { model.relaunch() }
             Button("Plus tard", role: .cancel) {}
@@ -312,6 +315,8 @@ private struct Properties: View {
                     }
                     if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
                         Text("Cliquez sur une annotation pour la modifier, ou choisissez un outil.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+                        Button(model.reading ? "Lecture de l’image…" : "Copier le texte") { model.copyText() }.buttonStyle(BoxButton()).disabled(model.reading)
+                            .help(model.shortcuts.hint("Copier le texte lu dans l’image", .copyText))
                         Button("Agrandir la feuille…") { model.pick(.crop) }.buttonStyle(BoxButton())
                             .help(model.shortcuts.hint("Ajouter de la place autour de l’image, ou la recadrer", .tool(.crop)))
                     }
@@ -411,6 +416,10 @@ private struct Properties: View {
 
     @ViewBuilder private func settings(_ kind: AnnotationKind) -> some View {
         if kind == .pixelate {
+            if model.selected == nil {
+                Button(model.reading ? "Lecture de l’image…" : "Flouter les données") { model.blurSensitive() }.buttonStyle(BoxButton()).disabled(model.reading)
+                    .help("Trouve et floute les e-mails, téléphones, IBAN et numéros de carte")
+            }
             section("Mode") {
                 choice("Mode", \.blur, [(.mosaic, "Pavés"), (.soft, "Flou"), (.solid, "Cache")])
             }
@@ -626,12 +635,13 @@ private struct LibraryView: View {
     @ObservedObject var model: AppModel
     let capture: (CaptureMode) -> Void
     @ViewState private var search = ""
+    @ViewState private var onlyFavorites = false
     /// Captures cochées, ou `nil` hors du mode sélection.
     @ViewState private var picked: Set<UUID>?
 
     private var days: [(Date, [CaptureRecord])] {
         let q = search.trimmingCharacters(in: .whitespaces)
-        let found = q.isEmpty ? model.captures : model.captures.filter { $0.title.localizedStandardContains(q) }
+        let found = model.captures.filter { (!onlyFavorites || $0.isFavorite) && (q.isEmpty || model.matches($0, q)) }
         return Dictionary(grouping: found) { Calendar.current.startOfDay(for: $0.createdAt) }.sorted { $0.key > $1.key }
     }
 
@@ -648,7 +658,9 @@ private struct LibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack(spacing: 8) {
-                        TextField("Rechercher par titre ou application", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 340)
+                        TextField("Rechercher un titre, une application ou un mot dans l’image", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 400)
+                        Button { onlyFavorites.toggle() } label: { Label("Favoris", systemImage: onlyFavorites ? "star.fill" : "star") }
+                            .buttonStyle(BoxButton()).accessibilityAddTraits(onlyFavorites ? .isSelected : [])
                         Spacer()
                         if let ids = picked {
                             Text(ids.isEmpty ? "Cliquez sur les images à supprimer" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
@@ -660,7 +672,9 @@ private struct LibraryView: View {
                             Button { picked = [] } label: { Label("Sélectionner", systemImage: "checkmark.circle") }.buttonStyle(BoxButton())
                         }
                     }
-                    if days.isEmpty { Text("Aucune capture ne correspond à « \(search) ».").foregroundStyle(Theme.slate) }
+                    if days.isEmpty {
+                        Text(!search.isEmpty ? "Aucune capture ne correspond à « \(search) »." : "Aucun favori. Survolez une capture et cliquez sur l’étoile.").foregroundStyle(Theme.slate)
+                    }
                     ForEach(days, id: \.0) { day, items in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(Self.name(day)).font(.system(size: 15, weight: .bold))
@@ -739,11 +753,25 @@ private struct Cell: View {
                 .buttonStyle(.plain).padding(6).help("Mettre à la corbeille").accessibilityLabel("Mettre à la corbeille")
             }
         }
+        .overlay(alignment: .topLeading) {
+            if inLibrary, picked == nil, hovering || rec.isFavorite {
+                Button { model.toggleFavorite(rec.id) } label: {
+                    Image(systemName: rec.isFavorite ? "star.fill" : "star").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(rec.isFavorite ? Theme.deepRed : Theme.navy).frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(.white))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).padding(6).help(rec.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris")
+                .accessibilityLabel(rec.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris")
+            }
+        }
         .onHover { hovering = $0 }
         .onDrag { model.dragItem(rec) }
         .contextMenu {
             Button("Ouvrir dans l’éditeur") { model.open(rec.id) }
             Button("Copier l’image") { model.copy(rec.id) }
+            Button("Copier le texte") { model.copyText(rec.id) }
+            Button(rec.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris") { model.toggleFavorite(rec.id) }
             Button("Exporter…") { model.export(rec.id) }
             Button("Épingler à l’écran") { model.pin(rec.id) }
             Button("Renommer…") { name = rec.title; renaming = true }

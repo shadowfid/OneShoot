@@ -10,6 +10,9 @@ public struct CaptureRecord: Codable, Identifiable, Equatable, Sendable {
     /// Pixels par point (2 sur un écran Retina).
     public let scale: CGFloat
     public var state: EditState
+    /// Absent des captures plus anciennes, et de celles qui ne sont pas favorites.
+    public var favorite: Bool?
+    public var isFavorite: Bool { favorite == true }
 
     public var size: CGSize { CGSize(width: CGFloat(pixelWidth) / scale, height: CGFloat(pixelHeight) / scale) }
 }

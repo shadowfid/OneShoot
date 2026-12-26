@@ -373,6 +373,30 @@ struct GestureTests {
         #expect(p.frame.width == 60)
     }
 
+    @Test func searchFindsWordsInImages() async throws {
+        let e = try Editor()
+        let text = Annotation(kind: .text, start: CGPoint(x: 20, y: 20), end: .zero, color: .white, text: "Devis Kouassi 06 12 34 56 78", fontSize: 24)
+        let img = try #require(Renderer.render(image: blank(1000, 300), scale: 2, state: EditState(annotations: [text])))
+        e.model.add(image: img, scale: 2, title: "Zone")
+        await e.model.finishReading()
+        #expect(e.model.captures.filter { e.model.matches($0, "kouassi") }.count == 1)
+        #expect(e.model.captures.filter { e.model.matches($0, "essai") }.map(\.title) == ["Essai"])
+        let id = try #require(e.model.current)
+        #expect(e.model.store.reading(id)?.sensitive.count == 1) // gardé à côté de l'image
+
+        e.step { e.model.addBlurs(e.model.store.reading(id)!.sensitive) }
+        #expect(e.model.state.annotations.map(\.kind) == [.pixelate] && e.model.notice != nil)
+        e.model.addBlurs(e.model.store.reading(id)!.sensitive)
+        #expect(e.model.state.annotations.count == 1) // pas deux fois au même endroit
+        e.model.undo.undo()
+        #expect(e.model.state.annotations.isEmpty)
+
+        e.model.toggleFavorite(id)
+        #expect(e.model.store.load().filter(\.isFavorite).map(\.id) == [id])
+        e.model.toggleFavorite(id)
+        #expect(e.model.store.load().allSatisfy { !$0.isFavorite })
+    }
+
     @Test func optionsAreRemembered() throws {
         let (d, clean) = try freshDefaults(); defer { clean() }
         let e = try Editor()
@@ -788,6 +812,7 @@ struct SelectionTests {
             try #require(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("\(name).png"))
         }
         let size = CGSize(width: 1240, height: 820)
+        if let first = model.captures.first, !first.isFavorite { model.toggleFavorite(first.id) }
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
         try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 380))

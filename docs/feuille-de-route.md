@@ -10,12 +10,7 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.3** Copie automatique après la capture, export en PNG, JPEG ou PDF et en taille réduite, déplacement avec Espace ou le bouton du milieu, capture épinglée au-dessus des autres fenêtres, ouverture au démarrage du Mac.
 
-## 0.4 Retrouver et protéger
-
-- Recherche dans le texte des images, faite sur le Mac
-- Copier le texte d'une capture (G)
-- Flouter en un clic les e-mails, téléphones, IBAN et numéros de carte (G)
-- Favoris
+**0.4** Recherche dans le texte des images, copie de ce texte, floutage en un clic des e-mails, téléphones, IBAN et numéros de carte, favoris. Tout est lu sur le Mac.
 
 ## 0.5 Présenter
 

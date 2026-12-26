@@ -1,0 +1,99 @@
+import CoreGraphics
+import Foundation
+import Vision
+
+/// Texte lu dans une capture. La lecture se fait sur le Mac : rien n'est envoyé ailleurs.
+public struct Reading: Codable, Equatable, Sendable {
+    public struct Line: Codable, Equatable, Sendable {
+        public var text: String
+        /// En points, origine en haut à gauche de l'image d'origine, comme les annotations.
+        public var box: CGRect
+    }
+    public var lines: [Line] = []
+    /// Endroits où se trouvent des e-mails, téléphones, IBAN ou numéros de carte.
+    public var sensitive: [CGRect] = []
+
+    public init() {}
+
+    /// À augmenter quand la lecture change : les captures déjà lues le sont alors de nouveau.
+    static let version = 1
+
+    public var text: String { lines.map(\.text).joined(separator: "\n") }
+
+    /// Texte visible : dans la feuille, et pas sous un floutage.
+    public func visibleText(_ state: EditState) -> String {
+        let blurs = state.annotations.filter { $0.kind == .pixelate }
+        return lines.filter { l in
+            let c = CGPoint(x: l.box.midX, y: l.box.midY)
+            return state.crop?.contains(c) != false && !blurs.contains { $0.blurArea.contains(c) != $0.outside }
+        }.map(\.text).joined(separator: "\n")
+    }
+
+    public static func read(_ image: CGImage, scale: CGFloat) throws -> Reading {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["fr-FR", "en-US"]
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        // Vision compte de 0 à 1, depuis le bas.
+        func points(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minX * size.width, y: (1 - r.maxY) * size.height, width: r.width * size.width, height: r.height * size.height)
+        }
+        var out = Reading()
+        for found in request.results ?? [] {
+            guard let best = found.topCandidates(1).first else { continue }
+            out.lines.append(Line(text: best.string, box: points(found.boundingBox)))
+            for range in sensitiveRanges(in: best.string) {
+                let box = (try? best.boundingBox(for: range))?.boundingBox ?? found.boundingBox
+                out.sensitive.append(points(box).insetBy(dx: -3, dy: -2))
+            }
+        }
+        return out
+    }
+
+    private static let patterns = [
+        #"[A-Z0-9._%+-]+ ?@ ?[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}"#,          // e-mail
+        #"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b"#,          // IBAN
+        #"(?:\+|\b00)\d{1,3}[ .-]?(?:\(0\)[ .-]?)?\d{1,3}(?:[ .-]?\d{2,4}){2,4}\b"#, // téléphone international
+        #"\b0\d(?:[ .-]?\d{2}){4}\b"#,                                             // téléphone à dix chiffres
+        #"\b\d(?:[ -]?\d){12,18}\b"#,                                              // carte ; après les téléphones, que l'indicatif rend aussi longs
+    ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
+    /// Morceaux d'une ligne à cacher, sans chevauchement.
+    public static func sensitiveRanges(in s: String) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = []
+        for p in patterns {
+            for m in p.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+                guard let r = Range(m.range, in: s), !out.contains(where: { $0.overlaps(r) }) else { continue }
+                // Un IBAN contient des chiffres : une phrase en capitales n'en est pas un.
+                if p === patterns[1], s[r].filter(\.isNumber).count < 10 { continue }
+                out.append(r)
+            }
+        }
+        return out
+    }
+}
+
+private struct SavedReading: Codable { var version: Int; var reading: Reading }
+
+extension CaptureStore {
+    private func readingURL(_ id: UUID) -> URL { folder(id).appendingPathComponent("texte.json") }
+
+    /// Lecture déjà faite, s'il y en a une à jour.
+    public func reading(_ id: UUID) -> Reading? {
+        guard let d = try? Data(contentsOf: readingURL(id)), let s = try? JSONDecoder().decode(SavedReading.self, from: d),
+              s.version == Reading.version else { return nil }
+        return s.reading
+    }
+
+    /// Lit la capture et garde le résultat à côté de l'image. `nil` si l'image a disparu ou reste illisible.
+    public func read(_ rec: CaptureRecord) -> Reading? {
+        if let r = reading(rec.id) { return r }
+        guard let image = original(rec.id), let r = try? Reading.read(image, scale: rec.scale) else { return nil }
+        if FileManager.default.fileExists(atPath: folder(rec.id).path) {
+            try? JSONEncoder().encode(SavedReading(version: Reading.version, reading: r)).write(to: readingURL(rec.id), options: .atomic)
+        }
+        return r
+    }
+}

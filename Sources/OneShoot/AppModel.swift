@@ -89,6 +89,12 @@ final class AppModel: ObservableObject {
     @Published private var styles: [AnnotationKind: Style] = [
         .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black, lineWidth: 32)]
     @Published var error: String?
+    /// Information à montrer, sans gravité.
+    @Published var notice: String?
+    /// Texte des captures déjà lues.
+    @Published private(set) var texts: [UUID: String] = [:]
+    @Published private(set) var reading = false
+    private var readingTask: Task<Void, Never>?
     @Published var needsPermission = false
     @Published var needsRelaunch = false
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
@@ -118,6 +124,7 @@ final class AppModel: ObservableObject {
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
         undo.levelsOfUndo = 200
+        readTexts()
     }
 
     var record: CaptureRecord? { captures.first { $0.id == current } }
@@ -135,6 +142,7 @@ final class AppModel: ObservableObject {
             captures.insert(rec, at: 0)
             open(rec.id)
             if autoCopy { copy() }
+            readTexts()
         } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
     }
 
@@ -163,6 +171,7 @@ final class AppModel: ObservableObject {
             return
         }
         captures.removeAll { $0.id == id }
+        texts[id] = nil
         guard id == current else { return }
         undo.removeAllActions()
         current = nil; image = nil; selection = nil; pendingCrop = nil
@@ -177,6 +186,82 @@ final class AppModel: ObservableObject {
         guard !t.isEmpty, let i = captures.firstIndex(where: { $0.id == id }) else { return }
         captures[i].title = t
         save(captures[i])
+    }
+
+    func toggleFavorite(_ id: UUID) {
+        guard let i = captures.firstIndex(where: { $0.id == id }) else { return }
+        captures[i].favorite = captures[i].isFavorite ? nil : true
+        save(captures[i])
+    }
+
+    // MARK: Texte des images
+
+    /// Lit en arrière-plan, une par une, les captures qui ne l'ont pas encore été.
+    private func readTexts() {
+        let before = readingTask, store = store
+        readingTask = Task { [weak self] in
+            await before?.value
+            while let self, let rec = self.captures.first(where: { self.texts[$0.id] == nil }) {
+                let r = await Task.detached(priority: .utility) { store.read(rec) }.value
+                if self.captures.contains(where: { $0.id == rec.id }) { self.texts[rec.id] = r?.text ?? "" }
+            }
+        }
+    }
+    /// Pour les tests : attend la fin de la lecture.
+    func finishReading() async { await readingTask?.value }
+
+    func matches(_ rec: CaptureRecord, _ q: String) -> Bool {
+        rec.title.localizedStandardContains(q) || texts[rec.id]?.localizedStandardContains(q) == true
+    }
+
+    private func withReading(_ id: UUID?, _ use: @escaping (Reading, CaptureRecord) -> Void) {
+        guard !reading, let rec = captures.first(where: { $0.id == id }) else { return }
+        reading = true
+        let store = store
+        Task {
+            let r = await Task.detached(priority: .userInitiated) { store.read(rec) }.value
+            reading = false
+            guard let r else { error = "Le texte de cette capture n’a pas pu être lu."; return }
+            // L'état a pu changer pendant la lecture.
+            if let now = captures.first(where: { $0.id == rec.id }) { use(r, now) }
+        }
+    }
+
+    func copyText(_ id: UUID? = nil) {
+        endTextEditing()
+        withReading(id ?? current) { [weak self] r, rec in
+            let text = r.visibleText(rec.state)
+            guard !text.isEmpty else { self?.notice = "Aucun texte n’a été trouvé dans cette capture."; return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            let n = text.split(separator: "\n").count
+            self?.notice = n == 1 ? "1 ligne de texte copiée." : "\(n) lignes de texte copiées."
+        }
+    }
+
+    /// Floute les e-mails, téléphones, IBAN et numéros de carte, avec le mode choisi dans l'outil Flouter.
+    func blurSensitive() {
+        endTextEditing()
+        withReading(current) { [weak self] r, rec in
+            guard let self, rec.id == self.current else { return }
+            self.addBlurs(r.sensitive)
+        }
+    }
+
+    func addBlurs(_ boxes: [CGRect]) {
+        let blurs = state.annotations.filter { $0.kind == .pixelate && !$0.outside }
+        let new = boxes.filter { b in !blurs.contains { $0.frame.contains(b.insetBy(dx: 2, dy: 2)) } }
+        guard !new.isEmpty else {
+            notice = boxes.isEmpty ? "Aucun e-mail, téléphone, IBAN ou numéro de carte n’a été trouvé. Regardez tout de même l’image avant de l’envoyer."
+                : "Les données trouvées sont déjà floutées."
+            return
+        }
+        var s = style(for: .pixelate)
+        s.area = .rectangle; s.outside = false
+        state.annotations += new.map { s.applied(to: Annotation(kind: .pixelate, start: $0.origin, end: CGPoint(x: $0.maxX, y: $0.maxY))) }
+        selection = nil
+        commit("Flouter les données")
+        notice = (new.count == 1 ? "1 donnée floutée." : "\(new.count) données floutées.") + " Vérifiez l’image avant de l’envoyer : la lecture peut en manquer."
     }
 
     private func save(_ rec: CaptureRecord) {
@@ -219,6 +304,7 @@ final class AppModel: ObservableObject {
         switch c {
         case .captureRegion, .captureScreen, .captureAgain: return false
         case .export: guard current != nil else { return false }; export()
+        case .copyText: guard current != nil else { return false }; copyText()
         case .pin: guard current != nil else { return false }; pin()
         case _ where !editing: return false
         case .tool(let t): pick(t)
