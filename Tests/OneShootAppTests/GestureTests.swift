@@ -859,6 +859,35 @@ struct GestureTests {
         #expect(m.codes.isEmpty && m.notice != nil)
     }
 
+    @Test func capturesAreFiledInFolders() throws {
+        let e = try Editor(), m = e.model
+        m.add(image: blank(200, 200), scale: 2, title: "Deux")
+        m.add(image: blank(200, 200), scale: 2, title: "Trois")
+        let ids = m.captures.map(\.id)
+        #expect(m.folders.isEmpty)
+        m.file([ids[0], ids[1]], in: "  Hôtel   Ivoire ")
+        m.file([ids[2]], in: "banque")
+        #expect(m.folders == ["banque", "Hôtel Ivoire"] && m.store.load().compactMap(\.project).count == 3)
+        // Le même nom, écrit autrement, rejoint le dossier existant ; un nom vide ne fait rien.
+        m.file([ids[2]], in: "hotel ivoire")
+        m.file([ids[2]], in: "  ")
+        #expect(m.folders == ["Hôtel Ivoire"] && m.matches(m.captures[2], "ivoire"))
+        m.renameFolder("Hôtel Ivoire", to: "HÔTEL IVOIRE")
+        #expect(m.folders == ["HÔTEL IVOIRE"])
+        // Retirer un dossier garde ses captures.
+        m.renameFolder("HÔTEL IVOIRE", to: nil)
+        #expect(m.folders.isEmpty && m.store.load().count == 3 && m.store.load().allSatisfy { $0.project == nil })
+        // Un montage de deux captures du même dossier y reste.
+        m.file([ids[0], ids[1]], in: "Banque")
+        m.compare([ids[0], ids[1]])
+        #expect(m.captures.count == 4 && m.captures[0].project == "Banque")
+        // Ouvrir ou modifier une capture ne la sort pas de son dossier.
+        m.open(ids[0]); e.canvas.refresh()
+        e.step { m.pick(.shape) }
+        e.step { e.driver.drag(CGPoint(x: 10, y: 10), CGPoint(x: 60, y: 60)) }
+        #expect(m.store.load().first { $0.id == ids[0] }?.project == "Banque")
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -1502,6 +1531,11 @@ struct SelectionTests {
         try #require(picture.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("defilement.png"))
         let all = model.inOrder(Set(model.captures.map(\.id)))
         try await shoot("choix", LibraryView(model: model, capture: { _ in }, picked: Set(all.prefix(2))).background(Color.white), CGSize(width: 990, height: 600))
+        let before = model.captures
+        model.file(Set(all.prefix(2)), in: "Hôtel Ivoire")
+        model.file(Set(all.suffix(1)), in: "Banque Atlantique")
+        try await shoot("dossiers", LibraryView(model: model, capture: { _ in }, picked: Set(all.prefix(1)), place: .folder("Hôtel Ivoire")).background(Color.white), CGSize(width: 990, height: 600))
+        for r in before { model.file([r.id], in: r.project) }
         try await shoot("guide", GuideSheet(model: model, steps: all) {}, CGSize(width: 640, height: 560))
         let texts = ["Ouvrez l’onglet Éditeur, puis choisissez un outil dans la barre.", "Placez une bulle à côté du montant à vérifier.", "Contrôlez que les données sensibles sont bien cachées."]
         let logoFile = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources/olorun-logo.png")

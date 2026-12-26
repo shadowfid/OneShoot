@@ -32,9 +32,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.12** Pipette de couleur avec sa loupe, et lecture des QR codes et codes-barres.
 
+**0.13** Dossiers par client ou par projet dans la bibliothèque.
+
 ## Ensuite
 
-- Dossiers par client ou projet (G)
 - Nettoyage automatique des vieilles captures, en option (G)
 - Effacer définitivement l'original d'une capture floutée
 - Plan de travail : réunir plusieurs captures en une seule image (maquette E)

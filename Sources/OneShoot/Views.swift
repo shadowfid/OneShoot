@@ -1073,12 +1073,63 @@ struct LibraryView: View {
     @ViewState private var onlyFavorites = false
     /// Captures cochées, ou `nil` hors du mode sélection.
     @ViewState var picked: Set<UUID>?
+    /// Dossier montré.
+    @ViewState var place = Place.all
+    enum Place: Hashable { case all, loose, folder(String) }
+    /// Captures à mettre dans un nouveau dossier, ou dossier à renommer, pendant qu'on demande le nom.
+    @ViewState private var filing: Set<UUID>?
+    @ViewState private var renamed: String?
+    @ViewState private var folderName = ""
     @ViewState private var guide: GuideDraft?
     private struct GuideDraft: Identifiable { let id = UUID(), steps: [UUID] }
 
+    /// Un dossier vidé n'existe plus : on montre alors tout.
+    private var here: Place { if case .folder(let f) = place, !model.folders.contains(f) { .all } else if place == .loose, model.folders.isEmpty { .all } else { place } }
+    private func shows(_ r: CaptureRecord) -> Bool {
+        switch here {
+        case .all: true
+        case .loose: r.project == nil
+        case .folder(let f): r.project == f
+        }
+    }
+
+    private var folderBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("Toutes", "square.grid.2x2", .all, model.captures.count)
+                ForEach(model.folders, id: \.self) { f in
+                    chip(f, "folder", .folder(f), model.captures.filter { $0.project == f }.count).contextMenu {
+                        Button("Renommer le dossier…") { folderName = f; renamed = f }
+                        // Les captures restent dans la bibliothèque.
+                        Button("Retirer le dossier, garder les captures") { model.renameFolder(f, to: nil) }
+                    }
+                }
+                let loose = model.captures.filter { $0.project == nil }.count
+                if loose > 0 { chip("Sans dossier", "tray", .loose, loose) }
+            }
+            .padding(1)
+        }
+    }
+    private func chip(_ name: String, _ icon: String, _ p: Place, _ n: Int) -> some View {
+        let on = here == p
+        // Une image cochée ne doit pas rester choisie sans se voir : « Corbeille » la prendrait aussi.
+        return Button { if here != p, picked != nil { picked = [] }; place = p } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text("\(n)").font(.system(size: 12)).opacity(0.75)
+            }
+            .padding(.horizontal, 11).frame(height: 30).foregroundStyle(on ? .white : Theme.navy)
+            .background(RoundedRectangle(cornerRadius: 6).fill(on ? Theme.navy : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.navy : Theme.line)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(name), \(n)").accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private func ask(_ ids: Set<UUID>) { folderName = ""; filing = ids }
+
     private var days: [(Date, [CaptureRecord])] {
         let q = search.trimmingCharacters(in: .whitespaces)
-        let found = model.captures.filter { (!onlyFavorites || $0.isFavorite) && (q.isEmpty || model.matches($0, q)) }
+        let found = model.captures.filter { shows($0) && (!onlyFavorites || $0.isFavorite) && (q.isEmpty || model.matches($0, q)) }
         return Dictionary(grouping: found) { Calendar.current.startOfDay(for: $0.createdAt) }.sorted { $0.key > $1.key }
     }
 
@@ -1103,11 +1154,16 @@ struct LibraryView: View {
                             Button { picked = [] } label: { Label("Sélectionner", systemImage: "checkmark.circle") }.buttonStyle(BoxButton())
                         }
                     }
+                    if !model.folders.isEmpty { folderBar }
                     if let ids = picked {
                         HStack(spacing: 8) {
                             Text(ids.isEmpty ? "Cliquez sur les images à choisir" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
                                 .font(.system(size: 13, weight: .semibold))
                             Spacer()
+                            Menu {
+                                FolderMenu(model: model, ids: ids, ask: ask) { picked = nil }
+                            } label: { Label("Dossier", systemImage: "folder") }
+                                .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(ids.isEmpty).help("Ranger dans un dossier, par client ou par projet")
                             Button { guide = GuideDraft(steps: model.inOrder(ids)) } label: { Label("Guide PDF…", systemImage: "list.number") }
                                 .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Un guide pas à pas, une étape par image")
                             Button { model.compare(ids); picked = nil } label: { Label("Avant / après", systemImage: "rectangle.split.2x1") }
@@ -1119,14 +1175,14 @@ struct LibraryView: View {
                         .padding(10).background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
                     }
                     if days.isEmpty {
-                        Text(!search.isEmpty ? "Aucune capture ne correspond à « \(search) »." : "Aucun favori. Survolez une capture et cliquez sur l’étoile.").foregroundStyle(Theme.slate)
+                        Text(!search.isEmpty ? "Aucune capture ne correspond à « \(search) »." : here != .all ? "Aucun favori ici." : "Aucun favori. Survolez une capture et cliquez sur l’étoile.").foregroundStyle(Theme.slate)
                     }
                     ForEach(days, id: \.0) { day, items in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(Self.name(day)).font(.system(size: 15, weight: .bold))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16)], alignment: .leading, spacing: 18) {
                                 ForEach(items) { rec in
-                                    Cell(model: model, rec: rec, width: 210, height: 130, inLibrary: true, picked: picked.map { $0.contains(rec.id) }) {
+                                    Cell(model: model, rec: rec, width: 210, height: 130, inLibrary: true, picked: picked.map { $0.contains(rec.id) }, ask: ask) {
                                         if picked?.remove(rec.id) == nil { picked?.insert(rec.id) }
                                     }
                                 }
@@ -1136,6 +1192,21 @@ struct LibraryView: View {
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .alert("Nouveau dossier", isPresented: Binding(get: { filing != nil }, set: { if !$0 { filing = nil } })) {
+                TextField("Nom du client ou du projet", text: $folderName)
+                Button("Créer") { if let ids = filing { model.file(ids, in: folderName); picked = nil } }
+                Button("Annuler", role: .cancel) {}
+            }
+            .alert("Renommer le dossier", isPresented: Binding(get: { renamed != nil }, set: { if !$0 { renamed = nil } })) {
+                TextField("Nom du dossier", text: $folderName)
+                Button("Renommer") {
+                    guard let old = renamed, !folderName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                    let one = model.captures.first { $0.project == old }?.id
+                    model.renameFolder(old, to: folderName)
+                    if place == .folder(old), let now = model.captures.first(where: { $0.id == one })?.project { place = .folder(now) }
+                }
+                Button("Annuler", role: .cancel) {}
             }
             .sheet(item: $guide) { d in GuideSheet(model: model, steps: d.steps) { guide = nil; picked = nil } }
         }
@@ -1151,6 +1222,24 @@ struct LibraryView: View {
     }
 }
 
+/// Choix d'un dossier, dans un menu.
+private struct FolderMenu: View {
+    @ObservedObject var model: AppModel
+    let ids: Set<UUID>
+    let ask: (Set<UUID>) -> Void
+    var done: () -> Void = {}
+
+    var body: some View {
+        let homes = Set(model.captures.filter { ids.contains($0.id) }.map(\.project))
+        ForEach(model.folders, id: \.self) { f in
+            Button { model.file(ids, in: f); done() } label: { if homes == [f] { Label(f, systemImage: "checkmark") } else { Text(f) } }
+        }
+        if !model.folders.isEmpty { Divider() }
+        Button("Nouveau dossier…") { ask(ids) }
+        if homes.contains(where: { $0 != nil }) { Button("Sortir du dossier") { model.file(ids, in: nil); done() } }
+    }
+}
+
 private struct Cell: View {
     @ObservedObject var model: AppModel
     let rec: CaptureRecord
@@ -1158,6 +1247,8 @@ private struct Cell: View {
     var inLibrary = false
     /// Cochée ou non en mode sélection, `nil` sinon.
     var picked: Bool?
+    /// Demande le nom d'un nouveau dossier.
+    var ask: (Set<UUID>) -> Void = { _ in }
     var toggle: () -> Void = {}
     @ViewState private var hovering = false
     @ViewState private var renaming = false
@@ -1222,6 +1313,7 @@ private struct Cell: View {
             Button("Exporter…") { model.export(rec.id) }
             Button("Épingler à l’écran") { model.pin(rec.id) }
             Button("Renommer…") { name = rec.title; renaming = true }
+            if inLibrary { Menu("Dossier") { FolderMenu(model: model, ids: [rec.id], ask: ask) } }
             Divider()
             Button("Mettre à la corbeille", role: .destructive) { model.delete(rec.id) }
         }

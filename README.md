@@ -19,6 +19,7 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Éditeur** : styles rapides à choisir d'un clic (seize pour les formes, huit pour les flèches, huit pour les textes), quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter et un cadre à agrandir à la souris, pastilles numérotées (double-clic pour changer le numéro, les suivantes continuent après), surligneur, floutage (pavés, flou ou cache, dans la zone, autour ou au pinceau), recadrage, feuille à agrandir autour de l'image, avec annulation sur 200 étapes.
 - **Texte complet** : cliquer pour écrire, ou tracer la zone d'écriture. Toutes les polices du Mac, gras, italique, souligné, barré, alignement et taille, même pendant la saisie.
 - **Opacité** : réglable pour les textes, formes, flèches, bulles, tampons et surligneur, un par un ou ensemble.
+- **Dossiers** : ranger les captures par client ou par projet, et n'afficher qu'un dossier.
 - **Pipette** : relever une couleur dans l'image, avec une loupe, et copier son code (`#1F7AF2`).
 - **QR codes** : lire ceux de la capture, copier leur contenu ou ouvrir le site. La lecture se fait sur le Mac.
 - **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole. Un tampon garde ses proportions, se range dans un coin et peut être transparent.

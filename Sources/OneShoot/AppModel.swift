@@ -305,6 +305,33 @@ final class AppModel: ObservableObject {
         save(captures[i])
     }
 
+    // MARK: Dossiers
+
+    /// Dossiers de la bibliothèque, dans l'ordre alphabétique.
+    var folders: [String] { Set(captures.compactMap(\.project)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    /// Range les captures dans un dossier, ou les en sort avec `nil`.
+    func file(_ ids: Set<UUID>, in name: String?) {
+        var to = name.map { String($0.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60)) }
+        if to?.isEmpty == true { return }
+        // « devis koné » rejoint « Devis Koné » au lieu de créer un dossier presque pareil.
+        if let t = to, let same = folders.first(where: { $0.compare(t, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) { to = same }
+        for i in captures.indices where ids.contains(captures[i].id) && captures[i].project != to {
+            captures[i].project = to
+            save(captures[i])
+        }
+    }
+
+    /// Renomme un dossier. Le nom d'un autre dossier les réunit ; `nil` retire le dossier et garde ses captures.
+    func renameFolder(_ old: String, to new: String?) {
+        let ids = Set(captures.filter { $0.project == old }.map(\.id))
+        if let new, new.compare(old, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            // Seuls les accents ou les majuscules changent : `file` garderait l'ancien nom.
+            let t = new.trimmingCharacters(in: .whitespaces)
+            for i in captures.indices where ids.contains(captures[i].id) { captures[i].project = t; save(captures[i]) }
+        } else { file(ids, in: new) }
+    }
+
     // MARK: Texte des images
 
     /// Lit en arrière-plan, une par une, les captures qui ne l'ont pas encore été.
@@ -334,6 +361,7 @@ final class AppModel: ObservableObject {
 
     func matches(_ rec: CaptureRecord, _ q: String) -> Bool {
         rec.title.localizedStandardContains(q) || texts[rec.id]?.localizedStandardContains(q) == true || rec.note?.localizedStandardContains(q) == true
+            || rec.project?.localizedStandardContains(q) == true
     }
 
     private func withReading(_ id: UUID?, _ use: @escaping (Reading, CaptureRecord) -> Void) {
@@ -517,6 +545,7 @@ final class AppModel: ObservableObject {
         }
         state.paper = committed.paper // la couleur essayée sur la feuille ne reste pas sur la capture de départ
         add(image: r.image, scale: rec.scale, title: "\(rec.title) – raccourcie", state: r.state)
+        if let p = rec.project, let id = current { file([id], in: p) }
         notice = "Bande retirée dans une nouvelle capture. Celle de départ reste entière dans la bibliothèque."
     }
 
@@ -830,12 +859,14 @@ final class AppModel: ObservableObject {
     /// Crée une capture de plus ; les deux premières ne changent pas.
     func compare(_ ids: Set<UUID>) {
         let pair = inOrder(ids)
+        let homes = Set(captures.filter { ids.contains($0.id) }.map(\.project))
         guard pair.count == 2, let (a, first) = rendered(pair[0]), let (b, second) = rendered(pair[1]) else { return }
         guard let m = Montage.sideBySide((a, first.scale), (b, second.scale), titles: ("Avant", "Après")) else {
             error = "Le montage n’a pas pu être créé."
             return
         }
         add(image: m.image, scale: m.scale, title: "Avant / après", annotations: m.annotations)
+        if homes.count == 1, let p = homes.first ?? nil, let id = current { file([id], in: p) }
     }
 
     func guide(title: String, steps: [(UUID, String)]) -> Data? {

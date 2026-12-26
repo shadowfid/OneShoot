@@ -14,6 +14,8 @@ public struct CaptureRecord: Codable, Identifiable, Equatable, Sendable {
     public var favorite: Bool?
     /// Texte de l'étape, quand la capture sert dans un guide.
     public var note: String?
+    /// Nom du dossier, par exemple un client ou un projet. Un dossier existe tant qu'une capture le porte.
+    public var project: String?
     public var isFavorite: Bool { favorite == true }
 
     public var size: CGSize { CGSize(width: CGFloat(pixelWidth) / scale, height: CGFloat(pixelHeight) / scale) }
