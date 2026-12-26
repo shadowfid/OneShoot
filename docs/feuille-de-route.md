@@ -20,6 +20,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.7.1** OneShoot peut capturer sa propre fenêtre, en option.
 
+**0.7.2** Première version publique, sous licence MIT. App prête à télécharger pour Apple Silicon et Intel, et guide d'installation illustré.
+
 ## Ensuite
 
 - Sélection de plusieurs annotations à la fois

@@ -1,6 +1,14 @@
 # OneShoot
 
-Capture d'écran et annotation pour macOS, dans l'esprit de Snagit. App native Swift, sans dépendance externe.
+Une app gratuite pour capturer l'écran de votre Mac et annoter l'image, dans l'esprit de Snagit. Native, légère, sans compte et sans envoi sur Internet.
+
+**[Télécharger OneShoot](https://github.com/shadowfid/OneShoot/releases/latest/download/OneShoot.dmg)** · **[Guide d'installation illustré](https://shadowfid.github.io/OneShoot/)**
+
+Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface est en français.
+
+![L'éditeur de OneShoot, avec des bulles et des flèches posées sur une capture](docs/images/editeur.png)
+
+*OneShoot is a free, native screenshot and annotation app for macOS 14+. The interface is in French. MIT licence.*
 
 ## Fonctions
 
@@ -39,19 +47,23 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 
 ## Installer
 
-**Mettre à jour :** ouvrir [METTRE-A-JOUR.html](METTRE-A-JOUR.html) et copier la commande.
+Le plus simple est de suivre le **[guide illustré](https://shadowfid.github.io/OneShoot/)**. Il montre chaque étape, y compris les autorisations que macOS demande. Aucune connaissance technique n'est nécessaire.
 
-**Sur un autre Mac :** ouvrir [INSTALLER.html](INSTALLER.html) dans un navigateur. Toutes les commandes y sont, avec un bouton pour les copier. Sur GitHub, télécharger d'abord le fichier avec « Download raw file ».
+En bref : ouvrir `OneShoot.dmg`, glisser l'app dans Applications, l'ouvrir une fois, puis aller dans Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ». OneShoot n'a pas d'abonnement développeur Apple, d'où ce passage par les Réglages.
 
-**Depuis ce dossier :** il faut macOS 14 ou plus récent et les Command Line Tools (`xcode-select --install`). Xcode n'est pas nécessaire.
+### Depuis le code
+
+Il faut les Command Line Tools (`xcode-select --install`). Xcode n'est pas nécessaire.
 
 ```bash
-scripts/install.sh
+git clone https://github.com/shadowfid/OneShoot.git && cd OneShoot && scripts/install.sh
 ```
 
-Cette commande crée le certificat local si besoin, compile, ferme OneShoot, la copie dans Applications et l'ouvre. Elle sert aussi aux mises à jour. À la première signature, macOS demande le mot de passe de session : choisir « Toujours autoriser ». À la première capture, macOS demande d'autoriser l'enregistrement de l'écran, puis de relancer l'app.
+Cette commande crée un certificat local si besoin, compile, copie OneShoot dans Applications et l'ouvre. Pour mettre à jour, dans le même dossier : `git pull && scripts/install.sh`. Les commandes à copier sont aussi dans [METTRE-A-JOUR.html](METTRE-A-JOUR.html).
 
-Le certificat donne à l'app une signature fixe, pour que macOS garde cette autorisation d'une version à l'autre. Utiliser l'app depuis Applications, pas depuis `dist/` : une app remplacée pendant qu'elle est ouverte perd l'autorisation. Si la capture reste bloquée alors que OneShoot est activée dans les Réglages :
+À la première signature, macOS demande le mot de passe de session : choisir « Toujours autoriser ». Ce certificat donne à l'app une signature fixe, pour que macOS garde l'autorisation de capture d'une version à l'autre.
+
+Utiliser l'app depuis Applications, pas depuis `dist/` : une app remplacée pendant qu'elle est ouverte perd l'autorisation. Si la capture reste bloquée alors que OneShoot est activée dans les Réglages :
 
 ```bash
 tccutil reset ScreenCapture local.oneshoot.app
@@ -63,13 +75,19 @@ tccutil reset ScreenCapture local.oneshoot.app
 scripts/test.sh
 ```
 
+`scripts/make-dmg.sh` prépare le fichier à télécharger, pour Apple Silicon et Intel.
+
 | Dossier | Contenu |
 |---|---|
 | `Sources/OneShootCore` | Annotations, rendu, stockage. Sans interface, testé. |
 | `Sources/OneShoot` | Capture, sélection, éditeur, bibliothèque. |
 | `design` | Lo-fi et logos. |
-| `docs` | Feuille de route. |
+| `docs` | Guide d'installation et feuille de route. |
 
 Les captures sont dans `~/Library/Application Support/OneShoot/Captures`, un dossier par capture : `original.png` et `capture.json`. La variable `ONESHOOT_LIBRARY` permet d'utiliser une autre bibliothèque pour les essais.
 
 **À savoir :** le floutage s'applique à l'image copiée ou exportée. L'original non flouté reste dans la bibliothèque.
+
+## Licence
+
+[MIT](LICENSE) : chacun peut utiliser, modifier et redistribuer OneShoot. Le nom et le logo d'Olorun Technologies ne font pas partie de cette licence.
