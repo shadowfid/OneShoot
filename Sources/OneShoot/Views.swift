@@ -29,7 +29,7 @@ struct RootView: View {
             Button("Effacer", role: .destructive) { if let id = model.erasing { Task { await model.eraseOriginal(id) } } }
             Button("Annuler", role: .cancel) {}
         } message: {
-            Text("Ce qui est flouté ou recadré sera retiré de l’image gardée par OneShoot. Vous ne pourrez plus enlever ces floutages, élargir le cadre, ni annuler.\n\nUne forme pleine posée sur un détail ne l’efface pas : utilisez Flouter pour cela.")
+            Text("Ce qui est flouté ou recadré sera retiré de l’image gardée par OneShoot. Vous ne pourrez plus enlever ces floutages, élargir le cadre, ni annuler. Les captures posées dessus se fondent dans l’image.\n\nUne forme pleine posée sur un détail ne l’efface pas : utilisez Flouter pour cela.")
         }
         .alert("Mettre les vieilles captures à la corbeille ?", isPresented: Binding(get: { model.askedDays != nil }, set: { if !$0 { model.askedDays = nil } })) {
             Button("Mettre à la corbeille", role: .destructive) { if let d = model.askedDays { model.confirmKeepDays(d) } }
@@ -463,7 +463,7 @@ private struct Properties: View {
 
     private var title: String {
         if !model.group.isEmpty { return "\(model.group.count) éléments choisis" }
-        if let k = model.writing?.kind ?? model.selected?.kind { return k.tool.label }
+        if let k = model.writing?.kind ?? model.selected?.kind { return k == .picture ? "Capture posée" : k.tool.label }
         return model.tool.label
     }
 
@@ -712,7 +712,15 @@ private struct Properties: View {
     }
 
     @ViewBuilder private func controls(_ kind: AnnotationKind) -> some View {
-        if kind == .stamp { stamps } else { usual(kind) }
+        if kind == .stamp { stamps } else if kind == .picture { placed } else { usual(kind) }
+    }
+
+    /// Réglages d'une capture posée.
+    @ViewBuilder private var placed: some View {
+        section("Coins") { choice("Coins", \.rounded, [(false, "Droits"), (true, "Arrondis")]) }
+        styleOpacity
+        Text("Glissez la capture pour la déplacer, ou tirez un coin pour changer sa taille. L’outil Recadrer agrandit la feuille.")
+            .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private func usual(_ kind: AnnotationKind) -> some View {
@@ -1229,6 +1237,8 @@ struct LibraryView: View {
                                 .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(ids.isEmpty).help("Ranger dans un dossier, par client ou par projet")
                             Button { guide = GuideDraft(steps: model.inOrder(ids)) } label: { Label("Guide PDF…", systemImage: "list.number") }
                                 .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Un guide pas à pas, une étape par image")
+                            Button { model.gather(ids); picked = nil } label: { Label("Plan de travail", systemImage: "rectangle.3.group") }
+                                .buttonStyle(BoxButton()).disabled(!(2...Montage.most).contains(ids.count)).help("Réunit de 2 à \(Montage.most) images sur une page")
                             Button { model.compare(ids); picked = nil } label: { Label("Avant / après", systemImage: "rectangle.split.2x1") }
                                 .buttonStyle(BoxButton()).disabled(ids.count != 2).help("Choisissez deux images : la plus ancienne devient « Avant »")
                             Button { model.delete(ids); picked = nil } label: { Label("Corbeille", systemImage: "trash") }
@@ -1375,6 +1385,7 @@ private struct Cell: View {
             Button(rec.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris") { model.toggleFavorite(rec.id) }
             Button("Exporter…") { model.export(rec.id) }
             Button("Épingler à l’écran") { model.pin(rec.id) }
+            if model.canPlace(rec.id) { Button("Poser sur l’image ouverte") { model.place(rec.id) } }
             Button("Renommer…") { name = rec.title; renaming = true }
             if inLibrary { Menu("Dossier") { FolderMenu(model: model, ids: [rec.id], ask: ask) } }
             Divider()

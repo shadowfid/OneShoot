@@ -312,6 +312,7 @@ final class AppModel: ObservableObject {
         pendingCrop = nil
         stopCut()
         stopPicking()
+        store.dropUnusedPictures(rec) // plus rien à annuler ici : les images enlevées ne reviendront pas
         current = id
         committed = rec.state
         state = rec.state
@@ -431,15 +432,28 @@ final class AppModel: ObservableObject {
             await before?.value
             while let self, let rec = self.captures.first(where: { self.texts[$0.id] == nil }) {
                 let r = await Task.detached(priority: .utility) { store.read(rec) }.value
-                if self.captures.contains(where: { $0.id == rec.id }) { self.texts[rec.id] = r?.text ?? "" }
+                // Une capture posée a pu bouger pendant la lecture : on recommence alors avec sa nouvelle place.
+                if let now = self.captures.first(where: { $0.id == rec.id }), now.state.pictures == rec.state.pictures { self.texts[rec.id] = r?.text ?? "" }
             }
+        }
+    }
+    private var rereading: Task<Void, Never>?
+    /// Une capture posée a changé : le texte est relu un peu plus tard, pas à chaque mouvement.
+    private func rereadSoon(_ id: UUID) {
+        lineCache = nil
+        rereading?.cancel()
+        rereading = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.texts[id] = nil
+            self.readTexts()
         }
     }
     /// Lignes de texte de la capture ouverte ; vide tant qu'elle n'est pas lue.
     func textLines() -> [CGRect] {
         guard let id = current else { return [] }
         if let l = lineCache, l.id == id { return l.lines }
-        guard let r = store.reading(id) else { return [] }
+        guard let rec = record, let r = store.reading(rec) else { return [] }
         let lines = r.lines.map(\.box)
         lineCache = (id, lines)
         return lines
@@ -524,6 +538,7 @@ final class AppModel: ObservableObject {
         }
         undo.setActionName(name)
         committed = state
+        if old.pictures != state.pictures, let id = current { rereadSoon(id) }
         if !group.isEmpty {
             let left = Set(picked.map(\.id))
             if left != group { choose(left) }
@@ -958,6 +973,51 @@ final class AppModel: ObservableObject {
         guard let i = captures.firstIndex(where: { $0.id == id }), (captures[i].note ?? "") != t else { return }
         captures[i].note = t.isEmpty ? nil : t
         save(captures[i])
+    }
+
+    /// Réunit plusieurs captures sur une page blanche. Chacune reste un élément qu'on déplace et qu'on agrandit.
+    func gather(_ ids: Set<UUID>) {
+        endTextEditing()
+        if tool == .crop { applyCrop() }
+        let list = inOrder(ids).compactMap { id in captures.first { $0.id == id } }
+        guard (2...Montage.most).contains(list.count) else { return }
+        let scale = list.map(\.scale).max()!, grid = Montage.grid(list.map { $0.state.outer($0.size).size }, scale: scale)
+        guard let page = Montage.page(grid.size, scale: scale) else { error = "Le plan de travail n’a pas pu être créé."; return }
+        var made: CaptureRecord?
+        do {
+            var rec = try store.add(image: page, scale: scale, title: "Plan de travail")
+            made = rec
+            for (one, frame) in zip(list, grid.frames) {
+                guard let (img, _) = rendered(one.id) else { throw StoreError.encoding }
+                rec.state.annotations.append(.picture(try store.addPicture(img, scale: one.scale, to: rec.id), in: frame))
+            }
+            let homes = Set(list.map(\.project))
+            if homes.count == 1 { rec.project = homes.first ?? nil }
+            try store.save(rec)
+            captures.insert(rec, at: 0)
+            open(rec.id)
+            pick(.select)
+            readTexts()
+        } catch {
+            if let made { try? FileManager.default.removeItem(at: store.folder(made.id)) } // la page inachevée, rien d'autre
+            self.error = "Le plan de travail n’a pas pu être créé. \(error.localizedDescription)"
+        }
+    }
+
+    func canPlace(_ id: UUID) -> Bool { image != nil && current != nil && id != current }
+    /// Pose une capture au milieu de celle qui est ouverte.
+    func place(_ id: UUID) {
+        guard canPlace(id), let home = current, let (img, rec) = rendered(id) else { return }
+        do {
+            let file = try store.addPicture(img, scale: rec.scale, to: home)
+            tab = .editor
+            pick(.select)
+            let s = sheet, w = CGFloat(img.width) / rec.scale, h = CGFloat(img.height) / rec.scale, k = min(1, s.width * 0.6 / w, s.height * 0.6 / h)
+            let a = Annotation.picture(file, in: CGRect(x: (s.midX - w * k / 2).rounded(), y: (s.midY - h * k / 2).rounded(), width: (w * k).rounded(), height: (h * k).rounded()))
+            state.annotations.append(a)
+            selection = a.id
+            commit("Poser une capture")
+        } catch { self.error = "La capture n’a pas pu être posée. \(error.localizedDescription)" }
     }
 
     /// Crée une capture de plus ; les deux premières ne changent pas.

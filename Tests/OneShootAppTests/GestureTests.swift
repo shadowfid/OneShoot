@@ -1032,6 +1032,52 @@ struct GestureTests {
         #expect(m.state.annotations.isEmpty)
     }
 
+    @Test func capturesAreGatheredOnOnePage() async throws {
+        let e = try Editor(), m = e.model
+        m.add(image: blank(400, 200), scale: 2, title: "Autre")
+        let two = Set(m.captures.map(\.id))
+        m.gather([two.first!]) // une seule ne suffit pas
+        #expect(m.captures.count == 2)
+        m.gather(two)
+        e.canvas.refresh()
+        #expect(m.captures.count == 3 && m.record?.title == "Plan de travail" && m.tool == .select && m.error == nil)
+        #expect(m.state.pictures.map(\.frame) == [CGRect(x: 32, y: 32, width: 400, height: 300), CGRect(x: 464, y: 32, width: 200, height: 100)])
+        let first = m.state.pictures[0], second = m.state.pictures[1]
+        // Une capture se déplace et s'annule.
+        e.step { e.driver.drag(CGPoint(x: 560, y: 80), CGPoint(x: 580, y: 260)) }
+        #expect(m.state.pictures[1].frame == second.frame.offsetBy(dx: 20, dy: 180))
+        m.undo.undo()
+        #expect(m.state.pictures[1].frame == second.frame)
+        // Une forme se trace par-dessus, et se choisit avant la capture qui est dessous.
+        e.step { m.pick(.shape); e.driver.drag(CGPoint(x: 60, y: 60), CGPoint(x: 160, y: 160)) }
+        #expect(m.state.annotations.count == 3 && m.state.pictures[0].frame == first.frame)
+        e.step { m.pick(.select); m.reorder(front: true); e.driver.click(CGPoint(x: 60, y: 100)) }
+        #expect(m.selected?.kind == .rectangle)
+        e.step { e.driver.click(CGPoint(x: 300, y: 250)) }
+        #expect(m.selected?.id == first.id && m.styledKind == .picture)
+        // Un coin change la taille sans déformer.
+        e.step { e.driver.drag(CGPoint(x: 432, y: 332), CGPoint(x: 232, y: 182)) }
+        #expect(m.state.pictures[0].frame == CGRect(x: 32, y: 32, width: 200, height: 150))
+        #expect(m.store.load().first?.state == m.state)
+        await m.finishReading()
+    }
+
+    @Test func aCaptureIsPlacedOnTheOpenOne() throws {
+        let e = try Editor(), m = e.model, small = try #require(m.current)
+        m.add(image: blank(400, 200), scale: 2, title: "Petite")
+        let id = try #require(m.current)
+        #expect(!m.canPlace(id))
+        m.open(small)
+        e.canvas.refresh()
+        e.step { m.place(id) }
+        let a = try #require(m.state.pictures.first)
+        #expect(a.frame == CGRect(x: 100, y: 100, width: 200, height: 100) && m.selection == a.id && m.current == small)
+        m.undo.undo()
+        #expect(m.state.annotations.isEmpty)
+        m.undo.redo()
+        #expect(m.state.pictures.count == 1) // son fichier est encore là
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -1695,6 +1741,10 @@ struct SelectionTests {
         try #require(picture.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("defilement.png"))
         let all = model.inOrder(Set(model.captures.map(\.id)))
         try await shoot("choix", LibraryView(model: model, capture: { _ in }, picked: Set(all.prefix(2))).background(Color.white), CGSize(width: 990, height: 600))
+        model.gather(Set(all))
+        model.selection = model.state.pictures.last?.id
+        try await shoot("plan", RootView(model: model) { _ in }, CGSize(width: 1240, height: 900))
+        if let made = model.current { model.bin = { try FileManager.default.removeItem(at: model.store.folder($0)) }; model.delete(made) }
         let before = model.captures
         model.file(Set(all.prefix(2)), in: "Hôtel Ivoire")
         model.file(Set(all.suffix(1)), in: "Banque Atlantique")

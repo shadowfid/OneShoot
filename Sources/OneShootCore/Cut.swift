@@ -4,6 +4,11 @@ import CoreGraphics
 public enum Cut {
     /// Image et annotations sans les points `from` à `to`, comptés depuis le haut. `nil` s'il ne resterait presque rien.
     public static func band(image: CGImage, scale: CGFloat, state: EditState, from: CGFloat, to: CGFloat) -> (image: CGImage, state: EditState)? {
+        // Les captures posées sont coupées comme l'image : elles en deviennent une partie.
+        if !state.pictures.isEmpty {
+            guard let f = state.flattened(into: image, scale: scale) else { return nil }
+            return band(image: f.image, scale: scale, state: f.state, from: from - f.origin.y, to: to - f.origin.y)
+        }
         let top = max(0, Int((min(from, to) * scale).rounded())), bottom = min(image.height, Int((max(from, to) * scale).rounded()))
         let rest = image.height - (bottom - top)
         guard bottom > top, CGFloat(rest) >= 8 * scale else { return nil }

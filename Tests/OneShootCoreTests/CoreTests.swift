@@ -869,3 +869,91 @@ private func marked() -> CGImage {
     #expect(Cleanup.old(all, days: 30, now: now).map(\.id) == [old.id])
     #expect(Cleanup.old(all, days: 90, now: now).isEmpty && Cleanup.old(all, days: 0, now: now).isEmpty)
 }
+
+/// Bibliothèque d'essai avec une page blanche de 200 × 100 et une capture noire à poser.
+private func board() throws -> (store: CaptureStore, rec: CaptureRecord, file: UUID) {
+    let store = try CaptureStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)"))
+    let rec = try store.add(image: plain(200, 100), scale: 1, title: "Page")
+    return (store, rec, try store.addPicture(plain(80, 80, .black), scale: 1, to: rec.id))
+}
+
+@Test func placedCapturesAreHiddenByBlurs() throws {
+    var (store, rec, file) = try board()
+    defer { try? FileManager.default.removeItem(at: store.root) }
+    let pic = Annotation.picture(file, in: CGRect(x: 60, y: 20, width: 40, height: 40))
+    func shown(_ list: [Annotation], crop: CGRect? = nil) throws -> CGImage {
+        rec.state = EditState(annotations: list, crop: crop)
+        return try #require(store.rendered(rec))
+    }
+    let plainly = try shown([pic])
+    #expect(pixel(plainly, 80, 40)[0] < 20 && pixel(plainly, 20, 40)[0] > 240)
+    // Un cache couvre la capture, qu'il soit posé avant ou après elle.
+    var hide = Annotation(kind: .pixelate, start: CGPoint(x: 50, y: 10), end: CGPoint(x: 110, y: 70), color: .blue)
+    hide.blur = .solid
+    for list in [[pic, hide], [hide, pic]] { #expect(pixel(try shown(list), 80, 40)[2] > 200) }
+    // Les pavés mélangent la capture et la page : ni noir ni blanc sur son bord.
+    hide.blur = .mosaic; hide.strength = 1
+    let soft = pixel(try shown([pic, hide]), 61, 21)[0]
+    #expect(soft > 20 && soft < 240, "\(soft)")
+    // Même chose là où la feuille dépasse de l'image.
+    let out = Annotation.picture(file, in: CGRect(x: 210, y: 20, width: 40, height: 40))
+    var cover = Annotation(kind: .pixelate, start: CGPoint(x: 205, y: 10), end: CGPoint(x: 260, y: 70), color: .blue)
+    cover.blur = .solid
+    let wide = CGRect(x: 0, y: 0, width: 300, height: 100)
+    #expect(pixel(try shown([out], crop: wide), 230, 40)[0] < 20)
+    #expect(pixel(try shown([out, cover], crop: wide), 230, 40)[2] > 200)
+    // Et dans une loupe.
+    #expect(pixel(try shown([pic, loupe(at: CGPoint(x: 160, y: 50), on: CGPoint(x: 80, y: 40), side: 40)]), 160, 50)[0] < 20)
+}
+
+@Test func erasingMeltsPlacedCaptures() throws {
+    var (store, rec, file) = try board()
+    defer { try? FileManager.default.removeItem(at: store.root) }
+    // Une partie de la capture dépasse de la page, et un cache en couvre une autre.
+    var hide = Annotation(kind: .pixelate, start: CGPoint(x: 150, y: 20), end: CGPoint(x: 180, y: 50), color: .blue)
+    hide.blur = .solid
+    let mark = Annotation(kind: .rectangle, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 40, y: 40), color: .red, filled: true)
+    rec.state = EditState(annotations: [.picture(file, in: CGRect(x: 140, y: 20, width: 80, height: 60)), mark])
+    #expect(rec.state.hidesSomething(size: rec.size)) // ce qui dépasse
+    rec.state.annotations.append(hide)
+    try store.save(rec)
+    // Un autre lancement de l'app retrouve l'image posée.
+    #expect(try CaptureStore(root: store.root).load() == [rec])
+    let before = try #require(store.rendered(rec)), new = try store.eraseHidden(rec), after = try #require(store.rendered(new))
+    #expect(new.state.annotations == [mark] && new.size == rec.size && !new.state.hidesSomething(size: new.size))
+    for (x, y) in [(5, 5), (25, 25), (165, 35), (190, 60), (199, 70)] { #expect(zip(pixel(after, x, y), pixel(before, x, y)).allSatisfy { abs($0 - $1) < 6 }, "\(x) \(y)") }
+    #expect(try Set(FileManager.default.contentsOfDirectory(atPath: store.folder(rec.id).path)) == ["original.png", "capture.json"])
+}
+
+@Test func placedCapturesFollowTheCutAndTheirFiles() throws {
+    var (store, rec, file) = try board()
+    defer { try? FileManager.default.removeItem(at: store.root) }
+    let pic = Annotation.picture(file, in: CGRect(x: 60, y: 20, width: 40, height: 60))
+    let cut = try #require(Cut.band(image: plain(200, 100), scale: 1, state: EditState(annotations: [pic]), from: 40, to: 60))
+    #expect(cut.image.height == 80 && cut.state.annotations.isEmpty && pixel(cut.image, 80, 50)[0] < 20 && pixel(cut.image, 80, 70)[0] > 240)
+    // Le texte lu ne vaut que pour la place des captures à ce moment-là.
+    rec.state = EditState(annotations: [pic])
+    _ = store.read(rec)
+    #expect(store.reading(rec) != nil)
+    var moved = rec
+    moved.state.annotations[0] = pic.moved(dx: 5, dy: 0)
+    #expect(store.reading(moved) == nil)
+    // Un fichier utilisé reste ; il part quand plus rien ne le montre.
+    let images = store.folder(rec.id).appendingPathComponent("images").path
+    store.dropUnusedPictures(rec)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: images).count == 1)
+    rec.state.annotations = []
+    store.dropUnusedPictures(rec)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: images).isEmpty)
+}
+
+@Test func pageHoldsEveryCapture() {
+    let sizes = [CGSize(width: 1440, height: 900), CGSize(width: 300, height: 200), CGSize(width: 700, height: 4000), CGSize(width: 20, height: 20), CGSize(width: 2560, height: 1440)]
+    for n in 1...5 {
+        let list = Array(sizes.prefix(n)), g = Montage.grid(list, scale: 2)
+        let page = CGRect(origin: .zero, size: g.size)
+        #expect(g.frames.count == n && g.frames.allSatisfy { page.contains($0) } && g.size.width * 2 <= 7001)
+        for (f, s) in zip(g.frames, list) { #expect(f.width <= s.width && abs(f.width / f.height - s.width / s.height) < 0.05 * s.width / s.height) }
+        for i in 0..<n { for j in 0..<i { #expect(!g.frames[i].intersects(g.frames[j])) } }
+    }
+}

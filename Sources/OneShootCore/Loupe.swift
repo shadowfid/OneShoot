@@ -87,7 +87,7 @@ extension Renderer {
         ctx.translateBy(x: -a.end.x, y: -a.end.y)
         ctx.clip(to: sheet ?? full)
         ctx.interpolationQuality = .high
-        draw(image: image, size: size, annotations: annotations.filter { $0.kind != .loupe }, in: ctx)
+        draw(image: image, size: size, annotations: annotations.filter { $0.kind != .loupe }, paper: paper, sheet: sheet, in: ctx)
         ctx.restoreGState()
         stroke(a.loupePath)
     }

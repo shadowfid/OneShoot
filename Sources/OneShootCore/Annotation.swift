@@ -22,7 +22,7 @@ public struct RGBA: Codable, Hashable, Sendable {
 }
 
 public enum AnnotationKind: String, Codable, Sendable {
-    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate, stamp, pen, loupe
+    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate, stamp, pen, loupe, picture
 
     /// Formes fermées, dessinées en contour ou pleines.
     public static let shapes: [AnnotationKind] = [.rectangle, .ellipse, .triangle]
@@ -108,6 +108,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var lines: [CGRect] = []
     /// Loupe : côté ou diamètre, et grossissement.
     public var loupeSide: CGFloat = 0, zoom: CGFloat = 2
+    /// Fichier d'une capture posée.
+    public var file: UUID?
 
     public init(kind: AnnotationKind, start: CGPoint, end: CGPoint, color: RGBA = .red,
                 lineWidth: CGFloat = 4, text: String = "", fontSize: CGFloat = 20, filled: Bool = false) {
@@ -154,6 +156,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         lines = try c.decodeIfPresent([CGRect].self, forKey: .lines) ?? []
         loupeSide = try c.decodeIfPresent(CGFloat.self, forKey: .loupeSide) ?? 0
         zoom = try c.decodeIfPresent(CGFloat.self, forKey: .zoom) ?? 2
+        file = try c.decodeIfPresent(UUID.self, forKey: .file)
     }
 
     /// Étiquette aux bouts ronds.
@@ -451,7 +454,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             return loupePath.contains(p) || ring.contains(p)
         case .highlight where !lines.isEmpty:
             return lines.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(p) }
-        case .text, .number, .highlight, .stamp:
+        case .text, .number, .highlight, .stamp, .picture:
             return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
         }
     }

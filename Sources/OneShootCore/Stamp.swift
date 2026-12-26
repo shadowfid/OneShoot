@@ -65,6 +65,7 @@ extension Annotation {
 
     /// Largeur divisée par hauteur.
     var stampRatio: CGFloat {
+        if kind == .picture { return frame.height > 0 ? frame.width / frame.height : 1 }
         switch stamp {
         case .words: let s = wordsOuter; return s.width / s.height
         case .picture(let d): return Pictures.shared.image(d).map { CGFloat($0.width) / CGFloat($0.height) } ?? 1

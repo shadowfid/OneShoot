@@ -97,7 +97,11 @@ public struct Reading: Codable, Equatable, Sendable {
     }
 }
 
-private struct SavedReading: Codable { var version: Int; var reading: Reading }
+private struct SavedReading: Codable {
+    var version: Int; var reading: Reading
+    /// Captures posées au moment de la lecture ; absentes le plus souvent.
+    var pictures: [Annotation]?
+}
 
 extension CaptureStore {
     private func readingURL(_ id: UUID) -> URL { folder(id).appendingPathComponent("texte.json") }
@@ -109,12 +113,25 @@ extension CaptureStore {
         return s.reading
     }
 
+    /// La même, seulement si les captures posées n'ont pas bougé depuis.
+    public func reading(_ rec: CaptureRecord) -> Reading? {
+        guard let d = try? Data(contentsOf: readingURL(rec.id)), let s = try? JSONDecoder().decode(SavedReading.self, from: d),
+              s.version == Reading.version, (s.pictures ?? []) == rec.state.pictures else { return nil }
+        return s.reading
+    }
+
     /// Lit la capture et garde le résultat à côté de l'image. `nil` si l'image a disparu ou reste illisible.
     public func read(_ rec: CaptureRecord) -> Reading? {
-        if let r = reading(rec.id) { return r }
-        guard let image = original(rec.id), let r = try? Reading.read(image, scale: rec.scale) else { return nil }
+        if let r = reading(rec) { return r }
+        // Les captures posées se lisent avec l'image, là où elles sont.
+        guard let image = original(rec.id), let f = rec.state.flattened(into: image, scale: rec.scale), var r = try? Reading.read(f.image, scale: rec.scale) else { return nil }
+        if f.origin != .zero {
+            r.lines = r.lines.map { Reading.Line(text: $0.text, box: $0.box.offsetBy(dx: f.origin.x, dy: f.origin.y)) }
+            r.sensitive = r.sensitive.map { $0.offsetBy(dx: f.origin.x, dy: f.origin.y) }
+        }
+        let placed = rec.state.pictures
         if FileManager.default.fileExists(atPath: folder(rec.id).path) {
-            try? JSONEncoder().encode(SavedReading(version: Reading.version, reading: r)).write(to: readingURL(rec.id), options: .atomic)
+            try? JSONEncoder().encode(SavedReading(version: Reading.version, reading: r, pictures: placed.isEmpty ? nil : placed)).write(to: readingURL(rec.id), options: .atomic)
         }
         return r
     }

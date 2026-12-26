@@ -273,8 +273,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
             for (i, p) in a.bendSpots.enumerated() where !all.contains(where: { hypot($0.1.x - p.x, $0.1.y - p.y) * mag < 20 }) { all.append((.bend(i), p)) }
             return all
         case .number, .pen: return []
-        // Par les coins seulement : un tampon et une loupe gardent leurs proportions.
-        case .stamp, .loupe: return (a.kind == .loupe ? [(.end, a.end)] : []) + Grip.all.filter { $0.dx != 0 && $0.dy != 0 }.map { (.edge($0), $0.point(in: a.frame)) }
+        // Par les coins seulement : tampon, capture posée et loupe gardent leurs proportions.
+        case .stamp, .picture, .loupe: return (a.kind == .loupe ? [(.end, a.end)] : []) + Grip.all.filter { $0.dx != 0 && $0.dy != 0 }.map { (.edge($0), $0.point(in: a.frame)) }
         case .callout, .text:
             // Sur un petit cadre, on garde les coins : le milieu doit rester libre pour le déplacer.
             let f = a.frame, tall = f.height * mag >= 36, wide = f.width * mag >= 36
@@ -319,7 +319,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         return super.hitTest(point)
     }
     private func hit(_ p: CGPoint) -> Annotation? {
-        model.state.annotations.last { $0.contains(p, tolerance: 5 / mag) }
+        // Une capture posée est sous tout le reste.
+        let under = model.state.annotations.filter { $0.contains(p, tolerance: 5 / mag) }
+        return under.last { $0.kind != .picture } ?? under.last
     }
 
     private func pan(_ e: NSEvent) {
@@ -549,7 +551,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .bend(let i): a = a.bending(at: i, to: p)
         case .edge(let edge) where a.kind.isWritten: a = a.resized(edge, to: p)
         case .edge(let edge) where a.kind == .loupe: a = a.resizedLoupe(edge, to: p)
-        case .edge(let edge) where a.kind == .stamp: a = a.resizedStamp(edge, to: p)
+        case .edge(let edge) where a.kind == .stamp || a.kind == .picture: a = a.resizedStamp(edge, to: p)
         case .edge(let edge):
             let r = edge.resize(a.frame, to: p)
             a.start = r.origin; a.end = CGPoint(x: r.maxX, y: r.maxY)

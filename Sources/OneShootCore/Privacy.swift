@@ -15,12 +15,17 @@ extension EditState {
     public var hiding: [Annotation] { annotations.filter { $0.kind == .pixelate && $0.blur != .shade } }
     /// Vrai si l'original garde quelque chose que l'image finale ne montre pas : zone floutée ou partie recadrée.
     public func hidesSomething(size: CGSize) -> Bool {
-        !hiding.isEmpty || crop.map { !$0.insetBy(dx: -0.5, dy: -0.5).contains(CGRect(origin: .zero, size: size)) } ?? false
+        let full = CGRect(origin: .zero, size: size), sheet = (crop ?? full).insetBy(dx: -0.5, dy: -0.5)
+        return !hiding.isEmpty || !sheet.contains(full) || pictures.contains { !sheet.contains($0.frame) }
     }
 
     /// Image où les floutages sont inscrits et les bords recadrés retirés, avec les annotations remises à leur place.
     /// Ce qu'on voit ne change pas, mais ce qui était caché n'y est plus.
     public func burnt(into image: CGImage, scale: CGFloat) -> (image: CGImage, state: EditState)? {
+        if !pictures.isEmpty {
+            guard let f = flattened(into: image, scale: scale) else { return nil }
+            return f.state.burnt(into: f.image, scale: scale)
+        }
         guard let flat = Renderer.render(image: image, scale: scale, state: EditState(annotations: hiding)) else { return nil }
         var out = self
         out.annotations = annotations.filter { $0.kind != .pixelate || $0.blur == .shade }

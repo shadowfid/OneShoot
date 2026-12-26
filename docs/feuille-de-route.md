@@ -40,9 +40,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.16** Copier le style d'un élément sur d'autres. Pointeur de la souris dans la capture, en option.
 
+**0.17** Plan de travail : plusieurs captures réunies sur une page, chacune déplaçable. Une capture se pose aussi sur une autre.
+
 ## Ensuite
 
-- Plan de travail : réunir plusieurs captures en une seule image (maquette E)
 
 ## Windows
 

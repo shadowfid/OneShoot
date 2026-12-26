@@ -8,9 +8,20 @@ public enum Renderer {
     /// Dessine l'image et ses annotations dans un contexte dont l'origine est en haut à gauche, en points.
     public static func draw(image: CGImage, size: CGSize, annotations: [Annotation], paper: RGBA? = nil, sheet: CGRect? = nil, in ctx: CGContext) {
         drawImage(image, in: CGRect(origin: .zero, size: size), ctx: ctx)
-        // Les floutages d'abord : ils masquent l'image, pas les autres annotations.
-        drawBlurs(annotations.filter { $0.kind == .pixelate }, image: image, size: size, ctx: ctx)
-        for a in annotations where a.kind != .pixelate {
+        // Les captures posées, puis les floutages : ils masquent l'image et ces captures, pas les autres annotations.
+        let placed = annotations.filter { $0.kind == .picture }, blurs = annotations.filter { $0.kind == .pixelate }
+        for a in placed { draw(a, in: ctx) }
+        if placed.isEmpty { drawBlurs(blurs, image: image, size: size, ctx: ctx) } else if !blurs.isEmpty {
+            if let f = Flat.of(image, size: size, placed: placed, paper: paper ?? .white, sheet: sheet) {
+                ctx.saveGState()
+                ctx.translateBy(x: f.area.minX, y: f.area.minY)
+                drawBlurs(blurs.map { $0.shifted(dx: -f.area.minX, dy: -f.area.minY) }, image: f.image, size: f.area.size, ctx: ctx)
+                ctx.restoreGState()
+            } else { // faute de mémoire, mieux vaut un cache noir que de montrer ce qui doit être flouté
+                for a in blurs where a.blur != .shade { ctx.addPath(a.blurArea); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath() }
+            }
+        }
+        for a in annotations where a.kind != .pixelate && a.kind != .picture {
             if a.kind == .loupe { drawLoupe(a, image: image, size: size, annotations: annotations, paper: paper, sheet: sheet, in: ctx) } else { draw(a, in: ctx) }
         }
     }
@@ -111,6 +122,7 @@ public enum Renderer {
         case .arrow: drawArrow(a, ctx)
 
         case .stamp: a.drawStamp(ctx)
+        case .picture: a.drawPicture(ctx)
 
         case .text, .callout:
             let f = a.frame

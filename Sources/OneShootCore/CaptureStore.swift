@@ -60,6 +60,7 @@ public struct CaptureStore: Sendable {
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("capture.json")),
                   let rec = try? JSONDecoder().decode(CaptureRecord.self, from: data),
                   FileManager.default.fileExists(atPath: originalURL(rec.id).path) else { return nil }
+            know(rec)
             return rec
         }.sorted { $0.createdAt > $1.createdAt }
     }
@@ -75,6 +76,7 @@ public struct CaptureStore: Sendable {
     }
 
     public func save(_ rec: CaptureRecord) throws {
+        know(rec)
         try JSONEncoder().encode(rec).write(to: metaURL(rec.id), options: .atomic)
     }
 
