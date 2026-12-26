@@ -612,6 +612,22 @@ private func logoData() throws -> Data {
         } }
         #expect(white > 60 && red > 400, "\(m) \(white) \(red)")
     }
+    // Aucun ne déborde de son rond, et chacun a son propre dessin.
+    var seen = Set<Data>()
+    for m in Mark.allCases {
+        let i = try draw(stamp(.mark(m), .black).stamped(at: c, side: 100))
+        for d in 0..<72 {
+            let a = CGFloat(d) * .pi / 36, q = pixel(i, Int(100 + cos(a) * 42), Int(100 + sin(a) * 42))
+            #expect(q[0] < 60, "\(m) touche le bord")
+        }
+        seen.insert(try #require(Renderer.pngData(i, scale: 1)))
+    }
+    #expect(seen.count == Mark.allCases.count)
+    #expect(Mark.rows.flatMap { $0 } == Mark.allCases && Mark.rows.allSatisfy { $0.count == 6 } && Set(Mark.allCases.map(\.label)).count == Mark.allCases.count)
+    #expect(Mark.fewRows(with: nil) == Array(Mark.rows[0..<3]) && Mark.fewRows(with: .heart) == Mark.fewRows(with: nil))
+    #expect(Mark.fewRows(with: .cart) == Array(Mark.rows[0..<3]) + [Mark.rows[7]])
+    // Les noms écrits dans les captures déjà faites ne changent pas.
+    #expect(Mark.rows[0].map(\.rawValue) == ["check", "cross", "question", "warning", "star", "heart"])
     // Des mots, penchés ou droits, restent dans leur cadre.
     for tilted in [true, false] {
         var w = stamp(.words("Validé"))

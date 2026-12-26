@@ -198,6 +198,8 @@ final class AppModel: ObservableObject {
     @Published var includeSelf: Bool { didSet { defaults.set(includeSelf, forKey: "inclureOneShoot") } }
     /// Le pointeur de la souris est posé sur la capture, là où il était.
     @Published var showPointer: Bool { didSet { defaults.set(showPointer, forKey: "pointeur") } }
+    /// Toutes les rangées de symboles sont montrées dans l'outil Tampon.
+    @Published var allMarks: Bool { didSet { defaults.set(allMarks, forKey: "tousLesSymboles") } }
     @Published var useVignette: Bool { didSet { defaults.set(useVignette, forKey: "vignette") } }
     /// Le surligneur se cale sur les lignes de texte.
     @Published var followText: Bool { didSet { defaults.set(followText, forKey: "surligneurTexte") } }
@@ -236,6 +238,7 @@ final class AppModel: ObservableObject {
         reticle = Reticle.saved(defaults)
         showPointer = defaults.bool(forKey: "pointeur")
         useVignette = defaults.bool(forKey: "vignette")
+        allMarks = defaults.bool(forKey: "tousLesSymboles")
         includeSelf = defaults.bool(forKey: "inclureOneShoot")
         followText = defaults.object(forKey: "surligneurTexte") as? Bool ?? true
         autoCopy = defaults.object(forKey: "copieAuto") as? Bool ?? true // allumée tant qu'on ne l'a pas éteinte

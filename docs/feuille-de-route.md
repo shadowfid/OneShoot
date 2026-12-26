@@ -42,6 +42,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.17** Plan de travail : plusieurs captures réunies sur une page, chacune déplaçable. Une capture se pose aussi sur une autre.
 
+**0.18** Tampons : 48 symboles au lieu de 6, rangés par thème.
+
 ## Ensuite
 
 - Glisser une capture ou une image du Finder sur l'image ouverte

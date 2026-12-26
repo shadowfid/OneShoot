@@ -651,8 +651,11 @@ private struct Properties: View {
     }
 
     private static let words: [(String, RGBA)] = [("Validé", .green), ("À revoir", .orange), ("Confidentiel", .red), ("Brouillon", .blue), ("Payé", .green), ("Urgent", .red)]
-    private static let marks: [(Mark, String, RGBA)] = [(.check, "Oui", .green), (.cross, "Non", .red), (.question, "Question", .blue),
-                                                         (.warning, "Attention", .orange), (.star, "Étoile", .yellow), (.heart, "Cœur", .red)]
+    private var markRows: [[Mark]] {
+        if model.allMarks { return Mark.rows }
+        if case .mark(let m) = model.style.stamp { return Mark.fewRows(with: m) }
+        return Mark.fewRows(with: nil)
+    }
 
     private func stampButton(_ name: String, _ s: Stamp, _ color: RGBA, _ size: CGSize) -> some View {
         let on = model.style.stamp == s
@@ -687,7 +690,12 @@ private struct Properties: View {
             }
         }
         section("Symboles") {
-            HStack(spacing: 5) { ForEach(Self.marks, id: \.0) { m, name, c in stampButton(name, .mark(m), c, CGSize(width: 31, height: 31)) } }
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(markRows, id: \.self) { row in
+                    HStack(spacing: 5) { ForEach(row, id: \.self) { m in stampButton(m.label, .mark(m), m.tint, CGSize(width: 31, height: 31)) } }
+                }
+            }
+            Button(model.allMarks ? "Moins de symboles" : "Plus de symboles") { model.allMarks.toggle() }.buttonStyle(BoxButton())
         }
         if model.selected != nil {
             section("Placer dans un coin") {

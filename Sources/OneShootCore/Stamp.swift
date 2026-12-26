@@ -1,8 +1,5 @@
 import AppKit
 
-/// Symbole rond, dans la couleur choisie.
-public enum Mark: String, Codable, CaseIterable, Sendable { case check, cross, question, warning, star, heart }
-
 /// Ce qu'un tampon montre : quelques mots, un symbole, ou une image comme un logo.
 /// L'image est gardée avec l'annotation : retirer un logo de la liste ne change pas les captures qui le portent.
 public enum Stamp: Codable, Equatable, Sendable {
@@ -113,7 +110,7 @@ extension Annotation {
         case .mark(let m):
             ctx.translateBy(x: f.midX, y: f.midY)
             ctx.scaleBy(x: f.width / 2, y: f.height / 2)
-            drawMark(m, ctx)
+            m.draw(ctx, ink: stampPaper.cgColor(), color: color.cgColor())
         case .words:
             let k = f.height / wordsOuter.height, b = wordsBox
             ctx.translateBy(x: f.midX, y: f.midY)
@@ -128,39 +125,6 @@ extension Annotation {
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
             t.draw(at: CGPoint(x: -(s.width - 5) / 2, y: -s.height / 2)) // l'espace après la dernière lettre ne compte pas
             NSGraphicsContext.restoreGraphicsState()
-        }
-    }
-
-    /// Dans un cercle de rayon 1 autour de l'origine.
-    private func drawMark(_ m: Mark, _ ctx: CGContext) {
-        let ink = stampPaper
-        ctx.setFillColor(ink.cgColor()); ctx.fillEllipse(in: CGRect(x: -1, y: -1, width: 2, height: 2))
-        ctx.setFillColor(color.cgColor()); ctx.fillEllipse(in: CGRect(x: -0.92, y: -0.92, width: 1.84, height: 1.84))
-        ctx.setFillColor(ink.cgColor()); ctx.setStrokeColor(ink.cgColor())
-        ctx.setLineWidth(0.24); ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        func line(_ p: [(CGFloat, CGFloat)]) { ctx.addLines(between: p.map { CGPoint(x: $0.0, y: $0.1) }) }
-        switch m {
-        case .check: line([(-0.44, 0.04), (-0.12, 0.36), (0.46, -0.32)]); ctx.strokePath()
-        case .cross: line([(-0.34, -0.34), (0.34, 0.34)]); line([(0.34, -0.34), (-0.34, 0.34)]); ctx.strokePath()
-        case .warning:
-            line([(0, -0.5), (0, 0.1)]); ctx.strokePath()
-            ctx.fillEllipse(in: CGRect(x: -0.14, y: 0.36, width: 0.28, height: 0.28))
-        case .question:
-            ctx.setLineWidth(0.21)
-            ctx.addArc(center: CGPoint(x: 0, y: -0.24), radius: 0.28, startAngle: .pi, endAngle: .pi * 0.42, clockwise: false)
-            ctx.addQuadCurve(to: CGPoint(x: 0, y: 0.24), control: CGPoint(x: 0, y: 0.1)); ctx.strokePath()
-            ctx.fillEllipse(in: CGRect(x: -0.13, y: 0.42, width: 0.26, height: 0.26))
-        case .star:
-            line((0..<10).map { i in
-                let a = CGFloat(i) * .pi / 5 - .pi / 2, r: CGFloat = i % 2 == 0 ? 0.66 : 0.29
-                return (cos(a) * r, sin(a) * r + 0.04)
-            })
-            ctx.closePath(); ctx.fillPath()
-        case .heart:
-            ctx.move(to: CGPoint(x: 0, y: 0.56))
-            ctx.addCurve(to: CGPoint(x: 0, y: -0.24), control1: CGPoint(x: -0.95, y: -0.05), control2: CGPoint(x: -0.42, y: -0.78))
-            ctx.addCurve(to: CGPoint(x: 0, y: 0.56), control1: CGPoint(x: 0.42, y: -0.78), control2: CGPoint(x: 0.95, y: -0.05))
-            ctx.closePath(); ctx.fillPath()
         }
     }
 }

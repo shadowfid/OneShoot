@@ -28,7 +28,7 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Plan de travail** : réunir de 2 à 12 captures sur une page. Chacune se déplace, s'agrandit, s'annote et se floute. Un clic droit pose aussi une capture sur l'image ouverte.
 - **Pipette** : relever une couleur dans l'image, avec une loupe, et copier son code (`#1F7AF2`).
 - **QR codes** : lire ceux de la capture, copier leur contenu ou ouvrir le site. La lecture se fait sur le Mac.
-- **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole. Un tampon garde ses proportions, se range dans un coin et peut être transparent.
+- **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole parmi 48 (avis, réactions, flèches, suivi, sécurité, contact…). Un tampon garde ses proportions, se range dans un coin et peut être transparent.
 - **Flèches à courber** : tirer le milieu d'une flèche pour la courber, puis ajouter jusqu'à huit points pour lui donner sa forme. Double-clic sur un point pour le retirer.
 - **Surligneur qui suit le texte** : il se cale sur les lignes trouvées dans l'image. ⌘ enfoncée, il redevient un simple rectangle.
 - **Capture trop longue** : retirer une bande au milieu, depuis l'outil Recadrer. Le résultat est une nouvelle capture, celle de départ reste entière.

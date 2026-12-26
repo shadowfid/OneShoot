@@ -719,6 +719,9 @@ struct GestureTests {
         #expect(one().frame.width == one().frame.height && one().stampSide > side + 20)
         e.step { e.driver.click(CGPoint(x: 300, y: 220)) }
         #expect(m.state.annotations.count == 2 && abs(m.state.annotations[1].stampSide - one().stampSide) < 0.01)
+        // Un des nouveaux symboles se pose et s'enregistre comme les autres.
+        e.step { m.setStamp(.mark(.lock), color: Mark.lock.tint) }
+        #expect(m.state.annotations[1].stamp == .mark(.lock) && m.store.load().first?.state == m.state)
         e.step { m.placeInCorner(Grip(1, 1)) }
         #expect(abs(m.state.annotations[1].frame.maxX - 391) < 0.01 && abs(m.state.annotations[1].frame.maxY - 291) < 0.01)
         e.step { m.setWords("  Bon pour accord ") }
@@ -1648,12 +1651,17 @@ struct SelectionTests {
             }
             if let logo = Stamp.picture(from: URL(fileURLWithPath: "Resources/olorun-logo.png")) {
                 var list = [put(.words("Validé"), .green, 250, 200, 150), put(.words("Confidentiel"), .red, 600, 330, 170), put(.words("À revoir"), .yellow, 250, 420, 130), put(.picture(logo), .black, 780, 690, 150)]
-                for (i, k) in Mark.allCases.enumerated() { list.append(put(.mark(k), [.green, .red, .blue, .orange, .yellow, .red][i], 420 + CGFloat(i) * 80, 160, 64)) }
+                for (i, k) in Mark.rows[0].enumerated() { list.append(put(.mark(k), k.tint, 420 + CGFloat(i) * 80, 160, 64)) }
                 model.state.annotations = list
                 model.pick(.stamp)
                 try await shoot("tampons", RootView(model: model) { _ in }, size)
                 model.selection = list[0].id
                 try await shoot("tampon-choisi", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1240))
+                model.state.annotations = Mark.rows.enumerated().flatMap { y, row in row.enumerated().map { x, k in put(.mark(k), k.tint, 150 + CGFloat(x) * 140, 60 + CGFloat(y) * 100, 88) } }
+                model.selection = nil; model.setStamp(.mark(.check), color: .green); model.allMarks = true
+                try await shoot("symboles", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1240))
+                model.allMarks = false; model.setStamp(.mark(.cart), color: .blue)
+                try await shoot("symboles-repli", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))
             }
             var pen = Annotation(kind: .pen, start: .zero, end: .zero, color: .red, lineWidth: 6)
             pen.points = (0...60).map { i in let t = CGFloat(i) / 60 * 2.1 * .pi; return CGPoint(x: 330 + 92 * cos(t - 2) + CGFloat(i) * 0.15, y: 452 + 34 * sin(t - 2)) }
