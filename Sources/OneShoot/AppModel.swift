@@ -3,7 +3,7 @@ import OneShootCore
 import UniformTypeIdentifiers
 
 enum Tool: String, CaseIterable, Identifiable {
-    case select, shape, arrow, text, callout, number, highlight, pixelate, crop, stamp, pen, loupe
+    case select, shape, arrow, text, callout, number, highlight, pixelate, crop, stamp, pen, loupe, fill
     var id: String { rawValue }
 
     var label: String {
@@ -20,6 +20,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .stamp: return "Tampon"
         case .pen: return "Crayon"
         case .loupe: return "Loupe"
+        case .fill: return "Remplir"
         }
     }
     var symbol: String {
@@ -36,6 +37,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .stamp: return "seal"
         case .pen: return "scribble.variable"
         case .loupe: return "plus.magnifyingglass"
+        case .fill: return "" // dessiné par Bucket
         }
     }
 }
@@ -67,6 +69,7 @@ struct Style: Equatable, Codable {
     var stamp = Stamp.words("Validé")
     var opacity: CGFloat = 1
     var tilted = true
+    var badge = Badge.disc
     var family: String?
     var bold = true, italic = false, underline = false, strike = false
     var align: TextAlign?
@@ -83,7 +86,7 @@ extension Style {
         try read(.callout, &callout); try read(.blur, &blur); try read(.area, &area); try read(.outside, &outside); try read(.strength, &strength)
         try read(.dashed, &dashed); try read(.tinted, &tinted); try read(.rounded, &rounded)
         try read(.arrow, &arrow); try read(.look, &look); try read(.font, &font)
-        try read(.stamp, &stamp); try read(.opacity, &opacity); try read(.tilted, &tilted); try read(.zoom, &zoom)
+        try read(.stamp, &stamp); try read(.opacity, &opacity); try read(.tilted, &tilted); try read(.badge, &badge); try read(.zoom, &zoom)
         try read(.bold, &bold); try read(.italic, &italic); try read(.underline, &underline); try read(.strike, &strike)
         family = try c.decodeIfPresent(String.self, forKey: .family); align = try c.decodeIfPresent(TextAlign.self, forKey: .align)
     }
@@ -92,7 +95,7 @@ extension Style {
         self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
                   callout: a.callout, blur: a.blur, area: a.points.isEmpty || a.kind != .pixelate ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength,
                   dashed: a.dashed, tinted: a.tinted, rounded: a.rounded, arrow: a.arrow, look: a.look, font: a.fontStyle,
-                  stamp: a.stamp ?? .words("Validé"), opacity: a.opacity, tilted: a.tilted,
+                  stamp: a.stamp ?? .words("Validé"), opacity: a.opacity, tilted: a.tilted, badge: a.badge,
                   family: a.family, bold: a.bold, italic: a.italic, underline: a.underline, strike: a.strike, align: a.align, zoom: a.zoom)
     }
 
@@ -104,6 +107,7 @@ extension Style {
         if kind.styleKey == a.kind.styleKey {
             s = self
             s.stamp = own.stamp; s.tilted = own.tilted; s.area = own.area
+            if kind == .fill { s.strength = own.strength; s.outside = own.outside } // la forme déjà remplie ne change pas
             if kind == .pixelate, area != .brush || own.area != .brush { s.lineWidth = own.lineWidth } // la taille du pinceau
         } else {
             s.color = color
@@ -126,7 +130,7 @@ extension Style {
         if a.kind != .pixelate { a.opacity = opacity }
         if a.kind == .stamp {
             let side = a.stampSide, center = CGPoint(x: a.frame.midX, y: a.frame.midY), changed = a.stamp != stamp || a.tilted != tilted
-            a.stamp = stamp; a.tilted = tilted
+            a.stamp = stamp; a.tilted = tilted; a.badge = badge
             if changed, side > 0 { a = a.stamped(at: center, side: side) } // un autre contenu a d'autres proportions
         }
         return a
@@ -164,8 +168,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var shape = AnnotationKind.rectangle
     @Published private var styles: [AnnotationKind: Style] = [
         .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black, lineWidth: 32),
-        .stamp: Style(color: .green), .loupe: Style(lineWidth: 3)]
+        .stamp: Style(color: .green), .loupe: Style(lineWidth: 3), .fill: Style(color: .orange, strength: 0.15)]
     @Published private(set) var logos: [Logo] = []
+    /// Tampons importés.
+    @Published private(set) var stampFiles: [StampFile] = []
+    @Published private(set) var importing = false
     /// Style copié, avec la sorte d'élément d'où il vient ; il reste d'une capture à l'autre.
     @Published private(set) var copiedStyle: (Style, AnnotationKind)?
     /// Taille du dernier tampon réglé à la main : le suivant la reprend.
@@ -193,7 +200,22 @@ final class AppModel: ObservableObject {
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
     /// Copie l'image dès qu'elle est prise.
     @Published var autoCopy: Bool { didSet { defaults.set(autoCopy, forKey: "copieAuto") } }
-    /// Montre une vignette après la capture au lieu d'ouvrir l'éditeur.
+    /// Copie le texte lu dans l'image, à la place de l'image.
+    @Published var copiesText: Bool { didSet { defaults.set(copiesText, forKey: "copieTexte") } }
+    var copies: Copies {
+        get { copiesText ? .text : autoCopy ? .image : .none }
+        set { copiesText = newValue == .text; if newValue != .text { autoCopy = newValue == .image } }
+    }
+    /// Sorte de capture lancée par le panneau de la barre de menus.
+    @Published var mode: CaptureMode { didSet { defaults.set(mode.rawValue, forKey: "modeCapture") } }
+    /// Fond posé d'office sur chaque nouvelle capture.
+    @Published var effect: Backdrop.Tint? { didSet { defaults.set(effect?.rawValue, forKey: "fondCapture") } }
+    @Published private(set) var presets: [Preset] { didSet { defaults.set(try? JSONEncoder().encode(presets), forKey: "prereglages") } }
+    /// Réglages de capture en cours.
+    var recipe: Recipe {
+        get { Recipe(mode: mode, vignette: useVignette, pointer: showPointer, copies: copies, timer: timer, backdrop: effect) }
+        set { mode = newValue.mode; useVignette = newValue.vignette; showPointer = newValue.pointer; copies = newValue.copies; timer = newValue.timer; effect = newValue.backdrop }
+    }
     /// OneShoot est dans les captures, au lieu de s'effacer.
     @Published var includeSelf: Bool { didSet { defaults.set(includeSelf, forKey: "inclureOneShoot") } }
     /// Le pointeur de la souris est posé sur la capture, là où il était.
@@ -239,12 +261,17 @@ final class AppModel: ObservableObject {
         showPointer = defaults.bool(forKey: "pointeur")
         useVignette = defaults.bool(forKey: "vignette")
         allMarks = defaults.bool(forKey: "tousLesSymboles")
+        copiesText = defaults.bool(forKey: "copieTexte")
+        mode = defaults.string(forKey: "modeCapture").flatMap(CaptureMode.init) ?? .interactive
+        effect = defaults.string(forKey: "fondCapture").flatMap(Backdrop.Tint.init)
+        presets = defaults.data(forKey: "prereglages").flatMap { try? JSONDecoder().decode([Preset].self, from: $0) } ?? Preset.starters
         includeSelf = defaults.bool(forKey: "inclureOneShoot")
         followText = defaults.object(forKey: "surligneurTexte") as? Bool ?? true
         autoCopy = defaults.object(forKey: "copieAuto") as? Bool ?? true // allumée tant qu'on ne l'a pas éteinte
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
         logos = store.logos()
+        stampFiles = store.stamps()
         undo.levelsOfUndo = 200
         readTexts()
     }
@@ -273,7 +300,7 @@ final class AppModel: ObservableObject {
     }
 
     func arrange(_ how: Arrange) {
-        let list = picked
+        let list = picked.filter { !$0.isFixed }
         guard list.count >= how.minimum else { return }
         for (a, d) in zip(list, how.moves(list.map(\.frame))) { update(a.moved(dx: d.dx, dy: d.dy)) }
         commit(how.minimum == 3 ? "Répartir" : "Aligner")
@@ -288,13 +315,20 @@ final class AppModel: ObservableObject {
 
     // MARK: Bibliothèque
 
-    func add(image: CGImage, scale: CGFloat, title: String, annotations: [Annotation] = [], state: EditState? = nil, pointer: Annotation? = nil) {
+    func add(image: CGImage, scale: CGFloat, title: String, annotations: [Annotation] = [], state: EditState? = nil, pointer: Annotation? = nil, recipe: Recipe? = nil) {
         do {
             var rec = try store.add(image: image, scale: scale, title: title, annotations: annotations + [pointer].compactMap { $0 })
             if let state { rec.state = state; try store.save(rec) }
+            if let t = recipe?.backdrop { rec.state.backdrop = Backdrop(tint: t); try store.save(rec) }
             captures.insert(rec, at: 0)
             open(rec.id)
-            if autoCopy, annotations.isEmpty, state == nil { copy() } // un montage n'est pas une nouvelle prise
+            if annotations.isEmpty, state == nil { // un montage n'est pas une nouvelle prise
+                switch recipe?.copies ?? copies {
+                case .none: break
+                case .image: copy()
+                case .text: copyText(rec.id)
+                }
+            }
             readTexts()
             cleanUp()
         } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
@@ -566,7 +600,7 @@ final class AppModel: ObservableObject {
     func perform(_ c: Command) -> Bool {
         let editing = tab == .editor && current != nil
         switch c {
-        case .captureRegion, .captureScreen, .captureAgain, .captureScroll: return false
+        case .captureRegion, .captureScreen, .captureAgain, .captureScroll, .preset: return false
         case .export: guard current != nil else { return false }; export()
         case .copyText: guard current != nil else { return false }; copyText()
         case .pin: guard current != nil else { return false }; pin()
@@ -726,7 +760,7 @@ final class AppModel: ObservableObject {
     func duplicateSelection() {
         endTextEditing()
         var ids = Set<UUID>()
-        for a in picked {
+        for a in picked where !a.isFixed {
             var copy = a.duplicated(in: state.annotations)
             if a.kind == .number { copy.text = String(nextNumber); lastNumber = copy.id }
             state.annotations.append(copy)
@@ -775,6 +809,79 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Préréglages de capture
+
+    /// Garde les réglages en cours sous un nom.
+    @discardableResult func addPreset() -> Preset? {
+        guard presets.count < Preset.most else { return nil }
+        let p = Preset(name: recipe.title, recipe: recipe)
+        presets.append(p)
+        return p
+    }
+    func renamePreset(_ id: UUID, to name: String) {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let i = presets.firstIndex(where: { $0.id == id }) else { return }
+        presets[i].name = String(t.prefix(60))
+    }
+    func replacePreset(_ id: UUID) {
+        guard let i = presets.firstIndex(where: { $0.id == id }) else { return }
+        if presets[i].name == presets[i].recipe.title { presets[i].name = recipe.title } // le nom proposé suit les réglages
+        presets[i].recipe = recipe
+    }
+    func removePreset(_ id: UUID) {
+        presets.removeAll { $0.id == id }
+        shortcuts.forget(.preset(id))
+    }
+
+    // MARK: Pot de peinture
+
+    private var fillTask: Task<Void, Never>?
+    /// Pour les tests : attend la fin du remplissage.
+    func finishFill() async { await fillTask?.value }
+
+    /// Remplit la surface sous `p` avec les réglages de l'outil. Les clics rapprochés sont traités l'un après l'autre.
+    func fill(at p: CGPoint) {
+        guard sheet.contains(p) else { return }
+        guard !state.hides(p) else { notice = "Une zone floutée ne se remplit pas : ce qu’elle cache pourrait se deviner."; return }
+        let id = current, before = fillTask, s = style(for: .fill)
+        selection = nil
+        fillTask = Task {
+            await before?.value
+            guard id == current else { return }
+            let new = s.applied(to: Annotation(kind: .fill, start: p, end: p))
+            guard let done = await poured(new, from: p, on: state), id == current else { return }
+            state.annotations.append(done)
+            if tool == .fill { selection = done.id }
+            commit("Remplir")
+        }
+    }
+    /// Recommence le remplissage choisi avec ses nouveaux réglages, depuis le même point.
+    func refill() {
+        guard let a = selected, a.kind == .fill else { return }
+        let id = current, before = fillTask
+        fillTask = Task {
+            await before?.value
+            guard id == current, let i = state.annotations.firstIndex(where: { $0.id == a.id }) else { return }
+            let now = state.annotations[i]
+            // Sans point de départ, après le retrait d'une bande, la forme reste comme elle est.
+            guard let seed = now.seed else { commit("Modifier le style"); return }
+            var under = state
+            under.annotations = Array(state.annotations[..<i]) // ce qui se voyait avant lui
+            guard var done = await poured(now, from: seed, on: under), id == current,
+                  let last = state.annotations.first(where: { $0.id == a.id }) else { return }
+            done.color = last.color; done.opacity = last.opacity // réglés pendant le calcul
+            update(done)
+            commit("Modifier le style")
+        }
+    }
+    private func poured(_ a: Annotation, from p: CGPoint, on state: EditState) async -> Annotation? {
+        guard let image else { return nil }
+        let k = scale
+        let done = await Task.detached(priority: .userInitiated) { a.filled(from: p, image: image, scale: k, state: state) }.value
+        if done == nil { error = "Cette surface n’a pas pu être remplie." }
+        return done
+    }
+
     // MARK: Tampons
 
     /// Choisit ce que pose l'outil, et change le tampon sélectionné. Un modèle peut avoir sa couleur.
@@ -807,6 +914,59 @@ final class AppModel: ObservableObject {
         logos = store.logos()
         setStamp(.picture(d))
     }
+    // MARK: Tampons importés
+
+    var stampCategories: [String] { stampFiles.reduce(into: []) { if $0.last != $1.category { $0.append($1.category) } } }
+
+    func chooseStamps() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.allowsMultipleSelection = true
+        p.allowedContentTypes = [.image, .pdf, .folder]
+        p.message = "Choisissez des images, ou un dossier entier : son nom devient la catégorie."
+        p.prompt = "Importer"
+        if p.runModal() == .OK { importStamps(p.urls) }
+    }
+
+    private var importTask: Task<Void, Never>?
+    /// Pour les tests : attend la fin de l'importation.
+    func finishImport() async { await importTask?.value }
+
+    func importStamps(_ urls: [URL]) {
+        guard !importing, !urls.isEmpty else { return }
+        importing = true
+        let store = store
+        importTask = Task {
+            let r = await Task.detached(priority: .userInitiated) { Result { try store.importStamps(urls) } }.value
+            importing = false
+            stampFiles = store.stamps()
+            switch r {
+            case .failure(let e): error = "Les tampons n’ont pas tous été importés. \(e.localizedDescription)"
+            case .success(let r): notice = Self.report(r)
+            }
+        }
+    }
+    static func report(_ r: CaptureStore.ImportResult) -> String {
+        guard r != .init() else { return "Aucune image n’a été trouvée. Si vos icônes sont dans un fichier .zip, ouvrez-le d’abord, puis importez le dossier." }
+        var t = [r.added == 0 ? "Aucun nouveau tampon." : r.added == 1 ? "1 tampon importé." : "\(r.added) tampons importés."]
+        if r.known > 0 { t.append(r.known == 1 ? "1 était déjà là." : "\(r.known) étaient déjà là.") }
+        if r.unreadable > 0 { t.append(r.unreadable == 1 ? "1 fichier est illisible." : "\(r.unreadable) fichiers sont illisibles.") }
+        if r.left > 0 { t.append("\(r.left) restent à importer : relancez avec moins de dossiers à la fois.") }
+        return t.joined(separator: " ")
+    }
+
+    func use(_ s: StampFile) {
+        guard let d = try? Data(contentsOf: s.url) else { error = "Ce tampon est introuvable ou illisible."; stampFiles = store.stamps(); return }
+        setStamp(.picture(d))
+    }
+    func remove(_ s: StampFile) {
+        do { try store.trash(s) } catch { self.error = "Le tampon n’a pas pu être mis à la corbeille. \(error.localizedDescription)" }
+        stampFiles = store.stamps()
+    }
+    func removeStamps(category: String) {
+        do { try store.trashStamps(category: category) } catch { self.error = "La catégorie n’a pas pu être mise à la corbeille. \(error.localizedDescription)" }
+        stampFiles = store.stamps()
+    }
+
     func removeLogo(_ l: Logo) {
         do { try store.trash(l) } catch { self.error = "Le logo n’a pas pu être mis à la corbeille. \(error.localizedDescription)" }
         logos = store.logos()

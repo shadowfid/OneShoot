@@ -272,7 +272,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             // Pas de point à ajouter là où il collerait à une autre poignée.
             for (i, p) in a.bendSpots.enumerated() where !all.contains(where: { hypot($0.1.x - p.x, $0.1.y - p.y) * mag < 20 }) { all.append((.bend(i), p)) }
             return all
-        case .number, .pen: return []
+        case .number, .pen, .fill: return []
         // Par les coins seulement : tampon, capture posée et loupe gardent leurs proportions.
         case .stamp, .picture, .loupe: return (a.kind == .loupe ? [(.end, a.end)] : []) + Grip.all.filter { $0.dx != 0 && $0.dy != 0 }.map { (.edge($0), $0.point(in: a.frame)) }
         case .callout, .text:
@@ -321,7 +321,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private func hit(_ p: CGPoint) -> Annotation? {
         // Une capture posée est sous tout le reste.
         let under = model.state.annotations.filter { $0.contains(p, tolerance: 5 / mag) }
-        return under.last { $0.kind != .picture } ?? under.last
+        // Un remplissage peut couvrir tout un fond : les autres éléments se choisissent avant lui.
+        return under.last { $0.kind != .picture && $0.kind != .fill } ?? under.last { $0.kind == .fill } ?? under.last
     }
 
     private func pan(_ e: NSEvent) {
@@ -388,12 +389,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
             }
             if let a, model.group.contains(a.id), e.clickCount == 1 {
                 pressed = a.id
-                drag = .move(model.picked, from: p)
+                drag = .move(model.picked.filter { !$0.isFixed }, from: p)
                 updateCursor()
                 return
             }
             model.selection = a?.id
-            if a == nil { drag = .choose(from: p, to: p, with: []) }
+            if a?.isFixed != false { drag = .choose(from: p, to: p, with: []); return }
             if let a, a.kind.isWritten || a.kind == .number, e.clickCount == 2 { beginTextEditing(a) } else if let a { drag = .move([a], from: p); updateCursor() }
         case .text:
             if let a = hit(p), a.kind == .text { beginTextEditing(a); return }
@@ -428,6 +429,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             model.selection = nil
             drag = .place(freshStamp(at: clamp(p)))
             needsDisplay = true
+        case .fill: model.fill(at: p)
         case .loupe:
             // On part du détail à agrandir et on glisse jusqu'à l'endroit de la loupe.
             if let a = hit(p), a.kind == .loupe {
@@ -630,7 +632,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func selectAll(_ sender: Any?) { model.chooseAll() }
 
     private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
-        for a in model.picked { model.update(a.moved(dx: dx, dy: dy)) }
+        for a in model.picked where !a.isFixed { model.update(a.moved(dx: dx, dy: dy)) }
         model.commit("Déplacer")
     }
 

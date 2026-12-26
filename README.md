@@ -14,6 +14,7 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 
 - **Page longue** : ⌃⇧6, choisir la zone, puis faire défiler doucement. OneShoot assemble l'image au fur et à mesure.
 - **Capture** : une zone (glisser), une fenêtre détectée sous le curseur (cliquer) ou l'écran entier (Espace). Une loupe montre le pixel exact sous le pointeur. On peut reprendre la dernière zone. Avec le minuteur (bouton Options), un décompte s'affiche à côté de la zone choisie avant la prise : le temps d'ouvrir un menu.
+- **Panneau de capture** : un clic sur l'icône de la barre de menus. On y choisit quoi capturer, ce qui est copié (l'image ou le texte lu dedans), le fond, le pointeur et le minuteur. Un préréglage garde ces choix sous un nom, avec son propre raccourci. Un clic droit sur l'icône ouvre le menu.
 - **OneShoot elle-même** : elle s'efface des captures. Pour la montrer, allumer « Inclure OneShoot dans les captures » dans Options, ou « Inclure OneShoot » dans le menu de l'icône.
 - **Bibliothèque** : toutes les captures, classées par jour, avec recherche par titre ou application. La corbeille au survol, ou « Sélectionner » pour plusieurs images, les met à la corbeille du Mac.
 - **Éditeur** : styles rapides à choisir d'un clic (seize pour les formes, huit pour les flèches, huit pour les textes), quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter et un cadre à agrandir à la souris, pastilles numérotées (double-clic pour changer le numéro, les suivantes continuent après), surligneur, floutage (pavés, flou ou cache, dans la zone, autour ou au pinceau), recadrage, feuille à agrandir autour de l'image, avec annulation sur 200 étapes.
@@ -22,13 +23,15 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Dossiers** : ranger les captures par client ou par projet, et n'afficher qu'un dossier.
 - **Crayon** : dessiner à main levée, en trait plein ou pointillé. ⇧ enfoncée, le trait reste droit.
 - **Loupe** : agrandir un détail de l'image, relié à l'endroit d'où il vient. Un détail flouté, couvert ou recadré le reste dans la loupe.
+- **Remplir** : colorer d'un clic une surface de même couleur, avec une tolérance réglable, ou cette couleur dans toute l'image. Une zone floutée ne se remplit pas.
 - **Nettoyage automatique**, en option : les captures de plus de 30 jours, 90 jours ou un an vont à la corbeille. Les favoris et les dossiers restent.
 - **Copier le style** d'un élément et le coller sur un ou plusieurs autres.
 - **Pointeur de la souris**, en option : il est posé sur la capture là où il était. On peut le déplacer ou l'enlever.
 - **Plan de travail** : réunir de 2 à 12 captures sur une page. Chacune se déplace, s'agrandit, s'annote et se floute. Un clic droit pose aussi une capture sur l'image ouverte.
 - **Pipette** : relever une couleur dans l'image, avec une loupe, et copier son code (`#1F7AF2`).
 - **QR codes** : lire ceux de la capture, copier leur contenu ou ouvrir le site. La lecture se fait sur le Mac.
-- **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole parmi 48 (avis, réactions, flèches, suivi, sécurité, contact…). Un tampon garde ses proportions, se range dans un coin et peut être transparent.
+- **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole parmi 60, sur sept fonds (rond, carré, sceau, panneau…) ou sans fond. Une recherche les retrouve en français ou en anglais. Un tampon garde ses proportions, se range dans un coin et peut être transparent.
+- **Vos propres icônes** : importer des images ou un dossier entier (PNG, SVG, WebP, JPG…). Le nom du dossier devient la catégorie. Elles restent sur le Mac ; vérifiez que leur licence permet votre usage.
 - **Flèches à courber** : tirer le milieu d'une flèche pour la courber, puis ajouter jusqu'à huit points pour lui donner sa forme. Double-clic sur un point pour le retirer.
 - **Surligneur qui suit le texte** : il se cale sur les lignes trouvées dans l'image. ⌘ enfoncée, il redevient un simple rectangle.
 - **Capture trop longue** : retirer une bande au milieu, depuis l'outil Recadrer. Le résultat est une nouvelle capture, celle de départ reste entière.
@@ -56,6 +59,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌥⌘T | Choisir l'outil Tampon |
 | ⌥⌘R | Choisir l'outil Crayon |
 | ⌥⌘L | Choisir l'outil Loupe |
+| ⌥⌘F | Choisir l'outil Remplir |
 | ⌥⌘C | Relever une couleur |
 | ⌥⌘K | Lire un QR code |
 | ⌥⌘S / ⌥⌘V | Copier / coller le style d'un élément |

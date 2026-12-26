@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var capturing = false
     private var scroll: ScrollCapture?
     private let vignette = Vignette()
+    private let panel = CapturePanel()
+    private var statusMenu = NSMenu()
+    /// Réglages de la capture en cours.
+    private var recipe = Recipe()
     private var changes: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -57,7 +61,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShoot")
+        statusItem.button?.toolTip = "Clic : panneau de capture. Clic droit : menu."
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(clickIcon)
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         fillStatusMenu()
+    }
+
+    /// Un clic ouvre le panneau ; un clic droit, ou avec ⌃, le menu.
+    @objc private func clickIcon() {
+        guard let b = statusItem.button, let w = b.window else { return }
+        if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) {
+            panel.close()
+            statusItem.menu = statusMenu
+            b.performClick(nil)
+            statusItem.menu = nil // sinon le clic simple ouvrirait aussi le menu
+            return
+        }
+        if let scroll { scroll.finish(); return }
+        guard !capturing else { return }
+        let screen = (w.screen ?? NSScreen.main)?.frame ?? .zero
+        panel.toggle(model: model, under: w.convertToScreen(b.convert(b.bounds, to: nil)), on: screen, actions: .init(
+            capture: { [weak self] in self?.capture($0.mode, fromWindow: true, with: $0) },
+            open: { [weak self] in self?.showWindow() }, quit: { NSApp.terminate(nil) }))
     }
 
     private func fillStatusMenu() {
@@ -66,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         m.addItem(.separator())
         m.addItem(item("Ouvrir OneShoot", #selector(showWindow)))
         m.addItem(NSMenuItem(title: "Quitter OneShoot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
-        statusItem.menu = m
+        statusMenu = m
     }
 
     /// Le raccourci global est écrit dans le titre : macOS l'intercepte avant les menus.
@@ -89,9 +115,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard let s = wanted[command] else { continue }
                 if !HotKeys.register(id: UInt32(i + 1), keyCode: s.key, modifiers: s.carbonModifiers, handler: { self?.capture(mode) }) { refused.insert(command) }
             }
+            var next = UInt32(modes.count + 1)
+            for p in self?.model.presets ?? [] {
+                guard let s = wanted[.preset(p.id)] else { continue }
+                // Le préréglage a pu changer depuis la déclaration : ses réglages sont relus au moment de l'appui.
+                let ok = HotKeys.register(id: next, keyCode: s.key, modifiers: s.carbonModifiers) {
+                    if let r = self?.model.presets.first(where: { $0.id == p.id })?.recipe { self?.capture(r.mode, with: r) }
+                }
+                if !ok { refused.insert(.preset(p.id)) }
+                next += 1
+            }
             return refused
         }
-        let refused = Command.captures.filter(keys.declareGlobals().contains).compactMap(keys.label)
+        let refused = keys.declareGlobals().compactMap(keys.label).sorted()
         if !refused.isEmpty {
             model.error = "Raccourci déjà pris par une autre app : \(refused.joined(separator: ", ")). Vous pouvez en choisir un autre dans Options > Raccourcis."
         }
@@ -122,22 +158,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func toggleTimer() { model.timer.on.toggle() }
     @objc private func toggleSelf() { model.includeSelf.toggle() }
 
-    private func capture(_ mode: CaptureMode, fromWindow: Bool = false) {
+    private func capture(_ mode: CaptureMode, fromWindow: Bool = false, with chosen: Recipe? = nil) {
         // Pendant un défilement, n'importe quel raccourci de capture le termine.
         if let scroll { scroll.finish(); return }
         guard !capturing else { return }
         capturing = true
         vignette.close()
+        panel.close()
         model.endTextEditing()
+        recipe = chosen ?? model.recipe
         let previous = NSWorkspace.shared.frontmostApplication
-        let timer = model.timer, shown = model.includeSelf
+        let timer = recipe.timer, shown = model.includeSelf
         Task {
             defer { capturing = false }
             do {
                 try ScreenCapture.ensureAllowed()
                 // Le temps que le volet Options, d'où part le clic, ait fini de se fermer.
                 if shown, fromWindow { try await Task.sleep(for: .milliseconds(300)) }
-                let shots = try await ScreenCapture.grabScreens(includingSelf: shown, pointer: model.showPointer)
+                let shots = try await ScreenCapture.grabScreens(includingSelf: shown, pointer: recipe.pointer)
                 let choice: Selection?
                 if mode == .fullScreen {
                     let p = NSEvent.mouseLocation
@@ -185,7 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Ouvre l'éditeur, ou montre la vignette et rend la main à l'app de départ (`back`, si ce n'était pas OneShoot).
     private func present(on screen: NSScreen, back: NSRunningApplication?) {
-        guard model.useVignette, let back, let rec = model.record, model.error == nil else { showWindow(); return }
+        // Le compte rendu du texte copié s'affiche dans la fenêtre.
+        guard recipe.vignette, recipe.copies != .text, let back, let rec = model.record, model.error == nil else { showWindow(); return }
         NSApp.unhideWithoutActivation()
         vignette.show(rec, model: model, on: screen) { [weak self] in
             self?.model.open(rec.id)
@@ -214,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if back == nil { showWindow() } else { NSApp.unhideWithoutActivation() }
             return
         }
-        model.add(image: page.image, scale: page.scale, title: "Page longue")
+        model.add(image: page.image, scale: page.scale, title: "Page longue", recipe: recipe)
         present(on: shot.screen, back: back)
         if page.full { model.notice = "La page est très longue : la capture s’est arrêtée à la hauteur maximale." }
     }
@@ -222,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Même choix, sur l'écran tel qu'il est après le décompte.
     private func fresh(_ choice: Selection, shown: Bool) async throws -> Selection {
         let old = choice.shot
-        guard let now = try await ScreenCapture.grabScreens(includingSelf: shown, pointer: model.showPointer).first(where: { $0.display == old.display }) else { throw CaptureError.noScreen }
+        guard let now = try await ScreenCapture.grabScreens(includingSelf: shown, pointer: recipe.pointer).first(where: { $0.display == old.display }) else { throw CaptureError.noScreen }
         switch choice {
         case .screen: return .screen(now)
         case .region(_, let r): return .region(now, r)
@@ -234,19 +273,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func store(_ choice: Selection) async throws {
         switch choice {
         case .screen(let s):
-            model.add(image: s.image, scale: s.scale, title: "Plein écran", pointer: s.pointer?.annotation(in: s.bounds))
+            model.add(image: s.image, scale: s.scale, title: "Plein écran", pointer: s.pointer?.annotation(in: s.bounds), recipe: recipe)
         case .region(let s, let r):
             guard let img = crop(s, r) else { return }
-            model.add(image: img, scale: s.scale, title: "Zone", pointer: s.pointer?.annotation(in: r.offsetBy(dx: s.bounds.minX, dy: s.bounds.minY)))
+            model.add(image: img, scale: s.scale, title: "Zone", pointer: s.pointer?.annotation(in: r.offsetBy(dx: s.bounds.minX, dy: s.bounds.minY)), recipe: recipe)
             LastRegion(display: s.display, rect: r).save()
         case .window(let s, let w):
             // La fenêtre a pu se fermer entre-temps : on se rabat sur l'image figée.
             if let (img, scale) = try? await ScreenCapture.grabWindow(w.id) {
-                model.add(image: img, scale: scale, title: w.label, pointer: s.pointer?.annotation(in: w.frame))
+                model.add(image: img, scale: scale, title: w.label, pointer: s.pointer?.annotation(in: w.frame), recipe: recipe)
             } else { try await store(.framed(s, w)) }
         case .framed(let s, let w):
             guard let img = crop(s, w.frame.offsetBy(dx: -s.bounds.minX, dy: -s.bounds.minY)) else { return }
-            model.add(image: img, scale: s.scale, title: w.label, pointer: s.pointer?.annotation(in: w.frame))
+            model.add(image: img, scale: s.scale, title: w.label, pointer: s.pointer?.annotation(in: w.frame), recipe: recipe)
         }
     }
 

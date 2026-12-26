@@ -44,10 +44,17 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.18** Tampons : 48 symboles au lieu de 6, rangés par thème.
 
+**0.19** Pot de peinture avec tolérance. Panneau de capture dans la barre de menus, avec des préréglages et leurs raccourcis. Tampons : 60 symboles, 7 fonds, recherche, et importation de vos propres icônes par catégorie.
+
 ## Ensuite
 
 - Glisser une capture ou une image du Finder sur l'image ouverte
 - Titres sous les captures d'un plan de travail
+
+## Plus tard, dans une version avancée
+
+- Capture vidéo de l'écran : zone, fenêtre ou écran entier, avec le son
+- Studio de montage pour ces vidéos : couper, assembler, annoter, exporter
 
 ## Windows
 

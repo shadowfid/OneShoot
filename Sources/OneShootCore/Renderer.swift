@@ -22,8 +22,22 @@ public enum Renderer {
             }
         }
         for a in annotations where a.kind != .pixelate && a.kind != .picture {
-            if a.kind == .loupe { drawLoupe(a, image: image, size: size, annotations: annotations, paper: paper, sheet: sheet, in: ctx) } else { draw(a, in: ctx) }
+            if a.kind == .loupe { drawLoupe(a, image: image, size: size, annotations: annotations, paper: paper, sheet: sheet, in: ctx) }
+            else if a.kind == .fill { drawFill(a, under: blurs, in: ctx) } else { draw(a, in: ctx) }
         }
+    }
+
+    /// Un remplissage suit le contour des lettres : il s'arrête aux zones floutées, sinon le texte caché s'y lirait encore.
+    private static func drawFill(_ a: Annotation, under blurs: [Annotation], in ctx: CGContext) {
+        let f = a.frame, holes = blurs.filter { $0.blur != .shade }.map(\.blurArea).filter { $0.boundingBoxOfPath.intersects(f) }
+        guard !holes.isEmpty else { return draw(a, in: ctx) }
+        ctx.saveGState()
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        draw(a, in: ctx)
+        ctx.setBlendMode(.clear)
+        for h in holes { ctx.addPath(h); ctx.fillPath() }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 
     /// Fond de la feuille, seulement si elle dépasse de l'image : sans cela, une image transparente le reste.
@@ -123,6 +137,7 @@ public enum Renderer {
 
         case .stamp: a.drawStamp(ctx)
         case .picture: a.drawPicture(ctx)
+        case .fill: a.drawFill(ctx)
 
         case .text, .callout:
             let f = a.frame

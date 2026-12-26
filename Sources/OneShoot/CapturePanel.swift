@@ -1,0 +1,199 @@
+import AppKit
+import OneShootCore
+import SwiftUI
+
+/// Panneau sous l'icône de la barre de menus. Il ne passe pas OneShoot au premier plan : l'app en cours reste devant, prête à être capturée.
+@MainActor
+final class CapturePanel: NSObject, NSWindowDelegate {
+    static let size = CGSize(width: 580, height: 424)
+    private(set) var panel: NSPanel?
+    private var outside: Any?
+    private var closed: () -> Void = {}
+
+    private final class KeyPanel: NSPanel {
+        override var canBecomeKey: Bool { true }
+        var escape: () -> Void = {}
+        override func cancelOperation(_ sender: Any?) { escape() }
+    }
+
+    /// Centré sous l'icône, sans dépasser de l'écran.
+    static func place(under icon: CGRect, on screen: CGRect) -> CGRect {
+        CGRect(origin: CGPoint(x: max(screen.minX + 8, min(screen.maxX - size.width - 8, icon.midX - size.width / 2)), y: icon.minY - size.height - 6), size: size)
+    }
+
+    func toggle(model: AppModel, under icon: CGRect, on screen: CGRect, actions: CapturePanelView.Actions) {
+        if panel != nil { close(); return }
+        let p = KeyPanel(contentRect: Self.place(under: icon, on: screen), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .statusBar
+        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
+        p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.appearance = NSAppearance(named: .aqua)
+        p.escape = { [weak self] in self?.close() }
+        p.delegate = self
+        p.contentView = NSHostingView(rootView: CapturePanelView(model: model, keys: model.shortcuts, actions: actions.closing { [weak self] in self?.close() }))
+        panel = p
+        outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
+        p.makeKeyAndOrderFront(nil)
+        // Tant qu'un raccourci s'enregistre, aucun raccourci de capture ne marche : fermer le panneau y met fin.
+        closed = { model.shortcuts.stopRecording() }
+        closed()
+    }
+
+    func close() {
+        guard let p = panel else { return }
+        panel = nil
+        if let outside { NSEvent.removeMonitor(outside) }
+        outside = nil
+        p.orderOut(nil)
+        closed()
+    }
+
+    func windowDidResignKey(_ n: Notification) { close() }
+}
+
+struct CapturePanelView: View {
+    struct Actions {
+        var capture: (Recipe) -> Void
+        var open: () -> Void
+        var quit: () -> Void
+
+        /// Chaque action referme d'abord le panneau.
+        func closing(_ close: @escaping () -> Void) -> Actions {
+            Actions(capture: { close(); capture($0) }, open: { close(); open() }, quit: { close(); quit() })
+        }
+    }
+    @ObservedObject var model: AppModel
+    @ObservedObject var keys: Shortcuts
+    let actions: Actions
+    /// Préréglage dont on écrit le nom.
+    @ViewState var renaming: UUID?
+    @ViewState private var name = ""
+    @FocusState private var naming: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 22) {
+                VStack(alignment: .leading, spacing: 12) {
+                    row("Capturer") { Picker("Capturer", selection: $model.mode) { ForEach(CaptureMode.allCases, id: \.self) { Text($0.label).tag($0) } } }
+                    row("Copier") { Picker("Copier", selection: $model.copies) { ForEach(Copies.allCases, id: \.self) { Text($0.label).tag($0) } } }
+                    row("Fond") {
+                        Picker("Fond", selection: $model.effect) {
+                            Text("Aucun").tag(Backdrop.Tint?.none)
+                            ForEach(Backdrop.Tint.allCases, id: \.self) { Text($0.label).tag(Backdrop.Tint?.some($0)) }
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 13) {
+                    toggle("Ouvrir l’éditeur", Binding(get: { !model.useVignette }, set: { model.useVignette = !$0 }))
+                        .help("Sinon, une petite vignette s’affiche en bas de l’écran")
+                    toggle("Pointeur de la souris", $model.showPointer)
+                    HStack(spacing: 6) {
+                        Menu("Minuteur : \(model.timer.seconds) s") { ForEach(CaptureTimer.choices, id: \.self) { n in Button("\(n) secondes") { model.timer = CaptureTimer(on: true, seconds: n) } } }
+                            .menuStyle(.borderlessButton).tint(Theme.navy).fixedSize()
+                        Spacer(minLength: 0)
+                        Toggle("Minuteur", isOn: $model.timer.on).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    }
+                }
+                .frame(width: 180)
+                VStack(spacing: 6) {
+                    Button { actions.capture(model.recipe) } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: model.timer.on ? "timer" : "camera.viewfinder").font(.system(size: 24, weight: .medium))
+                            Text("Capturer").font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundStyle(.white).frame(width: 92, height: 92).background(Circle().fill(Theme.deepRed)).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain).keyboardShortcut(renaming == nil && keys.recording == nil ? .defaultAction : nil)
+                    Text(keys.label(model.mode.command) ?? " ").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.slate)
+                }
+            }
+            .padding(.horizontal, 18).frame(height: 150)
+            Divider()
+            HStack(spacing: 8) {
+                Text("Préréglages").font(.system(size: 14, weight: .bold))
+                Button { if let p = model.addPreset() { edit(p) } } label: { Label("Garder ces réglages", systemImage: "plus") }.buttonStyle(BoxButton())
+                    .disabled(model.presets.count >= Preset.most).help("Enregistre les choix du haut sous un nom")
+                Spacer()
+                Button(action: actions.open) { Label("Ouvrir OneShoot", systemImage: "macwindow") }.buttonStyle(BoxButton())
+                Button(action: actions.quit) { Image(systemName: "power") }.buttonStyle(BoxButton()).help("Quitter OneShoot").accessibilityLabel("Quitter OneShoot")
+            }
+            .padding(.horizontal, 18).frame(height: 52)
+            if let m = keys.message ?? (keys.recording == nil ? nil : "Appuyez sur la nouvelle combinaison. ⌫ retire le raccourci, Échap annule.") {
+                Text(m).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.deepRed).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18).padding(.bottom, 8)
+            }
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(model.presets) { p in line(p) }
+                    if model.presets.isEmpty {
+                        Text("Choisissez vos réglages en haut, puis « Garder ces réglages » pour les retrouver ici.")
+                            .font(.system(size: 13)).foregroundStyle(Theme.slate).padding(.top, 24)
+                    }
+                }
+                .padding(.horizontal, 18).padding(.vertical, 8)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
+        }
+        .frame(width: CapturePanel.size.width, height: CapturePanel.size.height)
+        .foregroundStyle(Theme.navy).tint(Theme.deepRed).background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        .environment(\.colorScheme, .light)
+        .onDisappear { keys.stopRecording() }
+    }
+
+    private func row(_ name: String, @ViewBuilder _ picker: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(.system(size: 13)).frame(width: 62, alignment: .leading)
+            picker().labelsHidden().pickerStyle(.menu).frame(width: 160, alignment: .leading)
+        }
+    }
+    private func toggle(_ name: String, _ on: Binding<Bool>) -> some View {
+        HStack(spacing: 6) {
+            Text(name).font(.system(size: 13))
+            Spacer(minLength: 0)
+            Toggle(name, isOn: on).toggleStyle(.switch).controlSize(.small).labelsHidden()
+        }
+    }
+
+    private func edit(_ p: Preset) { name = p.name; renaming = p.id }
+    private func endRenaming() { if let renaming { model.renamePreset(renaming, to: name) }; renaming = nil }
+
+    private func line(_ p: Preset) -> some View {
+        let command = Command.preset(p.id), active = keys.recording == command
+        return HStack(spacing: 10) {
+            if renaming == p.id {
+                TextField("Nom", text: $name).textFieldStyle(.roundedBorder).focused($naming).onSubmit(endRenaming).onAppear { naming = true }
+                Button("OK", action: endRenaming).buttonStyle(BoxButton())
+            } else {
+                Button { actions.capture(p.recipe) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: p.recipe.copies == .text ? "text.viewfinder" : p.recipe.mode.symbol).font(.system(size: 15, weight: .medium)).frame(width: 22)
+                        Text(p.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Capturer avec ce préréglage")
+                Button { active ? keys.stopRecording() : keys.record(command) } label: {
+                    Text(active ? "Appuyez…" : keys.label(command) ?? "+ Raccourci").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        .foregroundStyle(active ? .white : keys.label(command) == nil ? Theme.slate : Theme.navy).frame(width: 96, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(active ? Theme.navy : Theme.canvas)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Raccourci pour \(p.name) : \(keys.label(command) ?? "aucun")")
+                Menu {
+                    Button("Renommer") { edit(p) }
+                    Button("Remplacer par les réglages du haut") { model.replacePreset(p.id) }
+                    Button("Reprendre ces réglages en haut") { model.recipe = p.recipe }
+                    Divider()
+                    Button("Supprimer") { model.removePreset(p.id) }
+                } label: { Image(systemName: "ellipsis.circle").font(.system(size: 15)) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.navy).frame(width: 26).accessibilityLabel("Actions pour \(p.name)")
+            }
+        }
+        .padding(.horizontal, 10).frame(height: 40)
+        .background(RoundedRectangle(cornerRadius: 7).fill(.white)).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line))
+    }
+}

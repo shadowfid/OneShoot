@@ -10,6 +10,8 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
     case plus, minus, info, refresh, search, play
     case person, mail, phone, chat, home, web
     case euro, dollar, percent, cart, document, chart
+    case trophy, medal, clipboard, hand, skull, barrier
+    case swap, sync, stopwatch, stop, download, upload
 
     /// Une rangée par thème, dans l'ordre où elles sont proposées.
     public static let rows: [[Mark]] = stride(from: 0, to: allCases.count, by: 6).map { Array(allCases[$0..<min($0 + 6, allCases.count)]) }
@@ -73,12 +75,25 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
         case .cart: return ("Achat", .blue)
         case .document: return ("Document", .black)
         case .chart: return ("Graphique", .blue)
+        case .trophy: return ("Trophée", .orange)
+        case .medal: return ("Médaille", .orange)
+        case .clipboard: return ("Liste vérifiée", .blue)
+        case .hand: return ("Stop", .red)
+        case .skull: return ("Danger", .red)
+        case .barrier: return ("Travaux", .orange)
+        case .swap: return ("Échanger", .blue)
+        case .sync: return ("Synchroniser", .green)
+        case .stopwatch: return ("Chronomètre", .orange)
+        case .stop: return ("Arrêter", .red)
+        case .download: return ("Télécharger", .blue)
+        case .upload: return ("Envoyer", .green)
         }
     }
 
     /// Dans un cercle de rayon 1 autour de l'origine, l'axe vertical vers le bas.
     /// `ink` est la couleur du dessin, `color` celle du fond : elle sert aussi à y faire des trous.
-    func draw(_ ctx: CGContext, ink: CGColor, color: CGColor) {
+    func draw(_ ctx: CGContext, ink: CGColor, color: CGColor, badge: Badge = .disc) {
+        let pen = badge == .ring || badge == .bare ? color : ink, ground = badge == .ring ? ink : color
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
         func path(_ pts: [(CGFloat, CGFloat)], closed: Bool = false) { ctx.addLines(between: pts.map { p($0.0, $0.1) }); if closed { ctx.closePath() } }
         func use(_ c: CGColor) { ctx.setFillColor(c); ctx.setStrokeColor(c) }
@@ -96,9 +111,18 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
             ctx.addArc(center: p(x, y), radius: r, startAngle: from * .pi / 180, endAngle: to * .pi / 180, clockwise: false)
         }
 
-        use(ink); dot(0, 0, 1)
-        use(color); dot(0, 0, 0.92)
-        use(ink); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        // Sans fond, un trou laisse voir l'image ; sinon il prend la couleur du fond.
+        func hole() { if badge == .bare { ctx.setBlendMode(.clear) } else { use(ground) } }
+        func full() { ctx.setBlendMode(.normal); use(pen) }
+        if badge == .bare { ctx.beginTransparencyLayer(auxiliaryInfo: nil) } else {
+            let edge = badge == .ring ? color : ink
+            use(badge == .ring ? ink : edge); ctx.addPath(badge.path(1)); ctx.fillPath()
+            use(color); ctx.addPath(badge.path(badge == .ring ? 0.95 : 0.92)); ctx.fillPath()
+            if badge == .ring { use(ink); ctx.addPath(badge.path(0.8)); ctx.fillPath() }
+        }
+        defer { if badge == .bare { ctx.endTransparencyLayer() } }
+        ctx.translateBy(x: 0, y: badge.glyph.down); ctx.scaleBy(x: badge.glyph.size, y: badge.glyph.size)
+        full(); ctx.setLineCap(.round); ctx.setLineJoin(.round)
         switch self {
         case .check: line(0.24, (-0.44, 0.04), (-0.12, 0.36), (0.46, -0.32))
         case .cross: line(0.24, (-0.34, -0.34), (0.34, 0.34)); line(0.24, (0.34, -0.34), (-0.34, 0.34))
@@ -152,25 +176,25 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
             arc(0, -0.18, 0.38, 180, 360)
             ctx.addCurve(to: p(0, 0.64), control1: p(0.38, 0.14), control2: p(0.1, 0.4))
             ctx.closePath(); ctx.fillPath()
-            use(color); dot(0, -0.18, 0.15)
+            hole(); dot(0, -0.18, 0.15)
 
         case .waiting: ring(0, 0, 0.5, 0.14); line(0.13, (0, -0.26), (0, 0.03), (0.2, 0.15))
         case .calendar:
             box(-0.48, -0.42, 0.96, 0.88, 0.1); line(0.12, (-0.24, -0.54), (-0.24, -0.4)); line(0.12, (0.24, -0.54), (0.24, -0.4))
-            use(color); box(-0.36, -0.14, 0.72, 0.48, 0.03)
-            use(ink); line(0.1, (-0.15, 0.1), (-0.04, 0.2), (0.17, -0.01))
+            hole(); box(-0.36, -0.14, 0.72, 0.48, 0.03)
+            full(); line(0.1, (-0.15, 0.1), (-0.04, 0.2), (0.17, -0.01))
         case .flag: line(0.13, (-0.28, -0.52), (-0.28, 0.58)); solid((-0.26, -0.48), (0.46, -0.19), (-0.26, 0.1))
         case .gear:
             ctx.setLineCap(.butt)
             for i in 0..<8 { let a = CGFloat(i) * .pi / 4; line(0.2, (cos(a) * 0.3, sin(a) * 0.3), (cos(a) * 0.58, sin(a) * 0.58)) }
-            dot(0, 0, 0.42); use(color); dot(0, 0, 0.17)
+            dot(0, 0, 0.42); hole(); dot(0, 0, 0.17)
         case .bug:
             for s: CGFloat in [-1, 1] {
                 line(0.09, (s * 0.2, 0.02), (s * 0.5, -0.16)); line(0.09, (s * 0.2, 0.18), (s * 0.56, 0.18)); line(0.09, (s * 0.2, 0.34), (s * 0.48, 0.52))
                 line(0.08, (s * 0.08, -0.4), (s * 0.2, -0.58))
             }
             dot(0, -0.32, 0.18); ctx.fillEllipse(in: CGRect(x: -0.29, y: -0.22, width: 0.58, height: 0.8))
-            use(color); line(0.07, (-0.24, -0.12), (0.24, -0.12)); line(0.07, (0, -0.12), (0, 0.6))
+            hole(); line(0.07, (-0.24, -0.12), (0.24, -0.12)); line(0.07, (0, -0.12), (0, 0.6))
         case .bolt: solid((0.12, -0.6), (-0.36, 0.1), (-0.04, 0.1), (-0.12, 0.6), (0.36, -0.14), (0.04, -0.14))
 
         case .lock, .unlock:
@@ -179,7 +203,7 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
             arc(0, -0.16 - lift, 0.24, 180, 360)
             ctx.addLine(to: p(0.24, 0)); stroke(0.13)
             box(-0.38, -0.06, 0.76, 0.58, 0.09)
-            use(color); dot(0, 0.17, 0.09); line(0.08, (0, 0.2), (0, 0.32))
+            hole(); dot(0, 0.17, 0.09); line(0.08, (0, 0.2), (0, 0.32))
         case .shield:
             ctx.move(to: p(0, -0.6))
             ctx.addQuadCurve(to: p(0.46, -0.4), control: p(0.22, -0.42))
@@ -187,12 +211,12 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
             ctx.addCurve(to: p(-0.46, -0.4), control1: p(-0.26, 0.46), control2: p(-0.5, 0.16))
             ctx.addQuadCurve(to: p(0, -0.6), control: p(-0.22, -0.42))
             ctx.closePath(); ctx.fillPath()
-            use(color); line(0.12, (-0.2, 0), (-0.04, 0.16), (0.22, -0.16))
+            hole(); line(0.12, (-0.2, 0), (-0.04, 0.16), (0.22, -0.16))
         case .forbidden: ring(0, 0, 0.48, 0.17); line(0.17, (-0.33, -0.33), (0.33, 0.33))
         case .eye, .hidden:
             ctx.move(to: p(-0.64, 0)); ctx.addQuadCurve(to: p(0.64, 0), control: p(0, -0.8)); ctx.addQuadCurve(to: p(-0.64, 0), control: p(0, 0.8)); ctx.fillPath()
-            use(color); dot(0, 0, 0.25); use(ink); dot(0, 0, 0.12)
-            if self == .hidden { use(color); line(0.32, (-0.42, 0.42), (0.42, -0.42)); use(ink); line(0.13, (-0.42, 0.42), (0.42, -0.42)) }
+            hole(); dot(0, 0, 0.25); full(); dot(0, 0, 0.12)
+            if self == .hidden { hole(); line(0.32, (-0.42, 0.42), (0.42, -0.42)); full(); line(0.13, (-0.42, 0.42), (0.42, -0.42)) }
 
         case .plus: line(0.24, (-0.42, 0), (0.42, 0)); line(0.24, (0, -0.42), (0, 0.42))
         case .minus: line(0.24, (-0.42, 0), (0.42, 0))
@@ -209,16 +233,16 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
             ctx.setLineWidth(0.06); ctx.drawPath(using: .fillStroke)
         case .mail:
             box(-0.54, -0.38, 1.08, 0.76, 0.09)
-            use(color); line(0.09, (-0.42, -0.24), (0, 0.1), (0.42, -0.24))
+            hole(); line(0.09, (-0.42, -0.24), (0, 0.1), (0.42, -0.24))
         case .phone:
             ctx.move(to: p(-0.38, -0.32)); ctx.addCurve(to: p(0.32, 0.38), control1: p(-0.36, 0.06), control2: p(-0.06, 0.36)); stroke(0.19)
             line(0.25, (-0.36, -0.36), (-0.27, -0.24)); line(0.25, (0.36, 0.36), (0.24, 0.27))
         case .chat:
             box(-0.54, -0.44, 1.08, 0.72, 0.18); solid((-0.28, 0.2), (-0.28, 0.52), (0.04, 0.22))
-            use(color); for x: CGFloat in [-0.26, 0, 0.26] { dot(x, -0.08, 0.08) }
+            hole(); for x: CGFloat in [-0.26, 0, 0.26] { dot(x, -0.08, 0.08) }
         case .home:
             solid((0, -0.52), (-0.54, -0.04), (0.54, -0.04)); box(-0.38, -0.06, 0.76, 0.54, 0.05)
-            use(color); box(-0.11, 0.14, 0.22, 0.36, 0.03)
+            hole(); box(-0.11, 0.14, 0.22, 0.36, 0.03)
         case .web:
             ring(0, 0, 0.5, 0.11); ctx.setLineWidth(0.09); ctx.strokeEllipse(in: CGRect(x: -0.21, y: -0.5, width: 0.42, height: 1)); line(0.09, (-0.5, 0), (0.5, 0))
 
@@ -235,8 +259,103 @@ public enum Mark: String, Codable, CaseIterable, Sendable {
             dot(-0.14, 0.42, 0.1); dot(0.3, 0.42, 0.1)
         case .document:
             solid((-0.34, -0.5), (0.12, -0.5), (0.36, -0.26), (0.36, 0.5), (-0.34, 0.5))
-            use(color); for (y, x): (CGFloat, CGFloat) in [(-0.1, 0.2), (0.1, 0.2), (0.3, 0.04)] { line(0.08, (-0.18, y), (x, y)) }
+            hole(); for (y, x): (CGFloat, CGFloat) in [(-0.1, 0.2), (0.1, 0.2), (0.3, 0.04)] { line(0.08, (-0.18, y), (x, y)) }
         case .chart: box(-0.45, 0.06, 0.24, 0.38); box(-0.12, -0.18, 0.24, 0.62); box(0.21, -0.44, 0.24, 0.88)
+
+        case .trophy:
+            ring(-0.32, -0.28, 0.17, 0.09); ring(0.32, -0.28, 0.17, 0.09)
+            ctx.move(to: p(-0.32, -0.52)); ctx.addLine(to: p(0.32, -0.52))
+            ctx.addCurve(to: p(0, 0.18), control1: p(0.32, -0.08), control2: p(0.2, 0.14))
+            ctx.addCurve(to: p(-0.32, -0.52), control1: p(-0.2, 0.14), control2: p(-0.32, -0.08)); ctx.fillPath()
+            box(-0.07, 0.1, 0.14, 0.3); box(-0.28, 0.38, 0.56, 0.14)
+        case .medal:
+            solid((-0.34, -0.56), (-0.12, -0.56), (0.1, -0.1), (-0.1, -0.02)); solid((0.34, -0.56), (0.12, -0.56), (-0.1, -0.1), (0.1, -0.02))
+            hole(); dot(0, 0.24, 0.41); full(); dot(0, 0.24, 0.34)
+            hole()
+            path((0..<10).map { i in
+                let a = CGFloat(i) * .pi / 5 - .pi / 2, r: CGFloat = i % 2 == 0 ? 0.22 : 0.1
+                return (cos(a) * r, sin(a) * r + 0.25)
+            }, closed: true); ctx.fillPath()
+        case .clipboard:
+            box(-0.4, -0.44, 0.8, 1, 0.09); hole(); box(-0.24, -0.62, 0.48, 0.28, 0.08); full(); box(-0.17, -0.6, 0.34, 0.2, 0.06)
+            hole(); line(0.11, (-0.2, 0.1), (-0.05, 0.25), (0.22, -0.08))
+        case .hand:
+            for (x, top): (CGFloat, CGFloat) in [(-0.21, -0.42), (-0.02, -0.56), (0.17, -0.5), (0.36, -0.32)] { line(0.15, (x, top), (x, 0.2)) }
+            box(-0.285, 0, 0.72, 0.56, 0.22); line(0.16, (-0.2, 0.3), (-0.48, 0))
+        case .skull:
+            ctx.fillEllipse(in: CGRect(x: -0.46, y: -0.58, width: 0.92, height: 0.8)); box(-0.25, 0, 0.5, 0.5, 0.09)
+            hole(); dot(-0.19, -0.14, 0.13); dot(0.19, -0.14, 0.13); solid((0, 0.03), (0.04, 0.1), (-0.04, 0.1))
+            line(0.05, (-0.08, 0.32), (-0.08, 0.5)); line(0.05, (0.08, 0.32), (0.08, 0.5))
+        case .barrier:
+            box(-0.6, -0.34, 1.2, 0.34, 0.05); box(-0.44, -0.02, 0.13, 0.52, 0.02); box(0.31, -0.02, 0.13, 0.52, 0.02); box(-0.56, 0.14, 1.12, 0.12, 0.03)
+            hole(); ctx.setLineCap(.butt); for x: CGFloat in [-0.42, -0.08, 0.26] { line(0.12, (x, -0.02), (x + 0.18, -0.32)) }
+
+        case .swap:
+            line(0.14, (-0.42, -0.23), (0.38, -0.23)); line(0.14, (0.22, -0.42), (0.42, -0.23), (0.22, -0.04))
+            line(0.14, (0.42, 0.23), (-0.38, 0.23)); line(0.14, (-0.22, 0.04), (-0.42, 0.23), (-0.22, 0.42))
+        case .sync:
+            for turn: CGFloat in [0, .pi] {
+                ctx.saveGState(); ctx.rotate(by: turn)
+                arc(0, 0, 0.42, 195, 325); stroke(0.14); solid((0.52, -0.42), (0.5, -0.1), (0.2, -0.2))
+                ctx.restoreGState()
+            }
+        case .stopwatch:
+            ring(0, 0.08, 0.42, 0.13); box(-0.12, -0.62, 0.24, 0.13); line(0.12, (0, -0.46), (0, -0.36)); line(0.11, (0.36, -0.36), (0.42, -0.42)); line(0.12, (0, 0.1), (0.15, -0.1))
+        case .stop: box(-0.34, -0.34, 0.68, 0.68, 0.08)
+        case .download, .upload:
+            let s: CGFloat = self == .download ? 1 : -1, m: CGFloat = -0.18
+            line(0.18, (0, m - 0.32 * s), (0, m + 0.3 * s)); line(0.18, (-0.25, m + 0.06 * s), (0, m + 0.32 * s), (0.25, m + 0.06 * s))
+            line(0.15, (-0.46, 0.24), (-0.46, 0.46), (0.46, 0.46), (0.46, 0.24))
+        }
+    }
+}
+
+/// Fond d'un symbole.
+public enum Badge: String, Codable, CaseIterable, Sendable {
+    case disc, ring, square, seal, octagon, triangle, bare
+
+    public var label: String {
+        switch self {
+        case .disc: return "Rond plein"
+        case .ring: return "Rond vide"
+        case .square: return "Carré"
+        case .seal: return "Sceau"
+        case .octagon: return "Panneau stop"
+        case .triangle: return "Panneau triangle"
+        case .bare: return "Sans fond"
+        }
+    }
+
+    /// Taille du dessin dans ce fond, et décalage vers le bas.
+    var glyph: (size: CGFloat, down: CGFloat) {
+        switch self {
+        case .disc: return (1, 0)
+        case .ring, .seal: return (0.86, 0)
+        case .square, .octagon: return (0.98, 0)
+        case .triangle: return (0.66, 0.24)
+        case .bare: return (1.45, 0)
+        }
+    }
+
+    /// Contour réduit à `k` autour de son centre, dans un carré de côté 2.
+    func path(_ k: CGFloat) -> CGPath {
+        let out = CGMutablePath()
+        func shape(_ n: Int, _ at: (Int) -> CGPoint) { out.addLines(between: (0..<n).map(at)); out.closeSubpath() }
+        /// Angles adoucis : la forme est un peu plus petite, puis son trait la rattrape.
+        func soft(_ w: CGFloat) -> CGPath { out.union(out.copy(strokingWithWidth: w, lineCap: .round, lineJoin: .round, miterLimit: 1)) }
+        switch self {
+        case .disc, .ring, .bare: return CGPath(ellipseIn: CGRect(x: -k, y: -k, width: 2 * k, height: 2 * k), transform: nil)
+        case .square: return CGPath(roundedRect: CGRect(x: -k, y: -k, width: 2 * k, height: 2 * k).insetBy(dx: 0.06, dy: 0.06), cornerWidth: 0.36 * k, cornerHeight: 0.36 * k, transform: nil)
+        case .seal:
+            shape(28) { let a = CGFloat($0) * .pi / 14, r = ($0 % 2 == 0 ? 0.96 : 0.82) * k - 0.02; return CGPoint(x: cos(a) * r, y: sin(a) * r) }
+            return soft(0.1)
+        case .octagon:
+            shape(8) { let a = (CGFloat($0) + 0.5) * .pi / 4, r = k * 1.02; return CGPoint(x: cos(a) * r, y: sin(a) * r) }
+            return soft(0.06)
+        case .triangle:
+            let c: CGFloat = 0.27, s = 1 - (1 - k) * 1.6
+            shape(3) { let (x, y): (CGFloat, CGFloat) = [(0, -0.82), (0.86, 0.72), (-0.86, 0.72)][$0]; return CGPoint(x: x * s, y: c + (y - c) * s) }
+            return soft(0.24)
         }
     }
 }

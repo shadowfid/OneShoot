@@ -1,6 +1,16 @@
 import Foundation
 
-enum CaptureMode: Equatable { case interactive, fullScreen, sameRegion, scrolling }
+enum CaptureMode: String, Codable, CaseIterable {
+    case interactive, fullScreen, sameRegion, scrolling
+
+    var command: Command {
+        switch self { case .interactive: return .captureRegion; case .fullScreen: return .captureScreen; case .sameRegion: return .captureAgain; case .scrolling: return .captureScroll }
+    }
+    var label: String { command.label }
+    var symbol: String {
+        switch self { case .interactive: return "viewfinder"; case .fullScreen: return "display"; case .sameRegion: return "rectangle.dashed"; case .scrolling: return "arrow.down.doc" }
+    }
+}
 
 /// Minuteur : une fois la zone choisie, temps laissé pour préparer l'écran avant de prendre l'image.
 struct CaptureTimer: Codable, Equatable {

@@ -88,6 +88,8 @@ struct Shortcut: Codable, Hashable {
 enum Command: Hashable, CaseIterable {
     case captureRegion, captureScreen, captureAgain, captureScroll
     case tool(Tool)
+    /// Lance un préréglage de capture. Leur nombre varie : ils ne sont pas dans `allCases`.
+    case preset(UUID)
     case duplicate, copyStyle, pasteStyle, front, back, bold, italic, underline, pickColor, export, copyText, readCodes, pin, fit, actual
 
     static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll]
@@ -96,10 +98,12 @@ enum Command: Hashable, CaseIterable {
     static let allCases = captures + tools + edits
 
     /// Marche même quand une autre app est devant.
-    var isGlobal: Bool { Self.captures.contains(self) }
+    var isGlobal: Bool { if case .preset = self { return true } else { return Self.captures.contains(self) } }
+    var isPreset: Bool { if case .preset = self { return true } else { return false } }
 
     var id: String {
         if case .tool(let t) = self { return "outil-\(t.rawValue)" }
+        if case .preset(let id) = self { return "preset-\(id.uuidString)" }
         return String(describing: self)
     }
     var label: String {
@@ -109,6 +113,7 @@ enum Command: Hashable, CaseIterable {
         case .captureAgain: return "Même zone"
         case .captureScroll: return "Page longue"
         case .tool(let t): return t.label
+        case .preset: return "Un préréglage de capture"
         case .duplicate: return "Dupliquer"
         case .copyStyle: return "Copier le style"
         case .pasteStyle: return "Coller le style"
@@ -126,14 +131,16 @@ enum Command: Hashable, CaseIterable {
         case .actual: return "Taille réelle"
         }
     }
-    var standard: Shortcut {
+    var standard: Shortcut? {
         switch self {
+        case .preset: return nil
         case .captureRegion: return Shortcut(kVK_ANSI_4, [.control, .shift])
         case .captureScreen: return Shortcut(kVK_ANSI_3, [.control, .shift])
         case .captureAgain: return Shortcut(kVK_ANSI_5, [.control, .shift])
         case .captureScroll: return Shortcut(kVK_ANSI_6, [.control, .shift])
         case .tool(.stamp): return Shortcut(kVK_ANSI_T, [.command, .option]) // les neuf chiffres sont déjà pris
         case .tool(.pen): return Shortcut(kVK_ANSI_R, [.command, .option])
+        case .tool(.fill): return Shortcut(kVK_ANSI_F, [.command, .option])
         case .tool(.loupe): return Shortcut(kVK_ANSI_L, [.command, .option])
         case .tool(let t):
             let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
@@ -176,6 +183,7 @@ final class Shortcuts: ObservableObject {
         let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Shortcut?].self, from: $0) } ?? [:]
         map = [:]
         for c in Command.allCases { map[c] = saved[c.id] ?? c.standard }
+        for (k, s) in saved { if k.hasPrefix("preset-"), let id = UUID(uuidString: String(k.dropFirst(7))) { map[.preset(id)] = s } }
     }
 
     func label(_ c: Command) -> String? { map[c]?.label }
@@ -183,7 +191,7 @@ final class Shortcuts: ObservableObject {
     func hint(_ text: String, _ c: Command) -> String { label(c).map { "\(text) (\($0))" } ?? text }
     var isStandard: Bool { Command.allCases.allSatisfy { map[$0] == $0.standard } }
 
-    func command(for s: Shortcut) -> Command? { Command.allCases.first { map[$0] == s } }
+    func command(for s: Shortcut) -> Command? { Command.allCases.first { map[$0] == s } ?? map.first { $0.value == s }?.key }
 
     @discardableResult func declareGlobals() -> Set<Command> { declare(map.filter { $0.key.isGlobal }) }
 
@@ -226,8 +234,20 @@ final class Shortcuts: ObservableObject {
         save()
     }
 
+    /// Un préréglage supprimé libère son raccourci.
+    func forget(_ c: Command) {
+        if recording == c { recording = nil }
+        guard map[c] != nil else { return }
+        map[c] = nil
+        declareGlobals()
+        save()
+    }
+
+    /// Les raccourcis des préréglages restent, sauf s'ils ont pris la place d'un raccourci d'origine.
     func reset() {
         recording = nil; message = nil
+        let first = Set(Command.allCases.compactMap(\.standard))
+        map = map.filter { $0.key.isPreset && !first.contains($0.value) }
         for c in Command.allCases { map[c] = c.standard }
         declareGlobals()
         save()
@@ -236,6 +256,7 @@ final class Shortcuts: ObservableObject {
     private func save() {
         var changed: [String: Shortcut?] = [:]
         for c in Command.allCases where map[c] != c.standard { changed.updateValue(map[c], forKey: c.id) }
+        for (c, s) in map where c.isPreset { changed.updateValue(s, forKey: c.id) }
         defaults.set(try? JSONEncoder().encode(changed), forKey: Self.key)
     }
 }

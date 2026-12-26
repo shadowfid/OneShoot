@@ -22,7 +22,7 @@ public struct RGBA: Codable, Hashable, Sendable {
 }
 
 public enum AnnotationKind: String, Codable, Sendable {
-    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate, stamp, pen, loupe, picture
+    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate, stamp, pen, loupe, picture, fill
 
     /// Formes fermées, dessinées en contour ou pleines.
     public static let shapes: [AnnotationKind] = [.rectangle, .ellipse, .triangle]
@@ -102,6 +102,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     /// Contenu d'un tampon ; `tilted` ne sert qu'aux mots.
     public var stamp: Stamp?
     public var tilted = true
+    /// Fond d'un symbole.
+    public var badge = Badge.disc
     /// Points de courbure d'une flèche, réglés à la main.
     public var via: [CGPoint] = []
     /// Lignes de texte couvertes par un surligneur qui suit le texte ; vide pour un simple rectangle.
@@ -110,6 +112,9 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var loupeSide: CGFloat = 0, zoom: CGFloat = 2
     /// Fichier d'une capture posée.
     public var file: UUID?
+    /// Remplissage : forme couverte, en PNG gris, et point cliqué. `strength` est alors la tolérance ; `outside` prend toute l'image.
+    public var mask: Data?
+    public var seed: CGPoint?
 
     public init(kind: AnnotationKind, start: CGPoint, end: CGPoint, color: RGBA = .red,
                 lineWidth: CGFloat = 4, text: String = "", fontSize: CGFloat = 20, filled: Bool = false) {
@@ -153,10 +158,13 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         opacity = try c.decodeIfPresent(CGFloat.self, forKey: .opacity) ?? 1
         tilted = try c.decodeIfPresent(Bool.self, forKey: .tilted) ?? true
         via = try c.decodeIfPresent([CGPoint].self, forKey: .via) ?? []
+        badge = try c.decodeIfPresent(Badge.self, forKey: .badge) ?? .disc
         lines = try c.decodeIfPresent([CGRect].self, forKey: .lines) ?? []
         loupeSide = try c.decodeIfPresent(CGFloat.self, forKey: .loupeSide) ?? 0
         zoom = try c.decodeIfPresent(CGFloat.self, forKey: .zoom) ?? 2
         file = try c.decodeIfPresent(UUID.self, forKey: .file)
+        mask = try c.decodeIfPresent(Data.self, forKey: .mask)
+        seed = try c.decodeIfPresent(CGPoint.self, forKey: .seed)
     }
 
     /// Étiquette aux bouts ronds.
@@ -254,8 +262,12 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         a.points = points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
         a.lines = lines.map { $0.offsetBy(dx: dx, dy: dy) }
         a.via = via.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+        a.seed = seed.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
         return a
     }
+
+    /// Tient à l'image : ne se déplace pas à la main et ne se duplique pas.
+    public var isFixed: Bool { kind == .fill }
 
     /// Copie décalée. Une pastille prend le numéro suivant ; une bulle emmène sa pointe.
     public func duplicated(in list: [Annotation], by d: CGFloat = 16) -> Annotation {
@@ -454,6 +466,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             return loupePath.contains(p) || ring.contains(p)
         case .highlight where !lines.isEmpty:
             return lines.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(p) }
+        case .fill: return maskCovers(p)
         case .text, .number, .highlight, .stamp, .picture:
             return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
         }

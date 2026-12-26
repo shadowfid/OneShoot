@@ -13,6 +13,8 @@ extension Annotation {
 extension EditState {
     /// Floutages qui cachent vraiment ; une ombre laisse lire.
     public var hiding: [Annotation] { annotations.filter { $0.kind == .pixelate && $0.blur != .shade } }
+    /// Vrai si ce point est sous un floutage.
+    public func hides(_ p: CGPoint) -> Bool { hiding.contains { $0.blurArea.contains(p) } }
     /// Vrai si l'original garde quelque chose que l'image finale ne montre pas : zone floutée ou partie recadrée.
     public func hidesSomething(size: CGSize) -> Bool {
         let full = CGRect(origin: .zero, size: size), sheet = (crop ?? full).insetBy(dx: -0.5, dy: -0.5)
@@ -28,7 +30,9 @@ extension EditState {
         }
         guard let flat = Renderer.render(image: image, scale: scale, state: EditState(annotations: hiding)) else { return nil }
         var out = self
+        let areas = hiding.map(\.blurArea)
         out.annotations = annotations.filter { $0.kind != .pixelate || $0.blur == .shade }
+            .compactMap { $0.kind == .fill ? $0.maskWithout(areas, sheet: crop) : $0 }
         guard let c = crop else { return (flat, out) }
         let px = CGRect(x: c.minX * scale, y: c.minY * scale, width: c.width * scale, height: c.height * scale).integral
             .intersection(CGRect(x: 0, y: 0, width: flat.width, height: flat.height))

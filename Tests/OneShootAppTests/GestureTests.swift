@@ -284,7 +284,7 @@ struct GestureTests {
         let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
         for (i, key) in keys.enumerated() {
             let c = try #require(Command.allCases.first { $0.standard == press(key, .command) })
-            #expect(c == .tool(Tool.allCases[i]) && c.standard.label == "⌘\(i + 1)")
+            #expect(c == .tool(Tool.allCases[i]) && c.standard?.label == "⌘\(i + 1)")
             #expect(e.model.perform(c) && e.model.tool == Tool.allCases[i])
         }
         // Deux actions n'ont jamais le même raccourci d'origine.
@@ -1124,6 +1124,114 @@ struct GestureTests {
         #expect(m.state.annotations[1].frame.minX == 100 && m.state.annotations[1].frame.minY == 173)
     }
 
+    @Test func thePotFillsAndCanBeAdjusted() async throws {
+        let e = try Editor(), m = e.model
+        func settle(_ body: () -> Void) async { m.undo.beginUndoGrouping(); body(); await m.finishFill(); m.undo.endUndoGrouping() }
+        let box = Annotation(kind: .rectangle, start: CGPoint(x: 50, y: 50), end: CGPoint(x: 150, y: 120), color: .black, lineWidth: 4)
+        e.step { m.state.annotations = [box]; m.commit("Essai") }
+        e.step { m.pick(.fill) }
+        await settle { e.driver.click(CGPoint(x: 100, y: 80)) }
+        #expect(m.state.annotations.count == 2 && m.selected?.kind == .fill && m.selected?.frame.width ?? 0 < 101)
+        #expect(m.store.load().first?.state == m.state)
+        // « Dans toute l'image » reprend le même point, et garde un seul remplissage.
+        await settle { var s = m.style; s.outside = true; m.setStyle(s, final: false); m.refill() }
+        #expect(m.state.annotations.count == 2 && m.selected?.frame.width ?? 0 > 390)
+        e.step { var s = m.style; s.color = .blue; m.setStyle(s) }
+        #expect(m.selected?.color == .blue && m.selected?.frame.width ?? 0 > 390)
+        m.undo.undo(); m.undo.undo()
+        #expect(m.state.annotations.last?.frame.width ?? 999 < 101)
+        // Deux clics de suite donnent deux remplissages.
+        e.step { m.state.annotations = [box]; m.commit("Essai") }
+        await settle { e.driver.click(CGPoint(x: 100, y: 80)); e.driver.click(CGPoint(x: 10, y: 10)) }
+        #expect(m.state.annotations.filter { $0.kind == .fill }.count == 2)
+        // Il ne se déplace ni ne se duplique ; ce qu'il entoure reste facile à choisir.
+        e.step { m.pick(.select); e.driver.click(CGPoint(x: 20, y: 200)) }
+        let fill = try #require(m.selected)
+        #expect(fill.kind == .fill)
+        e.step { e.driver.drag(CGPoint(x: 20, y: 200), CGPoint(x: 60, y: 260)); m.selection = fill.id; e.driver.key(124); m.duplicateSelection() }
+        #expect(m.state.annotations.count == 3 && m.state.annotations.first { $0.id == fill.id }?.frame == fill.frame)
+        e.step { e.driver.click(CGPoint(x: 50, y: 85)) }
+        #expect(m.selected?.kind == .rectangle)
+    }
+
+    @Test func aHiddenAreaIsNotFilled() throws {
+        // Un clic sur une zone floutée ne remplit rien, et le dit.
+        let e = try Editor(), m = e.model
+        var cover = Annotation(kind: .pixelate, start: CGPoint(x: 50, y: 50), end: CGPoint(x: 150, y: 120)); cover.blur = .solid
+        e.step { m.state.annotations = [cover]; m.commit("Essai") }
+        e.step { m.pick(.fill) }
+        e.driver.click(CGPoint(x: 100, y: 80))
+        #expect(m.state.annotations.count == 1 && m.notice != nil)
+    }
+
+    @Test func presetsKeepSettingsAndShortcuts() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let e = try Editor()
+        func load() -> AppModel { AppModel(store: e.model.store, defaults: d, pasteboard: testBoard) }
+        let m = load()
+        #expect(m.presets == Preset.starters && m.recipe == Recipe())
+        m.mode = .scrolling; m.copies = .text; m.effect = .navy; m.timer = CaptureTimer(on: true, seconds: 3); m.useVignette = true; m.showPointer = true
+        let p = try #require(m.addPreset())
+        #expect(p.recipe == Recipe(mode: .scrolling, vignette: true, pointer: true, copies: .text, timer: CaptureTimer(on: true, seconds: 3), backdrop: .navy) && load().recipe == p.recipe)
+        m.renamePreset(p.id, to: "  Pages du client "); m.renamePreset(p.id, to: "  ")
+        #expect(load().presets.last?.name == "Pages du client")
+        // Son raccourci est déclaré à macOS, gardé, puis libéré avec lui.
+        var declared: [Command: Shortcut] = [:]
+        let k = m.shortcuts, key = press(kVK_F15, [.control, .option])
+        k.declare = { declared = $0; return [] }
+        k.record(.preset(p.id)); k.receive(key)
+        #expect(declared[.preset(p.id)] == key && load().shortcuts.map[.preset(p.id)] == key && k.command(for: key) == .preset(p.id))
+        k.record(.captureScreen); k.receive(key)
+        #expect(k.recording != nil) // déjà pris
+        k.stopRecording(); k.reset()
+        #expect(k.map[.preset(p.id)] == key && k.isStandard)
+        m.recipe = Recipe(copies: .none)
+        #expect(!m.autoCopy && !m.copiesText && m.copies == .none)
+        m.replacePreset(p.id)
+        #expect(m.presets.last?.recipe == Recipe(copies: .none) && m.presets.last?.name == "Pages du client")
+        m.removePreset(p.id)
+        #expect(declared[.preset(p.id)] == nil && load().shortcuts.map[.preset(p.id)] == nil && load().presets == Preset.starters)
+    }
+
+    @Test func aCaptureFollowsItsRecipe() async throws {
+        let e = try Editor(), m = e.model
+        testBoard.clearContents()
+        m.add(image: blank(400, 300), scale: 2, title: "Zone", recipe: Recipe(copies: .none, backdrop: .red))
+        #expect(m.state.backdrop == Backdrop(tint: .red) && m.store.load().first?.state.backdrop?.tint == .red && testBoard.data(forType: .png) == nil)
+        m.add(image: blank(400, 300), scale: 2, title: "Zone", recipe: Recipe(copies: .image, backdrop: .red))
+        let png = try #require(testBoard.data(forType: .png)), rep = try #require(NSBitmapImageRep(data: png))
+        #expect(rep.pixelsWide == 400 + 2 * 96) // la copie a déjà son fond
+        m.add(image: blank(400, 300), scale: 2, title: "Zone", recipe: Recipe())
+        #expect(m.state.backdrop == nil)
+    }
+
+    @Test func thePanelStaysOnScreenAndCloses() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        var got: Recipe?
+        let actions = CapturePanelView.Actions(capture: { got = $0 }, open: {}, quit: {})
+        var closed = false
+        actions.closing { closed = true }.capture(m.recipe)
+        #expect(closed && got == Recipe())
+        let frame = CapturePanel.place(under: CGRect(x: 1400, y: 880, width: 30, height: 24), on: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        #expect(frame.maxX == 1432 && frame.maxY == 874 && frame.size == CapturePanel.size)
+    }
+
+    @Test func importedStampsAreUsed() async throws {
+        let e = try Editor(), m = e.model, dir = e.root.appendingPathComponent("Panneaux")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try #require(Renderer.pngData(blank(60, 30), scale: 1)).write(to: dir.appendingPathComponent("stop.png"))
+        m.importStamps([dir]); await m.finishImport()
+        let one = try #require(m.stampFiles.first)
+        #expect(m.notice == "1 tampon importé." && m.stampCategories == ["Panneaux"] && one.name == "stop")
+        e.step { m.pick(.stamp); m.use(one) }
+        e.step { e.driver.click(CGPoint(x: 200, y: 150)) }
+        #expect(abs((m.selected?.frame.width ?? 0) / (m.selected?.frame.height ?? 1) - 2) < 0.01)
+        e.step { m.setStamp(.mark(.hand), color: .red); var s = m.style; s.badge = .octagon; m.setStyle(s) }
+        #expect(m.selected?.badge == .octagon && m.store.load().first?.state == m.state)
+        #expect(AppModel.report(.init()).contains(".zip"))
+    }
+
     @Test func optionsAreRemembered() throws {
         let (d, clean) = try freshDefaults(); defer { clean() }
         let e = try Editor()
@@ -1581,6 +1689,10 @@ struct SelectionTests {
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
         try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 560))
+        model.recipe = Recipe(timer: CaptureTimer(on: true, seconds: 5))
+        model.shortcuts.record(.preset(model.presets[1].id)); model.shortcuts.receive(Shortcut(kVK_ANSI_7, [.control, .shift]))
+        try await shoot("panneau", CapturePanelView(model: model, keys: model.shortcuts, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        try await shoot("panneau-nom", CapturePanelView(model: model, keys: model.shortcuts, actions: .init(capture: { _ in }, open: {}, quit: {}), renaming: model.presets[0].id), CapturePanel.size)
         try await shoot("mire", CaptureOptions(model: model, keys: model.shortcuts, page: .reticle) { _ in }.background(Color.white), CGSize(width: 320, height: 580))
         // L'écran de capture avec chaque mire, sur une image réelle agrandie à la taille de l'écran.
         if let screen = NSScreen.screens.first, let rec = model.captures.first, let img = model.store.original(rec.id) {
@@ -1662,6 +1774,29 @@ struct SelectionTests {
                 try await shoot("symboles", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1240))
                 model.allMarks = false; model.setStamp(.mark(.cart), color: .blue)
                 try await shoot("symboles-repli", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))
+                // Tous les fonds, puis les dessins ajoutés, puis des tampons importés.
+                let sample: [Mark] = [.warning, .hand, .check, .cross, .trophy, .lock]
+                model.state.annotations = Badge.allCases.enumerated().flatMap { y, b in sample.enumerated().map { x, k in
+                    var a = put(.mark(k), k.tint, 60 + CGFloat(x) * 80, 45 + CGFloat(y) * 84, 72); a.badge = b; return a } }
+                    + Mark.rows[8...].joined().enumerated().map { i, k in put(.mark(k), k.tint, 620 + CGFloat(i % 4) * 100, 80 + CGFloat(i / 4) * 110, 92) }
+                let pack = FileManager.default.temporaryDirectory.appendingPathComponent("icones-\(UUID().uuidString)/Panneaux")
+                try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: pack.deletingLastPathComponent()) }
+                for (k, b) in [(Mark.warning, Badge.triangle), (.hand, .octagon), (.trophy, .bare), (.check, .seal), (.sync, .ring), (.skull, .square)] {
+                    let i = Swatch.stamp(.mark(k), k.tint, CGSize(width: 200, height: 200), badge: b)
+                    try #require(i.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])).write(to: pack.appendingPathComponent("\(k.rawValue).png"))
+                }
+                model.importStamps([pack]); await model.finishImport(); model.notice = nil
+                model.setStamp(.mark(.hand), color: .red); var octagon = model.style; octagon.badge = .octagon; model.setStyle(octagon)
+                try await shoot("fonds", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1300))
+                try await shoot("tampons-990", RootView(model: model) { _ in }, CGSize(width: 990, height: 700))
+                octagon.badge = .disc; model.setStyle(octagon)
+                // Pot de peinture sur une vraie capture.
+                model.state.annotations = []; model.pick(.fill)
+                model.fill(at: CGPoint(x: 160, y: 470)); await model.finishFill()
+                model.fill(at: CGPoint(x: 700, y: 400)); await model.finishFill()
+                try await shoot("remplir", RootView(model: model) { _ in }, CGSize(width: 990, height: 820))
+                model.selection = nil; model.pick(.stamp)
             }
             var pen = Annotation(kind: .pen, start: .zero, end: .zero, color: .red, lineWidth: 6)
             pen.points = (0...60).map { i in let t = CGFloat(i) / 60 * 2.1 * .pi; return CGPoint(x: 330 + 92 * cos(t - 2) + CGFloat(i) * 0.15, y: 452 + 34 * sin(t - 2)) }

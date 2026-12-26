@@ -151,7 +151,11 @@ struct CaptureOptions: View {
                 .font(.system(size: 12)).foregroundStyle(Theme.slate)
                 .fixedSize(horizontal: false, vertical: true).frame(height: 62, alignment: .topLeading)
             Divider()
-            option("Copier chaque capture dans le presse-papiers", $model.autoCopy)
+            HStack(spacing: 12) {
+                Text("Copier après chaque capture").font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Picker("Copier", selection: $model.copies) { ForEach(Copies.allCases, id: \.self) { Text($0.label).tag($0) } }.labelsHidden().controlSize(.small).fixedSize()
+            }
             option("Montrer une vignette au lieu d’ouvrir l’éditeur", $model.useVignette)
                 .help("Pour une capture lancée au clavier depuis une autre app")
             option("Inclure OneShoot dans les captures", $model.includeSelf)
@@ -342,7 +346,7 @@ private struct EditorView: View {
                             if model.hinted == t { ToolHint(title: t == .crop ? "Recadrer ou agrandir la feuille" : t.label, key: keys.label(.tool(t))).offset(y: 34) }
                         }
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 ToolButton(title: "Annuler", symbol: "arrow.uturn.backward", active: false) { model.endTextEditing(); model.undo.undo() }
                     .disabled(!model.undo.canUndo)
                 ToolButton(title: "Rétablir", symbol: "arrow.uturn.forward", active: false) { model.endTextEditing(); model.undo.redo() }
@@ -388,10 +392,10 @@ private struct ToolButton: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(height: 18)
+                Group { if symbol.isEmpty { Image(nsImage: Bucket.icon) } else { Image(systemName: symbol).font(.system(size: 16, weight: .medium)) } }.frame(height: 18)
                 Text(title).font(.system(size: 12))
             }
-            .frame(width: 66, height: 46) // douze outils tiennent dans la plus petite fenêtre
+            .frame(width: 61, height: 46) // treize outils tiennent dans la plus petite fenêtre
             .foregroundStyle(active ? .white : Theme.navy)
             .background(RoundedRectangle(cornerRadius: 6).fill(active ? Theme.navy : .clear))
             .contentShape(Rectangle())
@@ -406,6 +410,10 @@ private struct Properties: View {
     @ObservedObject var model: AppModel
     @ViewState private var ownWords = ""
     @ViewState private var pickingFont = false
+    @ViewState private var stampQuery = ""
+    /// Catégorie de tampons affichée ; vide : tout.
+    @ViewState private var stampCategory = ""
+    @ViewState private var dropping = false
     private static let colors: [(RGBA, String)] = [(.red, "Rouge"), (.orange, "Orange"), (.yellow, "Jaune"), (.green, "Vert"),
                                                    (.blue, "Bleu"), (.black, "Noir"), (.white, "Blanc")]
 
@@ -417,7 +425,7 @@ private struct Properties: View {
                     // En premier : ces actions doivent rester visibles sans faire défiler.
                     if !model.group.isEmpty { several } else if model.selected != nil {
                         HStack(spacing: 6) {
-                            small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() }
+                            if model.selected?.isFixed == false { small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() } }
                             small("square.2.layers.3d.top.filled", model.shortcuts.hint("Mettre devant", .front), model.canReorder(front: true)) { model.reorder(front: true) }
                             small("square.2.layers.3d.bottom.filled", model.shortcuts.hint("Mettre derrière", .back), model.canReorder(front: false)) { model.reorder(front: false) }
                             small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
@@ -521,9 +529,8 @@ private struct Properties: View {
                     Image(systemName: "nosign").font(.system(size: 15)).foregroundStyle(Theme.slate).frame(width: 26, height: 26)
                 }
                 ForEach(Backdrop.Tint.allCases, id: \.self) { t in
-                    let name = switch t { case .navy: "Marine"; case .red: "Rouge"; case .blue: "Bleu"; case .light: "Gris clair"; case .white: "Blanc" }
                     let (a, b) = Backdrop(tint: t).colors
-                    swatch("Fond \(name.lowercased())", model.state.backdrop?.tint == t) {
+                    swatch("Fond \(t.label.lowercased())", model.state.backdrop?.tint == t) {
                         model.setBackdrop(Backdrop(tint: t, margin: model.state.backdrop?.margin ?? 48))
                     } fill: {
                         RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Color(nsColor: a.nsColor), Color(nsColor: b.nsColor)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -658,15 +665,120 @@ private struct Properties: View {
     }
 
     private func stampButton(_ name: String, _ s: Stamp, _ color: RGBA, _ size: CGSize) -> some View {
+        // Les symboles sont proposés avec le fond en cours : ce qu'on voit est ce qu'on pose.
+        let badge = model.style.badge
         let on = model.style.stamp == s
         return Button { model.setStamp(s, color: color) } label: {
-            Image(nsImage: Swatch.stamp(s, color, size)).clipShape(RoundedRectangle(cornerRadius: 6))
+            Image(nsImage: Swatch.stamp(s, color, size, badge: badge)).clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.navy : Theme.line, lineWidth: on ? 2.5 : 1)).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    @ViewBuilder private var stamps: some View {
+    /// Tampons importés affichés, selon la catégorie et la recherche.
+    private var shownFiles: [StampFile] {
+        let q = stampQuery.trimmingCharacters(in: .whitespaces)
+        return model.stampFiles.filter { (stampCategory.isEmpty || $0.category == stampCategory) && (q.isEmpty || StampSearch.matches("\($0.name) \($0.category)", q)) }
+    }
+
+    /// Haut du panneau : chercher, trier, importer.
+    @ViewBuilder private var stampTools: some View {
+        HStack(spacing: 6) {
+            TextField("Rechercher un tampon", text: $stampQuery).textFieldStyle(.roundedBorder)
+            small("square.and.arrow.down", "Importer des images ou un dossier") { model.chooseStamps() }.disabled(model.importing)
+        }
+        if model.importing { Text("Importation…").font(.system(size: 13)).foregroundStyle(Theme.slate) }
+        if !model.stampFiles.isEmpty {
+            Picker("Catégorie", selection: $stampCategory) {
+                Text("Tous les tampons").tag("")
+                ForEach(model.stampCategories, id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden().onChange(of: model.stampCategories) { _, now in if !now.contains(stampCategory) { stampCategory = "" } }
+        }
+    }
+
+    @ViewBuilder private var imported: some View {
+        let files = shownFiles
+        if !files.isEmpty {
+            section(stampCategory.isEmpty ? "Mes tampons" : stampCategory) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(48), spacing: 7), count: 4), alignment: .leading, spacing: 7) {
+                    ForEach(files) { f in
+                        Button { model.use(f) } label: {
+                            Image(nsImage: StampThumbs.image(f.url)).resizable().scaledToFit().padding(5).frame(width: 48, height: 48)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).help("\(f.name) · \(f.category)").accessibilityLabel(f.name)
+                        .contextMenu {
+                            Button("Mettre ce tampon à la corbeille") { model.remove(f) }
+                            Button("Mettre toute la catégorie « \(f.category) » à la corbeille") { model.removeStamps(category: f.category) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fonds possibles, montrés avec le symbole en cours.
+    @ViewBuilder private func badges(_ m: Mark) -> some View {
+        section("Fond du symbole") {
+            HStack(spacing: 4) {
+                ForEach(Badge.allCases, id: \.self) { b in
+                    let on = model.style.badge == b
+                    Button { change { $0.badge = b } } label: {
+                        Image(nsImage: Swatch.stamp(.mark(m), model.style.color, CGSize(width: 27, height: 31), badge: b)).clipShape(RoundedRectangle(cornerRadius: 5))
+                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Theme.navy : Theme.line, lineWidth: on ? 2.5 : 1)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(b.label).accessibilityLabel(b.label).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    /// Une image ou un dossier se dépose n'importe où dans ce panneau.
+    private var stamps: some View {
+        VStack(alignment: .leading, spacing: 18) { stampList }
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: 6).fill(dropping ? Theme.canvas : .clear))
+            .dropDestination(for: URL.self) { urls, _ in model.importStamps(urls.filter(\.isFileURL)); return !urls.isEmpty } isTargeted: { dropping = $0 }
+    }
+
+    @ViewBuilder private var stampList: some View {
+        // Un tampon choisi montre d'abord ses réglages : la bibliothèque peut être longue.
+        if model.selected != nil { stampSettings }
+        stampTools
+        let q = stampQuery.trimmingCharacters(in: .whitespaces)
+        if !stampCategory.isEmpty { imported } else if !q.isEmpty { found(q) } else { ownStamps }
+        if model.stampFiles.isEmpty {
+            section("Vos propres tampons") {
+                Button("Importer des images…") { model.chooseStamps() }.buttonStyle(BoxButton()).disabled(model.importing)
+                Text("Ou déposez ici des images ou un dossier. Ils restent sur ce Mac.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Résultats d'une recherche, dans tout ce que OneShoot peut poser.
+    @ViewBuilder private func found(_ q: String) -> some View {
+        let marks = Mark.allCases.filter { StampSearch.matches("\($0.label) \($0.rawValue)", q) }, words = Self.words.filter { StampSearch.matches($0.0, q) }
+        if !words.isEmpty {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 2), alignment: .leading, spacing: 8) {
+                ForEach(words, id: \.0) { w, c in stampButton(w, .words(w), c, CGSize(width: 104, height: 36)) }
+            }
+        }
+        if !marks.isEmpty {
+            section("Symboles") {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(31), spacing: 5), count: 6), alignment: .leading, spacing: 5) {
+                    ForEach(marks, id: \.self) { m in stampButton(m.label, .mark(m), m.tint, CGSize(width: 31, height: 31)) }
+                }
+            }
+        }
+        imported
+        if marks.isEmpty, words.isEmpty, shownFiles.isEmpty {
+            Text("Aucun tampon ne porte ce nom.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+        }
+    }
+
+    @ViewBuilder private var ownStamps: some View {
         section("Votre logo") {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 2), alignment: .leading, spacing: 8) {
                 ForEach(model.logos) { l in
@@ -697,6 +809,12 @@ private struct Properties: View {
             }
             Button(model.allMarks ? "Moins de symboles" : "Plus de symboles") { model.allMarks.toggle() }.buttonStyle(BoxButton())
         }
+        if model.selected == nil { stampSettings }
+        imported
+    }
+
+    @ViewBuilder private var stampSettings: some View {
+        if case .mark(let m) = model.style.stamp { badges(m) }
         if model.selected != nil {
             section("Placer dans un coin") {
                 HStack(spacing: 6) {
@@ -808,6 +926,7 @@ private struct Properties: View {
             if kind == .pen { section("Trait") { choice("Trait", \.dashed, [(false, "Plein"), (true, "Pointillé")]) } }
             colors
             styleOpacity
+            if kind == .fill { pouring }
             if kind == .text, model.selected == nil, model.writing == nil {
                 Text("Cliquez et écrivez, ou tracez d’abord la zone d’écriture.").font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
             }
@@ -845,6 +964,20 @@ private struct Properties: View {
                     .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// Réglages du pot de peinture. Sur un remplissage déjà posé, ils le refont depuis le même point.
+    @ViewBuilder private var pouring: some View {
+        section("Tolérance : \(Int((model.style.strength * 100).rounded())) %") {
+            Slider(value: Binding(get: { model.style.strength }, set: { var s = model.style; s.strength = $0; model.setStyle(s, final: false) }), in: 0...0.6) { if !$0 { model.refill() } }
+                .accessibilityLabel("Tolérance")
+        }
+        .help("Plus elle est haute, plus les nuances voisines sont prises")
+        Toggle("Dans toute l’image", isOn: Binding(get: { model.style.outside }, set: { var s = model.style; s.outside = $0; model.setStyle(s, final: false); model.refill() }))
+            .font(.system(size: 13)).help("Change cette couleur partout, même dans des endroits séparés")
+        Text(model.selected == nil ? "Cliquez sur la surface à colorer. La couleur s’arrête aux bords visibles, y compris ceux de vos formes."
+             : "Changez la couleur ou la tolérance, ou cliquez ailleurs pour remplir une autre surface.")
+            .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
     }
 
     private var colors: some View {
@@ -1024,7 +1157,7 @@ private struct Properties: View {
 
 /// Vignette d'un style, dessinée par le même code que les captures.
 @MainActor
-private enum Swatch {
+enum Swatch {
     static let size = CGSize(width: 43, height: 32)
     private static let paper = make { ctx in ctx.setFillColor(CGColor(srgbRed: 0.93, green: 0.945, blue: 0.953, alpha: 1)); ctx.fill(CGRect(origin: .zero, size: size)) }
     /// Faux texte, pour que l'effet d'un floutage se voie.
@@ -1063,9 +1196,9 @@ private enum Swatch {
     }
 
     /// Aperçu d'un tampon, dessiné par le même code que l'image.
-    static func stamp(_ s: Stamp, _ color: RGBA, _ size: CGSize) -> NSImage {
+    static func stamp(_ s: Stamp, _ color: RGBA, _ size: CGSize, badge: Badge = .disc) -> NSImage {
         var a = Annotation(kind: .stamp, start: .zero, end: .zero, color: color)
-        a.stamp = s
+        a.stamp = s; a.badge = badge
         let one = a.stamped(at: .zero, side: 1).frame, k = min((size.width - 8) / one.width, (size.height - 6) / one.height)
         let sample = a.stamped(at: CGPoint(x: size.width / 2, y: size.height / 2), side: k)
         return NSImage(size: size, flipped: true) { r in

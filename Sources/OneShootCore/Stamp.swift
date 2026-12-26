@@ -110,7 +110,7 @@ extension Annotation {
         case .mark(let m):
             ctx.translateBy(x: f.midX, y: f.midY)
             ctx.scaleBy(x: f.width / 2, y: f.height / 2)
-            m.draw(ctx, ink: stampPaper.cgColor(), color: color.cgColor())
+            m.draw(ctx, ink: stampPaper.cgColor(), color: color.cgColor(), badge: badge)
         case .words:
             let k = f.height / wordsOuter.height, b = wordsBox
             ctx.translateBy(x: f.midX, y: f.midY)

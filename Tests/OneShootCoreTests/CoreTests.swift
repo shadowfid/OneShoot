@@ -973,3 +973,136 @@ private func board() throws -> (store: CaptureStore, rec: CaptureRecord, file: U
         for i in 0..<n { for j in 0..<i { #expect(!g.frames[i].intersects(g.frames[j])) } }
     }
 }
+
+// MARK: 0.19
+
+@Test func fillStopsAtWhatIsSeen() throws {
+    // Un rectangle vide dessiné par-dessus l'image arrête la couleur.
+    let img = plain(200, 160), frame = Annotation(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 60, y: 50), color: .black, lineWidth: 2)
+    var state = EditState(annotations: [frame])
+    var pot = Annotation(kind: .fill, start: .zero, end: .zero, color: .red)
+    pot.strength = 0.15
+    let inside = try #require(pot.filled(from: CGPoint(x: 40, y: 35), image: img, scale: 2, state: state))
+    #expect(inside.maskCovers(CGPoint(x: 40, y: 35)) && inside.contains(CGPoint(x: 25, y: 25), tolerance: 5) && !inside.contains(CGPoint(x: 10, y: 10), tolerance: 5))
+    #expect(CGRect(x: 19, y: 19, width: 42, height: 32).contains(inside.frame))
+    state.annotations.append(inside)
+    let out = try #require(Renderer.render(image: img, scale: 2, state: state))
+    #expect(isRed(pixel(out, 80, 70)) && !isRed(pixel(out, 10, 10)) && !isRed(pixel(out, 160, 70)))
+    // Partout : les deux côtés du cadre, mais pas son trait.
+    pot.outside = true
+    let all = try #require(pot.filled(from: CGPoint(x: 40, y: 35), image: img, scale: 2, state: EditState(annotations: [frame])))
+    #expect(all.maskCovers(CGPoint(x: 5, y: 5)) && all.maskCovers(CGPoint(x: 40, y: 35)) && !all.maskCovers(CGPoint(x: 20, y: 35)))
+    // Hors de la feuille, rien ; avec un recadrage, la forme reste à sa place.
+    #expect(pot.filled(from: CGPoint(x: 150, y: 10), image: img, scale: 2, state: state) == nil)
+    pot.outside = false
+    let cropped = try #require(pot.filled(from: CGPoint(x: 40, y: 35), image: img, scale: 2, state: EditState(annotations: [frame], crop: CGRect(x: 30, y: 10, width: 50, height: 60))))
+    #expect(cropped.frame.minX == 30 && cropped.maskCovers(CGPoint(x: 32, y: 35)))
+    #expect(try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(inside)) == inside)
+}
+
+@Test func fillToleranceAndEdges() {
+    // Trois colonnes : blanc, gris presque blanc, noir ; puis un pixel gris moyen au bord d'une lettre noire.
+    func run(_ row: [UInt8], _ tolerance: Int, _ x: Int = 0, everywhere: Bool = false) -> [UInt8] {
+        let px: [UInt8] = row.flatMap { v -> [UInt8] in [v, v, v, 255] }
+        return px.withUnsafeBufferPointer { Flood.run($0.baseAddress!, width: row.count, height: 1, x: x, y: 0, tolerance: tolerance, everywhere: everywhere) }.mask
+    }
+    #expect(run([255, 240, 0, 255], 5) == [255, 239]) // le gris clair, au bord, est presque couvert
+    #expect(run([255, 240, 0, 255], 20) == [255, 255, 0])
+    #expect(run([255, 240, 0, 255], 20, everywhere: true) == [255, 255, 0, 255])
+    let edge = run([255, 128, 0, 0], 20)
+    #expect(edge.count == 2 && (120...135).contains(edge[1]))
+}
+
+@Test func fillFollowsTheCut() throws {
+    let img = plain(200, 400)
+    var pot = Annotation(kind: .fill, start: .zero, end: .zero, color: .red)
+    pot.strength = 0.1
+    let bar = Annotation(kind: .rectangle, start: CGPoint(x: 0, y: 100), end: CGPoint(x: 100, y: 110), color: .black, filled: true)
+    let f = try #require(pot.filled(from: CGPoint(x: 50, y: 50), image: img, scale: 2, state: EditState(annotations: [bar])))
+    let r = try #require(Cut.band(image: img, scale: 2, state: EditState(annotations: [bar, f]), from: 40, to: 60))
+    let cut = try #require(r.state.annotations.first { $0.kind == .fill })
+    #expect(cut.frame.minY == 0 && abs(cut.frame.height - (f.frame.height - 20)) < 0.6 && cut.maskCovers(CGPoint(x: 50, y: 78)) && !cut.maskCovers(CGPoint(x: 50, y: 85)))
+}
+
+@Test func badgesKeepTheirPlace() throws {
+    let c = CGPoint(x: 100, y: 100)
+    func draw(_ b: Badge, _ m: Mark) throws -> CGImage {
+        var a = stamp(.mark(m), .red); a.badge = b
+        return try #require(Renderer.render(image: plain(200, 200, .blue), scale: 1, state: EditState(annotations: [a.stamped(at: c, side: 100)])))
+    }
+    var seen = Set<Data>()
+    for b in Badge.allCases {
+        let i = try draw(b, .check)
+        seen.insert(try #require(Renderer.pngData(i, scale: 1)))
+        let bare = pixel(plain(200, 200, .blue), 0, 0)
+        for m in Mark.allCases { // rien ne sort du carré du tampon
+            let i = try draw(b, m)
+            for v in stride(from: 40, through: 160, by: 4) { for (x, y) in [(47, v), (153, v), (v, 47), (v, 153)] { #expect(pixel(i, x, y) == bare, "\(b) \(m)") } }
+        }
+    }
+    #expect(seen.count == Badge.allCases.count)
+    // Sans fond, le trou d'un symbole laisse voir l'image.
+    let hole = try draw(.bare, .target), blue = pixel(plain(200, 200, .blue), 0, 0)
+    #expect(isRed(pixel(hole, 100, 100)) && pixel(hole, 100, 122) == blue)
+    // Une capture d'avant les fonds se lit encore.
+    let old = try JSONEncoder().encode(stamp(.mark(.check)))
+    var json = try #require(JSONSerialization.jsonObject(with: old) as? [String: Any]); json["badge"] = nil
+    #expect(try JSONDecoder().decode(Annotation.self, from: JSONSerialization.data(withJSONObject: json)).badge == .disc)
+}
+
+@Test func stampsAreFoundInBothLanguages() {
+    #expect(StampSearch.matches("warning sign", "attention") && StampSearch.matches("Attention", "warn") && StampSearch.matches("Trophée", "trophee"))
+    #expect(StampSearch.matches("winner cup", "coupe") && !StampSearch.matches("home", "trophée") && StampSearch.matches("red stop hand", "sto han"))
+    #expect(StampSearch.matches("Cœur", "coeur") && StampSearch.matches("tout", "") && !StampSearch.matches("check", "x"))
+}
+
+@Test func stampsAreImported() throws {
+    let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: root) }
+    let store = try CaptureStore(root: root.appendingPathComponent("Captures")), pack = root.appendingPathComponent("12-road_signs")
+    for d in ["png", "svg", "Trophées/512", "license"] { try fm.createDirectory(at: pack.appendingPathComponent(d), withIntermediateDirectories: true) }
+    func png(_ c: RGBA, _ side: Int = 40) throws -> Data { try #require(Renderer.pngData(plain(side, side, c), scale: 1)) }
+    try png(.red).write(to: pack.appendingPathComponent("png/001-warning.png"))
+    try Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="red"/></svg>"#.utf8).write(to: pack.appendingPathComponent("svg/001-warning.svg"))
+    try Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10" fill="blue"/></svg>"#.utf8).write(to: pack.appendingPathComponent("svg/002-stop_hand.svg"))
+    try png(.yellow, 1200).write(to: pack.appendingPathComponent("Trophées/512/cup.png"))
+    try Data("rien".utf8).write(to: pack.appendingPathComponent("png/casse.png"))
+    try Data("%PDF".utf8).write(to: pack.appendingPathComponent("license/license.pdf"))
+    let r = try store.importStamps([pack])
+    #expect(r.added == 3 && r.unreadable == 1 && r.known == 0)
+    let all = store.stamps()
+    #expect(all.map(\.name).sorted() == ["cup", "stop hand", "warning"] && Set(all.map(\.category)) == ["12 road signs", "Trophées"])
+    let cup = try #require(all.first { $0.name == "cup" }), big = try #require(NSBitmapImageRep(data: Data(contentsOf: cup.url)))
+    #expect(big.pixelsWide == 512) // réduite
+    // Une deuxième fois, rien de plus ; une image seule va dans sa propre catégorie.
+    #expect(try store.importStamps([pack]).known == 3 && store.stamps().count == 3)
+    let one = root.appendingPathComponent("logo.png"); try png(.green).write(to: one)
+    #expect(try store.importStamps([one]).added == 1 && store.stamps().contains { $0.name == "logo" && $0.category == "Importés" })
+    #expect(store.load().isEmpty) // pas pris pour des captures
+}
+
+/// Lettres noires sur fond blanc : le remplissage du fond en garde le contour.
+@Test func fillDoesNotRevealWhatIsHidden() throws {
+    let word = Annotation(kind: .rectangle, start: CGPoint(x: 40, y: 40), end: CGPoint(x: 60, y: 50), color: .black, filled: true)
+    let img = try #require(Renderer.render(image: plain(200, 160), scale: 2, state: EditState(annotations: [word])))
+    var pot = Annotation(kind: .fill, start: .zero, end: .zero, color: .red); pot.strength = 0.1
+    let fill = try #require(pot.filled(from: CGPoint(x: 5, y: 5), image: img, scale: 2, state: EditState()))
+    var cover = Annotation(kind: .pixelate, start: CGPoint(x: 30, y: 30), end: CGPoint(x: 70, y: 60), color: .blue); cover.blur = .solid
+    // Quel que soit l'ordre, la zone cachée est unie, et le reste est rempli.
+    for list in [[fill, cover], [cover, fill]] {
+        let state = EditState(annotations: list), out = try #require(Renderer.render(image: img, scale: 2, state: state))
+        let inside = pixel(out, 70, 70)
+        for (x, y) in [(66, 66), (100, 90), (120, 100), (134, 114)] { #expect(pixel(out, x, y) == inside) }
+        #expect(!isRed(inside) && isRed(pixel(out, 20, 20)))
+        // Une fois l'original effacé, la forme gardée ne dit plus rien de la zone, ni de ce qui est recadré.
+        let done = try #require(state.burnt(into: img, scale: 2)), kept = try #require(done.state.annotations.first { $0.kind == .fill })
+        for (x, y) in [(33, 33), (50, 45), (67, 57)] { #expect(!kept.maskCovers(CGPoint(x: x, y: y))) }
+        #expect(kept.maskCovers(CGPoint(x: 10, y: 10)))
+        let again = try #require(Renderer.render(image: done.image, scale: 2, state: done.state))
+        #expect(pixel(again, 100, 90) == pixel(out, 100, 90) && isRed(pixel(again, 20, 20)))
+    }
+    let cropped = try #require(EditState(annotations: [fill], crop: CGRect(x: 0, y: 0, width: 30, height: 30)).burnt(into: img, scale: 2))
+    let kept = try #require(cropped.state.annotations.first), bytes = try #require(kept.mask.flatMap(Mask.of))
+    #expect(kept.maskCovers(CGPoint(x: 10, y: 10)) && !kept.maskCovers(CGPoint(x: 80, y: 60)))
+    #expect(!bytes.bytes[(70 * bytes.width)...].contains { $0 > 0 })
+}
