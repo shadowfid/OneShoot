@@ -95,6 +95,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .text: return .iBeam
         case .callout: return hit(p)?.kind == .callout ? .openHand : .crosshair
         case .number: return hit(p)?.kind == .number ? .openHand : .crosshair
+        case .stamp: return hit(p)?.kind == .stamp ? .openHand : .crosshair
         case .pixelate where blur.area == .brush: return brushCursor(blur.lineWidth)
         default: return .crosshair
         }
@@ -221,6 +222,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
             for (i, p) in a.bendSpots.enumerated() where !all.contains(where: { hypot($0.1.x - p.x, $0.1.y - p.y) * mag < 20 }) { all.append((.bend(i), p)) }
             return all
         case .text, .number: return []
+        // Par les coins seulement : un tampon garde ses proportions.
+        case .stamp: return Grip.all.filter { $0.dx != 0 && $0.dy != 0 }.map { (.edge($0), $0.point(in: a.frame)) }
         case .callout:
             // Sur une petite bulle, on garde les coins : le milieu doit rester libre pour la déplacer.
             let f = a.frame, tall = f.height * mag >= 36, wide = f.width * mag >= 36
@@ -355,6 +358,16 @@ final class CanvasView: NSView, NSTextViewDelegate {
             model.selection = nil
             drag = .place(fresh(.number, at: clamp(p), text: String(model.nextNumber)))
             needsDisplay = true
+        case .stamp:
+            if let a = hit(p), a.kind == .stamp {
+                model.selection = a.id
+                drag = .move([a], from: p)
+                updateCursor()
+                return
+            }
+            model.selection = nil
+            drag = .place(freshStamp(at: clamp(p)))
+            needsDisplay = true
         default:
             if movesSelection(at: p), let a = model.selected { drag = .move([a], from: p); updateCursor(); return }
             guard let kind = model.toolKind else { return }
@@ -368,6 +381,16 @@ final class CanvasView: NSView, NSTextViewDelegate {
     /// Nouvelle annotation, avec les derniers réglages de son outil.
     private func fresh(_ kind: AnnotationKind, at p: CGPoint, text: String = "") -> Annotation {
         model.style(for: kind).applied(to: Annotation(kind: kind, start: p, end: p, text: text))
+    }
+
+    /// Nouveau tampon, à la taille du dernier réglé, sinon selon la feuille. Il ne dépasse pas la moitié d'elle.
+    private func freshStamp(at p: CGPoint) -> Annotation {
+        let a = fresh(.stamp, at: p), sheet = model.sheet
+        var part: CGFloat = 0.13
+        if case .mark? = a.stamp { part = 0.07 }
+        let out = a.stamped(at: p, side: model.stampSide ?? max(24, sqrt(sheet.width * sheet.height) * part))
+        let k = min(1, sheet.width / 2 / out.frame.width, sheet.height / 2 / out.frame.height)
+        return k < 1 ? a.stamped(at: p, side: out.stampSide * k) : out
     }
 
     /// Nouvelle bulle, assez grande pour écrire tout de suite, quel que soit le zoom de la capture.
@@ -395,7 +418,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             if a.kind == .highlight { a = model.followText && !e.modifierFlags.contains(.command) ? a.following(model.textLines()) : a.following([]) }
             drag = .create(a)
         case .place(var a):
-            a.start = clamp(p); a.end = a.start
+            if a.kind == .stamp { a = a.stamped(at: clamp(p), side: a.stampSide) } else { a.start = clamp(p); a.end = a.start }
             drag = .place(a)
         case .callout(var a):
             a.start = clamp(p)
@@ -453,6 +476,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .via(let i): a.via[i] = p
         case .bend(let i): a = a.bending(at: i, to: p)
         case .edge(let edge) where a.kind == .callout: a = a.resized(edge, to: p)
+        case .edge(let edge) where a.kind == .stamp: a = a.resizedStamp(edge, to: p)
         case .edge(let edge):
             let r = edge.resize(a.frame, to: p)
             a.start = r.origin; a.end = CGPoint(x: r.maxX, y: r.maxY)
@@ -479,7 +503,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
             beginTextEditing(a)
         case .move: model.commit("Déplacer")
         case .resize(_, .via), .resize(_, .bend): model.commit("Courber")
-        case .resize: model.commit("Redimensionner")
+        case .resize:
+            if let a = model.selected, a.kind == .stamp { model.stampSide = a.stampSide }
+            model.commit("Redimensionner")
         case .newCrop, .moveCrop, .resizeCrop: if let c = model.pendingCrop { model.makeRoom(around: c) }
         case .resizeWriting: window?.makeFirstResponder(editor) // on continue d'écrire
         default: break

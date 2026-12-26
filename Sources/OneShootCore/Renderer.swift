@@ -97,6 +97,8 @@ public enum Renderer {
 
         case .arrow: drawArrow(a, ctx)
 
+        case .stamp: a.drawStamp(ctx)
+
         case .text, .callout:
             let f = a.frame
             if a.kind == .callout { drawCallout(a, ctx) } else if a.hasPaper { drawLabel(a, ctx) }

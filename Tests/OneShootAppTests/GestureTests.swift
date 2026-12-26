@@ -696,6 +696,56 @@ struct GestureTests {
         #expect(arrow().via.count == 1 && m.store.load().first?.state == m.state)
     }
 
+    @Test func stampsArePlacedMovedAndChanged() throws {
+        let e = try Editor(), m = e.model
+        e.step { m.pick(.stamp) }
+        #expect(m.styledKind == .stamp)
+        e.step { e.driver.click(CGPoint(x: 200, y: 150)) }
+        func one() -> Annotation { m.state.annotations[0] }
+        #expect(m.state.annotations.count == 1 && one().stamp == .words("Validé") && one().color == .green)
+        #expect(abs(one().frame.midX - 200) < 0.01 && one().frame.width <= 200)
+        // Changer le tampon choisi garde son centre et sa surface.
+        let side = one().stampSide
+        e.step { m.setStamp(.mark(.cross), color: .red) }
+        #expect(one().stamp == .mark(.cross) && abs(one().frame.midX - 200) < 0.01 && abs(one().stampSide - side) < 0.01 && one().frame.width == one().frame.height)
+        // Un clic dessus le déplace au lieu d'en poser un autre.
+        e.step { e.driver.drag(CGPoint(x: 200, y: 150), CGPoint(x: 120, y: 110)) }
+        #expect(m.state.annotations.count == 1 && abs(one().frame.midX - 120) < 6)
+        // Agrandi par un coin, il donne sa taille au suivant.
+        let corner = Grip(1, 1).point(in: one().frame)
+        e.step { e.driver.drag(corner, CGPoint(x: corner.x + 30, y: corner.y + 30)) }
+        #expect(one().frame.width == one().frame.height && one().stampSide > side + 20)
+        e.step { e.driver.click(CGPoint(x: 300, y: 220)) }
+        #expect(m.state.annotations.count == 2 && abs(m.state.annotations[1].stampSide - one().stampSide) < 0.01)
+        e.step { m.placeInCorner(Grip(1, 1)) }
+        #expect(abs(m.state.annotations[1].frame.maxX - 391) < 0.01 && abs(m.state.annotations[1].frame.maxY - 291) < 0.01)
+        e.step { m.setWords("  Bon pour accord ") }
+        #expect(m.state.annotations[1].stamp == .words("Bon pour accord"))
+        e.step { m.setWords("   ") }
+        #expect(m.state.annotations[1].stamp == .words("Bon pour accord"))
+        #expect(m.store.load().first?.state == m.state)
+    }
+
+    @Test func aLogoIsImportedAndSurvivesItsRemoval() throws {
+        let e = try Editor(), m = e.model
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("logo-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try #require(Renderer.pngData(blank(300, 100), scale: 1)).write(to: file)
+        e.step { m.pick(.stamp) }
+        m.importLogo(file)
+        let logo = try #require(m.logos.first)
+        #expect(m.style.stamp == .picture(logo.data) && m.error == nil)
+        e.step { e.driver.click(CGPoint(x: 200, y: 150)) }
+        #expect(abs(m.state.annotations[0].frame.width / m.state.annotations[0].frame.height - 3) < 0.001)
+        // La liste revient à l'ouverture suivante ; la capture garde son image même sans la liste.
+        #expect(AppModel(store: m.store, pasteboard: testBoard).logos == [logo])
+        try FileManager.default.removeItem(at: logo.url)
+        #expect(m.store.logos().isEmpty && m.store.load().first?.state.annotations.first?.stamp == .picture(logo.data))
+        try Data("rien".utf8).write(to: file)
+        m.importLogo(file)
+        #expect(m.error != nil && m.logos == [logo])
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -1246,6 +1296,19 @@ struct SelectionTests {
             let marked = model.state.annotations
             model.state.annotations = [tapered, bent]; model.pick(.select); model.selection = bent.id
             try await shoot("fleche", RootView(model: model) { _ in }, size)
+            func put(_ s: Stamp, _ c: RGBA, _ x: CGFloat, _ y: CGFloat, _ side: CGFloat) -> Annotation {
+                var a = Annotation(kind: .stamp, start: .zero, end: .zero, color: c); a.stamp = s
+                return a.stamped(at: CGPoint(x: x, y: y), side: side)
+            }
+            if let logo = Stamp.picture(from: URL(fileURLWithPath: "Resources/olorun-logo.png")) {
+                var list = [put(.words("Validé"), .green, 250, 200, 150), put(.words("Confidentiel"), .red, 600, 330, 170), put(.words("À revoir"), .yellow, 250, 420, 130), put(.picture(logo), .black, 780, 690, 150)]
+                for (i, k) in Mark.allCases.enumerated() { list.append(put(.mark(k), [.green, .red, .blue, .orange, .yellow, .red][i], 420 + CGFloat(i) * 80, 160, 64)) }
+                model.state.annotations = list
+                model.pick(.stamp)
+                try await shoot("tampons", RootView(model: model) { _ in }, size)
+                model.selection = list[0].id
+                try await shoot("tampon-choisi", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1240))
+            }
             model.state.annotations = marked
             model.pick(.highlight)
             try await shoot("surligneur", RootView(model: model) { _ in }, size)

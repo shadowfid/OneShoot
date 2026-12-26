@@ -29,6 +29,7 @@ public enum Cut {
             let f = item.frame
             if f.minY >= a, f.maxY <= b, !item.outside { return nil }
             var n = item
+            if item.kind == .stamp { return item.moved(dx: 0, dy: y(f.minY) - f.minY) } // un tampon ne s'écrase pas
             n.start = move(item.start); n.end = move(item.end)
             n.points = item.points.map(move)
             n.via = item.via.map(move)

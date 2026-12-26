@@ -26,9 +26,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.9** Flèches à courber avec des points. Surligneur qui suit les lignes de texte. Retrait d'une bande au milieu d'une capture trop longue. Licence dans « À propos ».
 
+**0.10** Logo et tampons : mots, symboles ou image, avec opacité et placement dans un coin.
+
 ## Ensuite
 
-- Logo et tampons (G)
 - Pipette de couleur et lecture de QR code (G)
 - Dossiers par client ou projet (G)
 - Nettoyage automatique des vieilles captures, en option (G)

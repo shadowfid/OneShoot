@@ -125,6 +125,7 @@ enum Command: Hashable, CaseIterable {
         case .captureScreen: return Shortcut(kVK_ANSI_3, [.control, .shift])
         case .captureAgain: return Shortcut(kVK_ANSI_5, [.control, .shift])
         case .captureScroll: return Shortcut(kVK_ANSI_6, [.control, .shift])
+        case .tool(.stamp): return Shortcut(kVK_ANSI_T, [.command, .option]) // les neuf chiffres sont déjà pris
         case .tool(let t):
             let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
             return Shortcut(keys[Tool.allCases.firstIndex(of: t)!], .command)

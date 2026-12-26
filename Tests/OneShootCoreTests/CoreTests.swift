@@ -559,3 +559,86 @@ private func stripes() -> CGImage {
     for _ in 0..<20 { a = a.bending(at: 1, to: CGPoint(x: 50, y: 50)) }
     #expect(a.via.count == Annotation.maxBends)
 }
+
+private func stamp(_ s: Stamp, _ color: RGBA = .red) -> Annotation {
+    var a = Annotation(kind: .stamp, start: .zero, end: .zero, color: color)
+    a.stamp = s
+    return a
+}
+
+/// Logo d'essai, deux fois plus large que haut : bleu à gauche, transparent à droite.
+private func logoData() throws -> Data {
+    let ctx = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+    return try #require(Renderer.pngData(ctx.makeImage()!, scale: 1))
+}
+
+@Test func stampsKeepTheirProportions() throws {
+    let logo = try logoData()
+    for s in [Stamp.words("Validé"), .mark(.star), .picture(logo)] {
+        let a = stamp(s).stamped(at: CGPoint(x: 200, y: 150), side: 60), f = a.frame
+        #expect(abs(a.stampSide - 60) < 0.01 && abs(f.midX - 200) < 0.01 && abs(f.midY - 150) < 0.01)
+        for g in Grip.all where g.dx != 0 && g.dy != 0 {
+            let p = g.point(in: f), b = a.resizedStamp(g, to: CGPoint(x: p.x + CGFloat(g.dx) * 30, y: p.y + CGFloat(g.dy) * 30))
+            let fixed = Grip(-g.dx, -g.dy)
+            #expect(abs(b.frame.width / b.frame.height - f.width / f.height) < 0.001 && b.frame.width > f.width)
+            #expect(hypot(fixed.point(in: b.frame).x - fixed.point(in: f).x, fixed.point(in: b.frame).y - fixed.point(in: f).y) < 0.001)
+            // Tiré au-delà du coin opposé, il reste petit au lieu de se retourner.
+            #expect(a.resizedStamp(g, to: fixed.point(in: f)).frame.height == 12)
+        }
+        let sheet = CGRect(x: 10, y: 20, width: 400, height: 300)
+        #expect(a.inCorner(Grip(1, 1), of: sheet).frame.maxX == 401 && a.inCorner(Grip(-1, -1), of: sheet).frame.minY == 29)
+        #expect(try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(a)) == a)
+    }
+    #expect(stamp(.picture(logo)).stamped(at: .zero, side: 10).frame.width == 2 * stamp(.picture(logo)).stamped(at: .zero, side: 10).frame.height)
+}
+
+@Test func stampsAreDrawn() throws {
+    func draw(_ a: Annotation) throws -> CGImage { try #require(Renderer.render(image: plain(200, 200), scale: 1, state: EditState(annotations: [a]))) }
+    let c = CGPoint(x: 100, y: 100)
+    // Un logo : son bleu à gauche, l'image derrière à droite ; à moitié transparent, il s'éclaircit.
+    var logo = stamp(.picture(try logoData())).stamped(at: c, side: 80)
+    let full = try draw(logo), bare = pixel(plain(200, 200), 130, 100)
+    #expect(pixel(full, 70, 100)[2] > 240 && pixel(full, 70, 100)[0] < 40 && pixel(full, 130, 100) == bare)
+    logo.opacity = 0.5
+    #expect((90...180).contains(pixel(try draw(logo), 70, 100)[0]))
+    // Chaque symbole a son fond de couleur et son dessin blanc.
+    for m in Mark.allCases {
+        let i = try draw(stamp(.mark(m)).stamped(at: c, side: 100))
+        var white = 0, red = 0
+        for y in stride(from: 60, through: 140, by: 2) { for x in stride(from: 60, through: 140, by: 2) {
+            let p = pixel(i, x, y)
+            if p[0] > 200, p[1] > 200 { white += 1 } else if p[0] > 180, p[1] < 90 { red += 1 }
+        } }
+        #expect(white > 60 && red > 400, "\(m) \(white) \(red)")
+    }
+    // Des mots, penchés ou droits, restent dans leur cadre.
+    for tilted in [true, false] {
+        var w = stamp(.words("Validé"))
+        w.tilted = tilted
+        w = w.stamped(at: c, side: 80)
+        let i = try draw(w), f = w.frame
+        var inside = 0, outside = 0
+        for y in 0..<200 { for x in 0..<200 where isRed(pixel(i, x, y)) { if f.insetBy(dx: -1, dy: -1).contains(CGPoint(x: x, y: y)) { inside += 1 } else { outside += 1 } } }
+        #expect(inside > 500 && outside == 0)
+    }
+}
+
+@Test func logosAreKeptAndRemoved() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CaptureStore(root: root), data = try logoData()
+    let file = root.appendingPathComponent("source.png")
+    try data.write(to: file)
+    let kept = try #require(Stamp.picture(from: file))
+    try store.addLogo(kept); try store.addLogo(kept)
+    #expect(store.logos().map(\.data) == [kept] && store.load().isEmpty) // pas deux fois, et pas pris pour une capture
+    // Une grande image est réduite, transparence gardée.
+    try #require(Renderer.pngData(plain(3000, 1500), scale: 1)).write(to: file)
+    let small = try #require(Stamp.picture(from: file).flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+    #expect(small.width == 1000 && small.height == 500)
+    try Data("pas une image".utf8).write(to: file)
+    #expect(Stamp.picture(from: file) == nil)
+    try FileManager.default.removeItem(at: store.logos()[0].url)
+    #expect(store.logos().isEmpty)
+}

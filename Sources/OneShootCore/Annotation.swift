@@ -22,7 +22,7 @@ public struct RGBA: Codable, Hashable, Sendable {
 }
 
 public enum AnnotationKind: String, Codable, Sendable {
-    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate
+    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate, stamp
 
     /// Formes fermées, dessinées en contour ou pleines.
     public static let shapes: [AnnotationKind] = [.rectangle, .ellipse, .triangle]
@@ -90,6 +90,10 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var strength: CGFloat = 0.4
     /// Trajet du pinceau, pour un floutage à main levée ; `lineWidth` est alors la taille du pinceau.
     public var points: [CGPoint] = []
+    /// Contenu d'un tampon, de 0 à 1 pour sa transparence ; `tilted` ne sert qu'aux mots.
+    public var stamp: Stamp?
+    public var opacity: CGFloat = 1
+    public var tilted = true
     /// Points de courbure d'une flèche, réglés à la main.
     public var via: [CGPoint] = []
     /// Lignes de texte couvertes par un surligneur qui suit le texte ; vide pour un simple rectangle.
@@ -127,6 +131,9 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
         strength = try c.decodeIfPresent(CGFloat.self, forKey: .strength) ?? 0.4
         points = try c.decodeIfPresent([CGPoint].self, forKey: .points) ?? []
+        stamp = try c.decodeIfPresent(Stamp.self, forKey: .stamp)
+        opacity = try c.decodeIfPresent(CGFloat.self, forKey: .opacity) ?? 1
+        tilted = try c.decodeIfPresent(Bool.self, forKey: .tilted) ?? true
         via = try c.decodeIfPresent([CGPoint].self, forKey: .via) ?? []
         lines = try c.decodeIfPresent([CGRect].self, forKey: .lines) ?? []
     }
@@ -391,7 +398,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             return area.contains(p) || frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) && !oval && points.isEmpty
         case .highlight where !lines.isEmpty:
             return lines.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(p) }
-        case .text, .number, .highlight:
+        case .text, .number, .highlight, .stamp:
             return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
         }
     }

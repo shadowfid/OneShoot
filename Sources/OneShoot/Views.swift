@@ -377,6 +377,7 @@ private struct ToolButton: View {
 
 private struct Properties: View {
     @ObservedObject var model: AppModel
+    @ViewState private var ownWords = ""
     private static let colors: [(RGBA, String)] = [(.red, "Rouge"), (.orange, "Orange"), (.yellow, "Jaune"), (.green, "Vert"),
                                                    (.blue, "Bleu"), (.black, "Noir"), (.white, "Blanc")]
 
@@ -606,7 +607,76 @@ private struct Properties: View {
         }
     }
 
+    private static let words: [(String, RGBA)] = [("Validé", .green), ("À revoir", .orange), ("Confidentiel", .red), ("Brouillon", .blue), ("Payé", .green), ("Urgent", .red)]
+    private static let marks: [(Mark, String, RGBA)] = [(.check, "Oui", .green), (.cross, "Non", .red), (.question, "Question", .blue),
+                                                         (.warning, "Attention", .orange), (.star, "Étoile", .yellow), (.heart, "Cœur", .red)]
+
+    private func stampButton(_ name: String, _ s: Stamp, _ color: RGBA, _ size: CGSize) -> some View {
+        let on = model.style.stamp == s
+        return Button { model.setStamp(s, color: color) } label: {
+            Image(nsImage: Swatch.stamp(s, color, size)).clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.navy : Theme.line, lineWidth: on ? 2.5 : 1)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    @ViewBuilder private var stamps: some View {
+        section("Votre logo") {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 2), alignment: .leading, spacing: 8) {
+                ForEach(model.logos) { l in
+                    stampButton("Logo (clic droit pour le retirer de la liste)", .picture(l.data), model.style.color, CGSize(width: 104, height: 44))
+                        .contextMenu { Button("Retirer de la liste") { model.removeLogo(l) } }
+                }
+                Button { model.chooseLogo() } label: {
+                    Label("Ajouter…", systemImage: "plus").font(.system(size: 13, weight: .semibold)).frame(width: 104, height: 44)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Choisir une image : logo, signature, cachet")
+            }
+        }
+        section("Mots") {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 2), alignment: .leading, spacing: 8) {
+                ForEach(Self.words, id: \.0) { w, c in stampButton(w, .words(w), c, CGSize(width: 104, height: 36)) }
+            }
+            HStack(spacing: 6) {
+                TextField("Autre texte", text: $ownWords).textFieldStyle(.roundedBorder).onSubmit { model.setWords(ownWords) }
+                Button("OK") { model.setWords(ownWords) }.buttonStyle(BoxButton()).disabled(ownWords.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        section("Symboles") {
+            HStack(spacing: 5) { ForEach(Self.marks, id: \.0) { m, name, c in stampButton(name, .mark(m), c, CGSize(width: 31, height: 31)) } }
+        }
+        if model.selected != nil {
+            section("Placer dans un coin") {
+                HStack(spacing: 6) {
+                    small("arrow.up.left", "En haut à gauche") { model.placeInCorner(Grip(-1, -1)) }
+                    small("arrow.up.right", "En haut à droite") { model.placeInCorner(Grip(1, -1)) }
+                    small("arrow.down.left", "En bas à gauche") { model.placeInCorner(Grip(-1, 1)) }
+                    small("arrow.down.right", "En bas à droite") { model.placeInCorner(Grip(1, 1)) }
+                }
+            }
+        } else {
+            Text("Cliquez sur l’image pour poser le tampon.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+        }
+        switch model.style.stamp {
+        case .picture: EmptyView()
+        case .words:
+            colors
+            Toggle("Incliné", isOn: Binding(get: { model.style.tilted }, set: { var s = model.style; s.tilted = $0; model.setStyle(s) })).font(.system(size: 13))
+        case .mark: colors
+        }
+        section("Opacité : \(Int((model.style.opacity * 100).rounded())) %") {
+            Slider(value: Binding(get: { model.style.opacity }, set: { var s = model.style; s.opacity = $0; model.setStyle(s, final: false) }),
+                   in: 0.1...1) { if !$0 { model.commit("Modifier le style") } }
+                .accessibilityLabel("Opacité")
+        }
+    }
+
     @ViewBuilder private func controls(_ kind: AnnotationKind) -> some View {
+        if kind == .stamp { stamps } else { usual(kind) }
+    }
+
+    @ViewBuilder private func usual(_ kind: AnnotationKind) -> some View {
         // La galerie d'abord : c'est le choix le plus fréquent, et il se fait en un clic.
         if !QuickStyle.all(for: kind).isEmpty { gallery(kind) }
         settings(kind)
@@ -790,6 +860,20 @@ private enum Swatch {
         ctx.scaleBy(x: 2, y: 2)
         draw(ctx)
         return ctx.makeImage()!
+    }
+
+    /// Aperçu d'un tampon, dessiné par le même code que l'image.
+    static func stamp(_ s: Stamp, _ color: RGBA, _ size: CGSize) -> NSImage {
+        var a = Annotation(kind: .stamp, start: .zero, end: .zero, color: color)
+        a.stamp = s
+        let one = a.stamped(at: .zero, side: 1).frame, k = min((size.width - 8) / one.width, (size.height - 6) / one.height)
+        let sample = a.stamped(at: CGPoint(x: size.width / 2, y: size.height / 2), side: k)
+        return NSImage(size: size, flipped: true) { r in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.setFillColor(CGColor(srgbRed: 0.955, green: 0.965, blue: 0.972, alpha: 1)); ctx.fill(r)
+            Renderer.draw(sample, in: ctx)
+            return true
+        }
     }
 
     /// Aperçu d'un style rapide, dans la couleur en cours.

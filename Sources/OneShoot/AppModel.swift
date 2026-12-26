@@ -3,7 +3,7 @@ import OneShootCore
 import UniformTypeIdentifiers
 
 enum Tool: String, CaseIterable, Identifiable {
-    case select, shape, arrow, text, callout, number, highlight, pixelate, crop
+    case select, shape, arrow, text, callout, number, highlight, pixelate, crop, stamp
     var id: String { rawValue }
 
     var label: String {
@@ -17,6 +17,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .highlight: return "Surligneur"
         case .pixelate: return "Flouter"
         case .crop: return "Recadrer"
+        case .stamp: return "Tampon"
         }
     }
     var symbol: String {
@@ -30,6 +31,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .highlight: return "highlighter"
         case .pixelate: return "checkerboard.rectangle"
         case .crop: return "crop"
+        case .stamp: return "seal"
         }
     }
 }
@@ -56,6 +58,9 @@ struct Style: Equatable, Codable {
     var arrow = ArrowStyle.classic
     var look = TextLook.label
     var font = FontStyle.system
+    var stamp = Stamp.words("Validé")
+    var opacity: CGFloat = 1
+    var tilted = true
 }
 
 extension Style {
@@ -68,12 +73,14 @@ extension Style {
         try read(.callout, &callout); try read(.blur, &blur); try read(.area, &area); try read(.outside, &outside); try read(.strength, &strength)
         try read(.dashed, &dashed); try read(.tinted, &tinted); try read(.rounded, &rounded)
         try read(.arrow, &arrow); try read(.look, &look); try read(.font, &font)
+        try read(.stamp, &stamp); try read(.opacity, &opacity); try read(.tilted, &tilted)
     }
 
     init(_ a: Annotation) {
         self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
                   callout: a.callout, blur: a.blur, area: a.points.isEmpty ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength,
-                  dashed: a.dashed, tinted: a.tinted, rounded: a.rounded, arrow: a.arrow, look: a.look, font: a.fontStyle)
+                  dashed: a.dashed, tinted: a.tinted, rounded: a.rounded, arrow: a.arrow, look: a.look, font: a.fontStyle,
+                  stamp: a.stamp ?? .words("Validé"), opacity: a.opacity, tilted: a.tilted)
     }
 
     func applied(to a: Annotation) -> Annotation {
@@ -81,6 +88,11 @@ extension Style {
         a.color = color; a.lineWidth = lineWidth; a.fontSize = fontSize; a.filled = filled
         a.callout = callout; a.blur = blur; a.oval = area == .oval; a.outside = outside; a.strength = strength
         a.dashed = dashed; a.tinted = tinted; a.rounded = rounded; a.arrow = arrow; a.look = look; a.fontStyle = font
+        if a.kind == .stamp {
+            let side = a.stampSide, center = CGPoint(x: a.frame.midX, y: a.frame.midY), changed = a.stamp != stamp || a.tilted != tilted
+            a.stamp = stamp; a.opacity = opacity; a.tilted = tilted
+            if changed, side > 0 { a = a.stamped(at: center, side: side) } // un autre contenu a d'autres proportions
+        }
         return a
     }
 }
@@ -109,7 +121,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var tool = Tool.shape
     @Published private(set) var shape = AnnotationKind.rectangle
     @Published private var styles: [AnnotationKind: Style] = [
-        .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black, lineWidth: 32)]
+        .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black, lineWidth: 32),
+        .stamp: Style(color: .green)]
+    @Published private(set) var logos: [Logo] = []
+    /// Taille du dernier tampon réglé à la main : le suivant la reprend.
+    var stampSide: CGFloat?
     @Published var error: String?
     /// Information à montrer, sans gravité.
     @Published var notice: String?
@@ -162,6 +178,7 @@ final class AppModel: ObservableObject {
         autoCopy = defaults.object(forKey: "copieAuto") as? Bool ?? true // allumée tant qu'on ne l'a pas éteinte
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
+        logos = store.logos()
         undo.levelsOfUndo = 200
         readTexts()
     }
@@ -224,6 +241,7 @@ final class AppModel: ObservableObject {
         undo.removeAllActions()
         selection = nil
         lastNumber = nil
+        stampSide = nil
         pendingCrop = nil
         stopCut()
         current = id
@@ -534,6 +552,49 @@ final class AppModel: ObservableObject {
             update(a)
             commit("Changer la forme")
         }
+    }
+
+    // MARK: Tampons
+
+    /// Choisit ce que pose l'outil, et change le tampon sélectionné. Un modèle peut avoir sa couleur.
+    func setStamp(_ s: Stamp, color: RGBA? = nil) {
+        guard styledKind == .stamp else { return }
+        var new = style
+        new.stamp = s
+        if let color { new.color = color }
+        setStyle(new)
+    }
+    func setWords(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { setStamp(.words(String(t.prefix(40)))) }
+    }
+
+    func chooseLogo() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image, .pdf]
+        p.message = "Choisissez votre logo. Une image à fond transparent rend mieux."
+        p.prompt = "Ajouter"
+        if p.runModal() == .OK, let u = p.url { importLogo(u) }
+    }
+    /// Garde une copie du logo dans OneShoot, prête à poser.
+    func importLogo(_ url: URL) {
+        guard let d = Stamp.picture(from: url) else { error = "Cette image n’a pas pu être ouverte."; return }
+        do { try store.addLogo(d) } catch {
+            self.error = "Le logo n’a pas pu être enregistré. \(error.localizedDescription)"
+            return
+        }
+        logos = store.logos()
+        setStamp(.picture(d))
+    }
+    func removeLogo(_ l: Logo) {
+        do { try store.trash(l) } catch { self.error = "Le logo n’a pas pu être mis à la corbeille. \(error.localizedDescription)" }
+        logos = store.logos()
+    }
+
+    func placeInCorner(_ g: Grip) {
+        guard let a = selected, a.kind == .stamp else { return }
+        update(a.inCorner(g, of: sheet))
+        commit("Placer dans un coin")
     }
 
     /// Retire tous les points de courbure de la flèche choisie.

@@ -17,6 +17,7 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **OneShoot elle-même** : elle s'efface des captures. Pour la montrer, allumer « Inclure OneShoot dans les captures » dans Options, ou « Inclure OneShoot » dans le menu de l'icône.
 - **Bibliothèque** : toutes les captures, classées par jour, avec recherche par titre ou application. La corbeille au survol, ou « Sélectionner » pour plusieurs images, les met à la corbeille du Mac.
 - **Éditeur** : styles rapides à choisir d'un clic (seize pour les formes, huit pour les flèches, huit pour les textes), cinq polices, quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter et un cadre à agrandir à la souris, pastilles numérotées (double-clic pour changer le numéro, les suivantes continuent après), surligneur, floutage (pavés, flou ou cache, dans la zone, autour ou au pinceau), recadrage, feuille à agrandir autour de l'image, avec annulation sur 200 étapes.
+- **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole. Un tampon garde ses proportions, se range dans un coin et peut être transparent.
 - **Flèches à courber** : tirer le milieu d'une flèche pour la courber, puis ajouter jusqu'à huit points pour lui donner sa forme. Double-clic sur un point pour le retirer.
 - **Surligneur qui suit le texte** : il se cale sur les lignes trouvées dans l'image. ⌘ enfoncée, il redevient un simple rectangle.
 - **Capture trop longue** : retirer une bande au milieu, depuis l'outil Recadrer. Le résultat est une nouvelle capture, celle de départ reste entière.
@@ -41,6 +42,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌘C / ⌘E | Copier / exporter la capture ouverte |
 | ⌘Z / ⇧⌘Z | Annuler / rétablir |
 | ⌘1 à ⌘9 | Choisir un outil, dans l'ordre de la barre |
+| ⌥⌘T | Choisir l'outil Tampon |
 | Espace + glisser | Se déplacer dans l'image zoomée (bouton du milieu aussi) |
 | ⌥⌘P | Épingler la capture à l'écran |
 | ⌃ + molette | Zoomer sous le pointeur (⌘ + molette aussi) |
