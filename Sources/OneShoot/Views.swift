@@ -212,7 +212,7 @@ private struct EditorView: View {
                             if inside { model.hinted = t } else if model.hinted == t { model.hinted = nil }
                         }
                         .overlay(alignment: .bottom) {
-                            if model.hinted == t { ToolHint(title: t.label, key: keys.label(.tool(t))).offset(y: 34) }
+                            if model.hinted == t { ToolHint(title: t == .crop ? "Recadrer ou agrandir la feuille" : t.label, key: keys.label(.tool(t))).offset(y: 34) }
                         }
                 }
                 Spacer()
@@ -303,6 +303,8 @@ private struct Properties: View {
                     }
                     if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
                         Text("Cliquez sur une annotation pour la modifier, ou choisissez un outil.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+                        Button("Agrandir la feuille…") { model.pick(.crop) }.buttonStyle(BoxButton())
+                            .help(model.shortcuts.hint("Ajouter de la place autour de l’image, ou la recadrer", .tool(.crop)))
                     }
                 }
                 .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
@@ -331,10 +333,38 @@ private struct Properties: View {
 
     private var crop: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Tracez la zone à garder, ou tirez les poignées. L’original est conservé.").font(.system(size: 13)).foregroundStyle(Theme.slate)
-            Button("Appliquer") { model.applyCrop() }.buttonStyle(BoxButton(filled: true))
+            Text("Tirez les poignées vers l’intérieur pour recadrer, ou vers l’extérieur pour agrandir la feuille autour de l’image. Vous pouvez aussi tracer la zone à garder.")
+                .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+            section("Ajouter de la place") {
+                Button("Tout autour") { model.extend(.all) }
+                HStack(spacing: 6) {
+                    Button("À gauche") { model.extend(.left) }
+                    Button("À droite") { model.extend(.right) }
+                }
+                HStack(spacing: 6) {
+                    Button("En haut") { model.extend(.top) }
+                    Button("En bas") { model.extend(.bottom) }
+                }
+            }
+            .buttonStyle(BoxButton())
+            section("Couleur de la feuille") {
+                HStack(spacing: 5) {
+                    ForEach(Self.colors.reversed(), id: \.1) { c, name in
+                        let on = (model.state.paper ?? .white) == c
+                        Button { model.setPaper(c) } label: {
+                            Circle().fill(Color(nsColor: c.nsColor)).frame(width: 20, height: 20)
+                                .overlay(Circle().strokeBorder(Theme.line))
+                                .padding(2).overlay(Circle().strokeBorder(on ? Theme.navy : .clear, lineWidth: 2))
+                        }
+                        .buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                Button("Appliquer") { model.applyCrop() }.buttonStyle(BoxButton(filled: true))
+                Button("Annuler") { model.cancelCrop() }.buttonStyle(BoxButton())
+            }
             Button("Image entière") { model.resetCrop() }.buttonStyle(BoxButton())
-            Button("Annuler") { model.pick(.select) }.buttonStyle(BoxButton())
         }
     }
 

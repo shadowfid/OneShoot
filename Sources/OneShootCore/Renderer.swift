@@ -13,13 +13,20 @@ public enum Renderer {
         for a in annotations where a.kind != .pixelate { draw(a, in: ctx) }
     }
 
+    /// Fond de la feuille, seulement si elle dépasse de l'image : sans cela, une image transparente le reste.
+    public static func drawPaper(_ color: RGBA?, sheet: CGRect, size: CGSize, in ctx: CGContext) {
+        guard !CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5).contains(sheet) else { return }
+        ctx.setFillColor((color ?? .white).cgColor())
+        ctx.fill(sheet.insetBy(dx: -1, dy: -1).intersection(ctx.boundingBoxOfClipPath))
+    }
+
     /// Image finale, annotations aplaties et recadrage appliqué, à la résolution d'origine.
     public static func render(image: CGImage, scale: CGFloat, state: EditState) -> CGImage? {
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         var px = full
         if let c = state.crop {
             px = CGRect(x: c.minX * scale, y: c.minY * scale, width: c.width * scale, height: c.height * scale)
-                .integral.intersection(full)
+                .integral
         }
         guard px.width >= 1, px.height >= 1 else { return nil }
         let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
@@ -31,6 +38,7 @@ public enum Renderer {
         ctx.scaleBy(x: 1, y: -1)
         ctx.translateBy(x: -px.minX, y: -px.minY)
         ctx.scaleBy(x: scale, y: scale)
+        if let c = state.crop { drawPaper(state.paper, sheet: c, size: CGSize(width: full.width / scale, height: full.height / scale), in: ctx) }
         draw(image: image, size: CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale),
              annotations: state.annotations, in: ctx)
         return ctx.makeImage()

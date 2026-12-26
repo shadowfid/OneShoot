@@ -326,7 +326,10 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
 /// Tout ce que l'éditeur change. L'image d'origine n'est jamais modifiée.
 public struct EditState: Codable, Equatable, Sendable {
     public var annotations: [Annotation] = []
+    /// Feuille : la partie gardée de l'image, ou plus grande que l'image pour annoter autour.
     public var crop: CGRect?
+    /// Couleur de la feuille autour de l'image ; blanche si elle n'est pas choisie.
+    public var paper: RGBA?
     public init(annotations: [Annotation] = [], crop: CGRect? = nil) {
         self.annotations = annotations; self.crop = crop
     }

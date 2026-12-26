@@ -143,7 +143,9 @@ struct GestureTests {
         let e = try Editor()
         e.model.pick(.crop)
         e.canvas.refresh()
-        e.driver.drag(CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
+        let o = e.model.workspace.origin // la vue montre aussi la place autour de l'image
+        #expect(o.x < 0 && o.y < 0)
+        e.driver.drag(CGPoint(x: 100 - o.x, y: 100 - o.y), CGPoint(x: 300 - o.x, y: 200 - o.y))
         #expect(e.model.pendingCrop == CGRect(x: 100, y: 100, width: 200, height: 100))
         e.step { e.driver.key(36) }
         #expect(e.model.state.crop == CGRect(x: 100, y: 100, width: 200, height: 100))
@@ -151,6 +153,38 @@ struct GestureTests {
         e.model.pick(.shape)
         e.step { e.driver.drag(CGPoint(x: 10, y: 10), CGPoint(x: 60, y: 40)) }
         #expect(e.model.state.annotations.first?.frame == CGRect(x: 110, y: 110, width: 50, height: 30))
+    }
+
+    @Test func sheetGrowsAroundTheImage() throws {
+        let e = try Editor()
+        e.model.pick(.crop)
+        e.canvas.refresh()
+        let o = e.model.workspace.origin
+        // Tirer le bord droit vers l'extérieur ajoute de la place sans toucher à l'image.
+        e.driver.drag(CGPoint(x: 400 - o.x, y: 150 - o.y), CGPoint(x: 430 - o.x, y: 150 - o.y))
+        #expect(e.model.pendingCrop == CGRect(x: 0, y: 0, width: 430, height: 300))
+        e.model.extend(.bottom)
+        e.model.setPaper(.yellow)
+        e.step { e.model.pick(.shape) } // changer d'outil garde la feuille
+        let sheet = CGRect(x: 0, y: 0, width: 430, height: 375)
+        #expect(e.model.state.crop == sheet && e.canvas.frame.size == sheet.size)
+        // On annote dans la marge, et l'image copiée la contient.
+        e.step { e.driver.drag(CGPoint(x: 405, y: 310), CGPoint(x: 425, y: 360)) }
+        #expect(e.model.state.annotations.first?.frame == CGRect(x: 405, y: 310, width: 20, height: 50))
+        let out = try #require(Renderer.render(image: blank(800, 600), scale: 2, state: e.model.state))
+        #expect(out.width == 860 && out.height == 750)
+        #expect(e.model.store.load().first?.state == e.model.state)
+        e.model.undo.undo(); e.model.undo.undo()
+        #expect(e.model.state == EditState())
+
+        e.model.pick(.crop)
+        e.model.extend(.all); e.model.setPaper(.blue)
+        e.step { e.model.cancelCrop() }
+        #expect(e.model.state == EditState() && e.model.tool == .select)
+        // Même en insistant, la feuille garde une taille raisonnable.
+        e.model.pick(.crop)
+        for _ in 0..<40 { e.model.extend(.right) }
+        #expect(e.model.pendingCrop!.width <= 801)
     }
 
     private func field(_ e: Editor) throws -> NSTextView {
@@ -724,6 +758,12 @@ struct SelectionTests {
             if rec.title != "Plein écran" { model.selection = model.state.annotations.last?.id }
             model.hinted = rec.title == "Plein écran" ? .select : .arrow
             try await shoot("editeur-\(rec.title)", RootView(model: model) { _ in }, rec.title == "Plein écran" ? CGSize(width: 990, height: 600) : size)
+        }
+        if let rec = model.captures.first(where: { $0.title == "Zone" }) {
+            model.open(rec.id); model.hinted = nil
+            model.pick(.crop); model.extend(.right); model.extend(.bottom)
+            try await shoot("feuille", RootView(model: model) { _ in }, size)
+            model.cancelCrop()
         }
     }
 }

@@ -82,6 +82,8 @@ final class AppModel: ObservableObject {
     @Published var state = EditState()
     @Published var selection: UUID?
     @Published var pendingCrop: CGRect?
+    /// Espace montré pendant le réglage de la feuille : elle et de la place autour.
+    @Published private(set) var workspace = CGRect.zero
     @Published private(set) var tool = Tool.shape
     @Published private(set) var shape = AnnotationKind.rectangle
     @Published private var styles: [AnnotationKind: Style] = [
@@ -117,6 +119,8 @@ final class AppModel: ObservableObject {
 
     var record: CaptureRecord? { captures.first { $0.id == current } }
     var scale: CGFloat { record?.scale ?? 2 }
+    /// Partie visible hors réglage : l'image, recadrée ou agrandie.
+    var sheet: CGRect { state.crop ?? fullRect }
     var fullRect: CGRect { CGRect(origin: .zero, size: record?.size ?? .zero) }
     var selected: Annotation? { state.annotations.first { $0.id == selection } }
 
@@ -198,9 +202,11 @@ final class AppModel: ObservableObject {
 
     func pick(_ t: Tool) {
         endTextEditing()
+        if tool == .crop, t != .crop { keepSheet() } // changer d'outil garde la feuille réglée ; ⌘Z l'annule
         tool = t
         if t != .select { selection = nil }
-        pendingCrop = t == .crop ? (state.crop ?? fullRect) : nil
+        pendingCrop = t == .crop ? sheet : nil
+        if t == .crop { makeRoom(around: sheet) }
     }
 
     /// Lance l'action d'un raccourci. `false` si elle n'a pas de sens ici : la touche garde alors son effet habituel.
@@ -220,14 +226,50 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    func applyCrop() {
-        guard let c = pendingCrop?.intersection(fullRect), c.width >= 4, c.height >= 4 else { return }
+    func applyCrop() { pick(.select) }
+
+    private func keepSheet() {
+        guard let c = pendingCrop?.intersection(limit), c.width >= 4, c.height >= 4 else { return }
         state.crop = c == fullRect ? nil : c
-        commit("Recadrer")
+        commit(fullRect.contains(c) ? "Recadrer" : "Agrandir la feuille")
+    }
+
+    func resetCrop() { pendingCrop = fullRect; makeRoom(around: fullRect) }
+
+    /// La feuille ne dépasse pas l'image de plus d'une fois sa taille de chaque côté.
+    private var limit: CGRect { fullRect.insetBy(dx: -max(fullRect.width, 400), dy: -max(fullRect.height, 400)) }
+
+    /// Garde de la place à tirer autour de la feuille. À la fin d'un geste seulement : le zoom peut changer.
+    func makeRoom(around r: CGRect) {
+        let all = fullRect.union(r), d = max(40, max(all.width, all.height) * 0.12)
+        workspace = all.insetBy(dx: -d, dy: -d).intersection(limit.insetBy(dx: -20, dy: -20)).integral
+    }
+
+    enum Side: CaseIterable { case all, left, right, top, bottom }
+    /// Ajoute de la place d'un côté de la feuille, ou tout autour.
+    func extend(_ side: Side) {
+        guard var r = pendingCrop else { return }
+        let dx = (fullRect.width * 0.25).rounded(), dy = (fullRect.height * 0.25).rounded(), all = (min(fullRect.width, fullRect.height) * 0.1).rounded()
+        switch side {
+        case .all: r = r.insetBy(dx: -all, dy: -all)
+        case .left: r.origin.x -= dx; r.size.width += dx
+        case .right: r.size.width += dx
+        case .top: r.origin.y -= dy; r.size.height += dy
+        case .bottom: r.size.height += dy
+        }
+        r = r.intersection(limit)
+        pendingCrop = r
+        makeRoom(around: r)
+    }
+
+    /// Quitte le réglage sans rien garder, couleur comprise.
+    func cancelCrop() {
+        state.paper = committed.paper
+        pendingCrop = sheet
         pick(.select)
     }
 
-    func resetCrop() { pendingCrop = fullRect }
+    func setPaper(_ c: RGBA) { state.paper = c == .white ? nil : c }
 
     func deleteSelection() {
         guard let id = selection else { return }
@@ -355,6 +397,7 @@ final class AppModel: ObservableObject {
 
     private func rendered(_ id: UUID?) -> (CGImage, CaptureRecord)? {
         endTextEditing()
+        if tool == .crop { applyCrop() } // on copie ce qu'on voit
         guard let rec = captures.first(where: { $0.id == id }) else { return nil }
         let base = id == current ? image : store.original(rec.id)
         guard let img = base.flatMap({ Renderer.render(image: $0, scale: rec.scale, state: rec.state) }) else {

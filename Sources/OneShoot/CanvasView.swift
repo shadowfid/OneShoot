@@ -37,8 +37,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Partie de la capture visible : tout pendant un recadrage, sinon la zone recadrée.
-    var visible: CGRect { model.tool == .crop ? model.fullRect : (model.state.crop ?? model.fullRect) }
+    /// Partie visible : la feuille, ou tout l'espace autour pendant qu'on la règle.
+    var visible: CGRect { model.tool == .crop ? model.workspace : model.sheet }
     private var mag: CGFloat { max(0.05, enclosingScrollView?.magnification ?? 1) }
 
     func refresh() {
@@ -78,6 +78,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .create(let a), .place(let a), .callout(let a): shown.append(a)
         default: break
         }
+        Renderer.drawPaper(model.state.paper, sheet: model.tool == .crop ? model.pendingCrop ?? model.sheet : model.sheet, size: model.fullRect.size, in: ctx)
         Renderer.draw(image: image, size: model.fullRect.size, annotations: shown, in: ctx)
         // Pendant la saisie, le champ transparent est posé sur la bulle dessinée sans son texte.
         if let a = written {
@@ -87,7 +88,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
         if model.tool == .crop, let c = model.pendingCrop {
             ctx.setFillColor(CGColor(gray: 0, alpha: 0.5))
-            ctx.addRect(model.fullRect); ctx.addRect(c)
+            ctx.addRect(visible); ctx.addRect(c)
             ctx.fillPath(using: .evenOdd)
             ctx.setStrokeColor(.white)
             ctx.setLineWidth(1.5 / mag)
@@ -133,7 +134,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         return CGPoint(x: p.x + visible.minX, y: p.y + visible.minY)
     }
     private func clamp(_ p: CGPoint) -> CGPoint {
-        let r = model.fullRect
+        let r = model.tool == .crop ? model.workspace : model.fullRect.union(model.sheet)
         return CGPoint(x: max(r.minX, min(r.maxX, p.x)), y: max(r.minY, min(r.maxY, p.y)))
     }
     private func near(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) <= 9 / mag }
@@ -168,7 +169,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
         if model.tool == .crop, let c = model.pendingCrop {
             if let edge = Grip.all.first(where: { near($0.point(in: c), p) }) { drag = .resizeCrop(c, edge) }
-            else if c.contains(p), c != model.fullRect { drag = .moveCrop(c, from: p) }
+            else if c.contains(p), !c.contains(model.fullRect) { drag = .moveCrop(c, from: p) }
             else { drag = .newCrop(from: clamp(p)) }
             return
         }
@@ -259,9 +260,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
             let r = CGRect(x: min(s.x, q.x), y: min(s.y, q.y), width: abs(q.x - s.x), height: abs(q.y - s.y))
             if r.width >= 4, r.height >= 4 { model.pendingCrop = r }
         case .moveCrop(let c, let from):
-            let full = model.fullRect
-            model.pendingCrop = CGRect(x: max(0, min(full.maxX - c.width, c.minX + p.x - from.x)),
-                                       y: max(0, min(full.maxY - c.height, c.minY + p.y - from.y)),
+            let full = model.workspace
+            model.pendingCrop = CGRect(x: max(full.minX, min(full.maxX - c.width, c.minX + p.x - from.x)),
+                                       y: max(full.minY, min(full.maxY - c.height, c.minY + p.y - from.y)),
                                        width: c.width, height: c.height)
         case .resizeCrop(let c, let edge):
             let r = edge.resize(c, to: clamp(p))
@@ -301,6 +302,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             beginTextEditing(a)
         case .move: model.commit("Déplacer")
         case .resize: model.commit("Redimensionner")
+        case .newCrop, .moveCrop, .resizeCrop: if let c = model.pendingCrop { model.makeRoom(around: c) }
         case .resizeWriting: window?.makeFirstResponder(editor) // on continue d'écrire
         default: break
         }
@@ -320,7 +322,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch e.keyCode {
         case 51, 117: model.deleteSelection()
         case 36, 76: if model.tool == .crop { model.applyCrop() }
-        case 53: if model.tool == .crop { model.pick(.select) } else { model.selection = nil }
+        case 53: if model.tool == .crop { model.cancelCrop() } else { model.selection = nil }
         case 123: nudge(-step, 0)
         case 124: nudge(step, 0)
         case 125: nudge(0, step)
