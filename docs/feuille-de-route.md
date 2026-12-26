@@ -44,6 +44,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 ## Ensuite
 
+- Glisser une capture ou une image du Finder sur l'image ouverte
+- Titres sous les captures d'un plan de travail
 
 ## Windows
 
