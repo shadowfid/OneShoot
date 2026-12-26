@@ -22,10 +22,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.7.2** Première version publique, sous licence MIT. App prête à télécharger pour Apple Silicon et Intel, et guide d'installation illustré.
 
+**0.8** Sélection de plusieurs annotations à la fois, alignement, répartition et repères aimantés.
+
 ## Ensuite
 
-- Sélection de plusieurs annotations à la fois
-- Alignement aimanté des annotations (G)
 - Surligneur qui suit les lignes de texte (G)
 - Retirer une bande au milieu d'une capture trop longue (G)
 - Logo et tampons (G)

@@ -620,6 +620,54 @@ struct GestureTests {
         #expect(try await seen(true) == [true, false])
     }
 
+    @Test func severalItemsMoveAlignAndUndoTogether() throws {
+        let e = try Editor(), m = e.model
+        func box(_ x: CGFloat, _ y: CGFloat) -> Annotation {
+            Annotation(kind: .rectangle, start: CGPoint(x: x, y: y), end: CGPoint(x: x + 40, y: y + 30), filled: true)
+        }
+        let list = [box(30, 40), box(120, 90), box(250, 200)]
+        func xs() -> [CGFloat] { m.state.annotations.map(\.frame.minX) }
+        e.step { m.state.annotations = list; m.commit("Essai") }
+        e.step { m.pick(.select) }
+        // Un cadre tracé dans le vide prend ce qu'il touche.
+        e.step { e.driver.drag(CGPoint(x: 10, y: 10), CGPoint(x: 140, y: 110)) }
+        #expect(m.group == [list[0].id, list[1].id] && m.selected == nil)
+        // Déplacer l'un déplace les deux ; le troisième reste.
+        e.step { e.driver.drag(CGPoint(x: 50, y: 55), CGPoint(x: 63, y: 72)) }
+        #expect(xs() == [43, 133, 250])
+        m.undo.undo()
+        #expect(xs() == [30, 120, 250] && m.group.count == 2)
+        e.step { m.arrange(.left) }
+        #expect(xs() == [30, 30, 250])
+        m.undo.undo()
+        e.step { m.toggle(list[2].id) }
+        #expect(m.group.count == 3)
+        e.step { m.colorGroup(.blue) }
+        #expect(m.state.annotations.allSatisfy { $0.color == .blue })
+        e.step { m.duplicateSelection() }
+        #expect(m.state.annotations.count == 6 && m.group.count == 3 && m.group.isDisjoint(with: list.map(\.id)))
+        e.step { m.deleteSelection() }
+        #expect(m.state.annotations.map(\.id) == list.map(\.id) && m.group.isEmpty)
+        // Un simple clic sur un membre ne garde que lui, ⌘A reprend tout, un clic dans le vide lâche tout.
+        e.step { e.canvas.selectAll(nil) }
+        #expect(m.group.count == 3)
+        e.step { e.driver.click(CGPoint(x: 50, y: 55)) }
+        #expect(m.selection == list[0].id && m.group.isEmpty)
+        e.step { e.driver.click(CGPoint(x: 220, y: 20)) }
+        #expect(m.picked.isEmpty)
+    }
+
+    @Test func movingSnapsToNeighbours() throws {
+        let e = try Editor(), m = e.model
+        let a = Annotation(kind: .rectangle, start: CGPoint(x: 100, y: 30), end: CGPoint(x: 160, y: 60), filled: true)
+        let b = Annotation(kind: .rectangle, start: CGPoint(x: 220, y: 200), end: CGPoint(x: 290, y: 240), filled: true)
+        e.step { m.state.annotations = [a, b]; m.commit("Essai") }
+        e.step { m.pick(.select) }
+        // Lâchée à 3 points du bord gauche de l'autre : elle s'y cale.
+        e.step { e.driver.drag(CGPoint(x: 250, y: 220), CGPoint(x: 133, y: 193)) }
+        #expect(m.state.annotations[1].frame.minX == 100 && m.state.annotations[1].frame.minY == 173)
+    }
+
     @Test func optionsAreRemembered() throws {
         let (d, clean) = try freshDefaults(); defer { clean() }
         let e = try Editor()
@@ -1132,6 +1180,10 @@ struct SelectionTests {
                 list.append(q.applied(to: Style()).applied(to: a))
             }
             model.state = EditState(annotations: list)
+            model.pick(.select)
+            model.choose(Set(list[8...10].map(\.id)))
+            try await shoot("groupe", RootView(model: model) { _ in }, size)
+            model.selection = nil
             for (name, tool) in [("formes", Tool.shape), ("fleches", .arrow), ("textes", .text)] {
                 model.pick(tool)
                 if tool == .arrow { model.selection = list[4].id }

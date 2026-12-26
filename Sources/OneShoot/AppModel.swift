@@ -97,7 +97,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var image: CGImage?
     /// État affiché ; il devient définitif (et annulable) à l'appel de `commit`.
     @Published var state = EditState()
-    @Published var selection: UUID?
+    @Published var selection: UUID? { didSet { if !group.isEmpty { group = [] } } }
+    /// Au moins deux éléments choisis ensemble ; `selection` est alors vide.
+    @Published private(set) var group: Set<UUID> = []
     @Published var pendingCrop: CGRect?
     /// Espace montré pendant le réglage de la feuille : elle et de la place autour.
     @Published private(set) var workspace = CGRect.zero
@@ -165,6 +167,31 @@ final class AppModel: ObservableObject {
     var outer: CGRect { state.outer(fullRect.size) }
     var fullRect: CGRect { CGRect(origin: .zero, size: record?.size ?? .zero) }
     var selected: Annotation? { state.annotations.first { $0.id == selection } }
+    /// Tout ce qui est choisi, un élément ou plusieurs.
+    var picked: [Annotation] { state.annotations.filter { $0.id == selection || group.contains($0.id) } }
+
+    func choose(_ ids: Set<UUID>) {
+        selection = ids.count == 1 ? ids.first : nil
+        if ids.count > 1 { group = ids }
+    }
+    /// Ajoute un élément au choix, ou l'en retire.
+    func toggle(_ id: UUID) { choose(Set(picked.map(\.id)).symmetricDifference([id])) }
+    func chooseAll() {
+        guard !state.annotations.isEmpty else { return }
+        pick(.select)
+        choose(Set(state.annotations.map(\.id)))
+    }
+
+    func arrange(_ how: Arrange) {
+        let list = picked
+        guard list.count >= how.minimum else { return }
+        for (a, d) in zip(list, how.moves(list.map(\.frame))) { update(a.moved(dx: d.dx, dy: d.dy)) }
+        commit(how.minimum == 3 ? "Répartir" : "Aligner")
+    }
+    func colorGroup(_ c: RGBA) {
+        for var a in picked { a.color = c; update(a) }
+        commit("Changer la couleur")
+    }
 
     // MARK: Bibliothèque
 
@@ -316,7 +343,10 @@ final class AppModel: ObservableObject {
         }
         undo.setActionName(name)
         committed = state
-        if selected == nil { selection = nil }
+        if !group.isEmpty {
+            let left = Set(picked.map(\.id))
+            if left != group { choose(left) }
+        } else if selection != nil, selected == nil { selection = nil }
         guard let i = captures.firstIndex(where: { $0.id == current }) else { return }
         captures[i].state = state
         save(captures[i])
@@ -410,18 +440,23 @@ final class AppModel: ObservableObject {
     func setPaper(_ c: RGBA) { state.paper = c == .white ? nil : c }
 
     func deleteSelection() {
-        guard let id = selection else { return }
-        state.annotations.removeAll { $0.id == id }
+        let ids = Set(picked.map(\.id))
+        guard !ids.isEmpty else { return }
+        state.annotations.removeAll { ids.contains($0.id) }
         commit("Supprimer")
     }
 
     func duplicateSelection() {
         endTextEditing()
-        guard let a = selected else { return }
-        var copy = a.duplicated(in: state.annotations)
-        if a.kind == .number { copy.text = String(nextNumber); lastNumber = copy.id }
-        state.annotations.append(copy)
-        selection = copy.id
+        var ids = Set<UUID>()
+        for a in picked {
+            var copy = a.duplicated(in: state.annotations)
+            if a.kind == .number { copy.text = String(nextNumber); lastNumber = copy.id }
+            state.annotations.append(copy)
+            ids.insert(copy.id)
+        }
+        guard !ids.isEmpty else { return }
+        choose(ids)
         commit("Dupliquer")
     }
 

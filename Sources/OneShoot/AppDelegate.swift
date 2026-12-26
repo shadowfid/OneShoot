@@ -326,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
         case #selector(copy(_:)), #selector(exportCurrent), #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil
-        case #selector(duplicateItem): return model.tab == .editor && model.selected != nil
+        case #selector(duplicateItem): return model.tab == .editor && !model.picked.isEmpty
         case #selector(bringToFront): return model.tab == .editor && model.canReorder(front: true)
         case #selector(sendToBack): return model.tab == .editor && model.canReorder(front: false)
         case #selector(pickTool(_:)):

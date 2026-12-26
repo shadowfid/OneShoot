@@ -386,7 +386,7 @@ private struct Properties: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     // En premier : ces actions doivent rester visibles sans faire défiler.
-                    if model.selected != nil {
+                    if !model.group.isEmpty { several } else if model.selected != nil {
                         HStack(spacing: 6) {
                             small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() }
                             small("square.2.layers.3d.top.filled", model.shortcuts.hint("Mettre devant", .front), model.canReorder(front: true)) { model.reorder(front: true) }
@@ -394,8 +394,8 @@ private struct Properties: View {
                             small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
                         }
                     }
-                    if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
-                        Text("Cliquez sur une annotation pour la modifier, ou choisissez un outil.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+                    if !model.group.isEmpty { EmptyView() } else if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
+                        Text("Cliquez sur une annotation pour la modifier. Tracez un cadre, ou cliquez avec Maj, pour en choisir plusieurs.").font(.system(size: 13)).foregroundStyle(Theme.slate)
                         Button(model.reading ? "Lecture de l’image…" : "Copier le texte") { model.copyText() }.buttonStyle(BoxButton()).disabled(model.reading)
                             .help(model.shortcuts.hint("Copier le texte lu dans l’image", .copyText))
                         Button("Agrandir la feuille…") { model.pick(.crop) }.buttonStyle(BoxButton())
@@ -425,8 +425,48 @@ private struct Properties: View {
     }
 
     private var title: String {
+        if !model.group.isEmpty { return "\(model.group.count) éléments choisis" }
         if let k = model.selected?.kind { return k.tool.label }
         return model.tool.label
+    }
+
+    /// Réglages de plusieurs éléments à la fois.
+    @ViewBuilder private var several: some View {
+        HStack(spacing: 6) {
+            small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() }
+            small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
+        }
+        section("Aligner") {
+            HStack(spacing: 6) {
+                small("align.horizontal.left", "Aligner à gauche") { model.arrange(.left) }
+                small("align.horizontal.center", "Centrer en largeur") { model.arrange(.center) }
+                small("align.horizontal.right", "Aligner à droite") { model.arrange(.right) }
+            }
+            HStack(spacing: 6) {
+                small("align.vertical.top", "Aligner en haut") { model.arrange(.top) }
+                small("align.vertical.center", "Centrer en hauteur") { model.arrange(.middle) }
+                small("align.vertical.bottom", "Aligner en bas") { model.arrange(.bottom) }
+            }
+        }
+        section("Même espace entre eux") {
+            HStack(spacing: 6) {
+                small("distribute.horizontal.center", "Répartir en largeur", model.group.count > 2) { model.arrange(.spreadAcross) }
+                small("distribute.vertical.center", "Répartir en hauteur", model.group.count > 2) { model.arrange(.spreadDown) }
+            }
+            if model.group.count < 3 { Text("À partir de trois éléments").font(.system(size: 12)).foregroundStyle(Theme.slate) }
+        }
+        section("Couleur") {
+            HStack(spacing: 7) {
+                ForEach(Self.colors, id: \.1) { c, name in
+                    Button { model.colorGroup(c) } label: {
+                        Circle().fill(Color(nsColor: c.nsColor)).overlay(Circle().strokeBorder(Theme.line)).frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.plain).help(name).accessibilityLabel(name)
+                }
+            }
+        }
+        Text("Glissez l’un d’eux pour les déplacer ensemble. Avec Commande, ils ne s’aimantent plus aux autres.")
+            .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
     }
 
     /// Fond de présentation, avec une ombre et des coins arrondis.

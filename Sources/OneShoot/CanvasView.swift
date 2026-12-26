@@ -11,7 +11,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case create(Annotation)
         case place(Annotation)
         case callout(Annotation)
-        case move(Annotation, from: CGPoint)
+        case move([Annotation], from: CGPoint)
+        /// Cadre tracé dans le vide pour choisir ce qu'il touche, en plus de ce qui l'était déjà.
+        case choose(from: CGPoint, to: CGPoint, with: Set<UUID>)
         case resize(Annotation, Handle)
         case resizeWriting(Annotation, Handle)
         case newCrop(from: CGPoint)
@@ -19,6 +21,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case resizeCrop(CGRect, Grip)
     }
     private var drag: Drag?
+    private var snap: Snap?
+    /// Élément d'un groupe sur lequel on a appuyé : sans déplacement, le clic ne garde que lui.
+    private var pressed: UUID?
     private var editing: Annotation?
     private var editor: NSTextView?
     /// Bulle réglée à la souris pendant la saisie : elle reste où l'utilisateur l'a mise.
@@ -158,6 +163,23 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 ctx.setLineDash(phase: 0, lengths: [])
             }
             handles(of: a).forEach { drawHandle(at: $0.1, ctx) }
+        } else if editing == nil {
+            ctx.setStrokeColor(Theme.navyNS.cgColor)
+            ctx.setLineWidth(1.5 / mag)
+            ctx.setLineDash(phase: 0, lengths: [4 / mag, 3 / mag])
+            for a in model.picked { ctx.stroke(a.frame.insetBy(dx: -3 / mag, dy: -3 / mag)) }
+            ctx.setLineDash(phase: 0, lengths: [])
+        }
+        if case .choose(let a, let b, _) = drag {
+            let box = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            ctx.setFillColor(Theme.navyNS.withAlphaComponent(0.1).cgColor); ctx.fill(box)
+            ctx.setStrokeColor(Theme.navyNS.cgColor); ctx.setLineWidth(1 / mag); ctx.stroke(box)
+        }
+        if let snap {
+            ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(1 / mag)
+            for x in snap.xs { ctx.move(to: CGPoint(x: x, y: visible.minY)); ctx.addLine(to: CGPoint(x: x, y: visible.maxY)) }
+            for y in snap.ys { ctx.move(to: CGPoint(x: visible.minX, y: y)); ctx.addLine(to: CGPoint(x: visible.maxX, y: y)) }
+            ctx.strokePath()
         }
         ctx.restoreGState()
     }
@@ -250,8 +272,20 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch model.tool {
         case .select:
             let a = hit(p)
+            if e.modifierFlags.contains(.shift) || e.modifierFlags.contains(.command) {
+                if let a { model.toggle(a.id) } else { drag = .choose(from: p, to: p, with: Set(model.picked.map(\.id))) }
+                needsDisplay = true
+                return
+            }
+            if let a, model.group.contains(a.id), e.clickCount == 1 {
+                pressed = a.id
+                drag = .move(model.picked, from: p)
+                updateCursor()
+                return
+            }
             model.selection = a?.id
-            if let a, a.kind.isWritten || a.kind == .number, e.clickCount == 2 { beginTextEditing(a) } else if let a { drag = .move(a, from: p); updateCursor() }
+            if a == nil { drag = .choose(from: p, to: p, with: []) }
+            if let a, a.kind.isWritten || a.kind == .number, e.clickCount == 2 { beginTextEditing(a) } else if let a { drag = .move([a], from: p); updateCursor() }
         case .text:
             if let a = hit(p), a.kind == .text { beginTextEditing(a); return }
             model.selection = nil
@@ -260,7 +294,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             // On part de ce qu'on veut montrer et on glisse jusqu'à l'endroit de la bulle.
             if let a = hit(p), a.kind == .callout {
                 model.selection = a.id
-                if e.clickCount == 2 { beginTextEditing(a) } else { drag = .move(a, from: p) }
+                if e.clickCount == 2 { beginTextEditing(a) } else { drag = .move([a], from: p) }
                 return
             }
             model.selection = nil
@@ -269,14 +303,14 @@ final class CanvasView: NSView, NSTextViewDelegate {
             // Sur une pastille existante, on la déplace ; ailleurs, on pose la suivante.
             if let a = hit(p), a.kind == .number {
                 model.selection = a.id
-                if e.clickCount == 2 { beginTextEditing(a) } else { drag = .move(a, from: p) }
+                if e.clickCount == 2 { beginTextEditing(a) } else { drag = .move([a], from: p) }
                 return
             }
             model.selection = nil
             drag = .place(fresh(.number, at: clamp(p), text: String(model.nextNumber)))
             needsDisplay = true
         default:
-            if movesSelection(at: p), let a = model.selected { drag = .move(a, from: p); updateCursor(); return }
+            if movesSelection(at: p), let a = model.selected { drag = .move([a], from: p); updateCursor(); return }
             guard let kind = model.toolKind else { return }
             model.selection = nil
             var a = fresh(kind, at: clamp(p))
@@ -318,8 +352,25 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .callout(var a):
             a.start = clamp(p)
             drag = .callout(a)
-        case .move(let a, let from):
-            model.update(a.moved(dx: p.x - from.x, dy: p.y - from.y))
+        case .move(let list, let from):
+            pressed = nil
+            var d = CGVector(dx: p.x - from.x, dy: p.y - from.y)
+            snap = nil
+            // ⌘ enfoncée : déplacement libre, sans aimant.
+            if !e.modifierFlags.contains(.command), let first = list.first {
+                let box = list.dropFirst().reduce(first.frame) { $0.union($1.frame) }.offsetBy(dx: d.dx, dy: d.dy)
+                let ids = Set(list.map(\.id))
+                let others = model.state.annotations.filter { !ids.contains($0.id) && $0.points.isEmpty }.map(\.frame) + [model.sheet]
+                let s = Snap(box, to: others, within: 5 / mag)
+                d.dx += s.offset.dx; d.dy += s.offset.dy
+                snap = s
+            }
+            for a in list { model.update(a.moved(dx: d.dx, dy: d.dy)) }
+        case .choose(let from, _, let with):
+            let q = clamp(p), box = CGRect(x: min(from.x, q.x), y: min(from.y, q.y), width: abs(q.x - from.x), height: abs(q.y - from.y))
+            drag = .choose(from: from, to: q, with: with)
+            // Une forme qui entoure tout le cadre n'est pas touchée par lui.
+            model.choose(with.union(model.state.annotations.filter { $0.frame.intersects(box) && !$0.frame.contains(box) }.map(\.id)))
         case .resize(let a, let h):
             model.update(resized(a, h, to: p, shift))
         case .resizeWriting(let a, let h):
@@ -358,7 +409,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     override func mouseUp(with e: NSEvent) {
         if panFrom != nil { panFrom = nil; return }
-        defer { drag = nil; needsDisplay = true; updateCursor() }
+        defer { drag = nil; snap = nil; pressed = nil; needsDisplay = true; updateCursor() }
+        if let pressed { model.selection = pressed }
         switch drag {
         case .create(let a):
             // Un simple clic ne crée rien.
@@ -404,9 +456,11 @@ final class CanvasView: NSView, NSTextViewDelegate {
         }
     }
 
+    /// ⌘A, sauf pendant la saisie d'un texte, où le champ répond avant.
+    override func selectAll(_ sender: Any?) { model.chooseAll() }
+
     private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
-        guard let a = model.selected else { return }
-        model.update(a.moved(dx: dx, dy: dy))
+        for a in model.picked { model.update(a.moved(dx: dx, dy: dy)) }
         model.commit("Déplacer")
     }
 

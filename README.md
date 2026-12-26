@@ -17,6 +17,7 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **OneShoot elle-même** : elle s'efface des captures. Pour la montrer, allumer « Inclure OneShoot dans les captures » dans Options, ou « Inclure OneShoot » dans le menu de l'icône.
 - **Bibliothèque** : toutes les captures, classées par jour, avec recherche par titre ou application. La corbeille au survol, ou « Sélectionner » pour plusieurs images, les met à la corbeille du Mac.
 - **Éditeur** : styles rapides à choisir d'un clic (seize pour les formes, huit pour les flèches, huit pour les textes), cinq polices, quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter et un cadre à agrandir à la souris, pastilles numérotées (double-clic pour changer le numéro, les suivantes continuent après), surligneur, floutage (pavés, flou ou cache, dans la zone, autour ou au pinceau), recadrage, feuille à agrandir autour de l'image, avec annulation sur 200 étapes.
+- **Plusieurs éléments à la fois** : les déplacer, aligner, répartir, colorer, dupliquer ou supprimer ensemble. Pendant un déplacement, des repères rouges aident à s'aligner sur les autres.
 - **Texte des images** : la recherche trouve les mots écrits dans les captures, et ⇧⌘C copie leur texte. « Flouter les données » cache les e-mails, téléphones, IBAN et numéros de carte. Tout est lu sur le Mac ; l'image reste à relire avant l'envoi.
 - **Mire** : quatre modèles, trois tailles et cinq couleurs, avec ou sans loupe, dans Options > Mire. Pendant la capture, M change de mire et les flèches la déplacent d'un point (dix avec Maj).
 - **Présenter** : « Ombre » assombrit tout sauf la zone à montrer, et un fond de couleur ajoute une marge, une ombre et des coins arrondis. Dans la bibliothèque, « Sélectionner » réunit deux captures en « Avant / après », ou plusieurs dans un guide pas à pas en PDF.
@@ -41,7 +42,10 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌥⌘P | Épingler la capture à l'écran |
 | ⌃ + molette | Zoomer sous le pointeur (⌘ + molette aussi) |
 | ⌘0 / ⌥⌘0 | Ajuster à la fenêtre / taille réelle |
-| ⌘D | Dupliquer l'élément choisi |
+| ⌘D | Dupliquer ce qui est choisi |
+| Maj + clic, ou cadre tracé | Choisir plusieurs éléments (outil Sélection) |
+| ⌘A | Choisir tous les éléments |
+| ⌘ pendant un déplacement | Déplacer sans aimant |
 | ⌥⌘↑ / ⌥⌘↓ | Mettre l'élément devant / derrière |
 | Maj pendant le tracé | Carré ou cercle, flèche à 45° |
 

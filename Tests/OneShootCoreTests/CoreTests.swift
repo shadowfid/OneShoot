@@ -448,3 +448,26 @@ private func blankSized(_ w: Int, _ h: Int) -> CGImage { plain(w, h) }
     #expect(shade(try render(t), 22, 22) == blue) // étiquette ronde : le coin est dégagé
     #expect(Set(FontStyle.allCases.map { $0.font(20).fontName }).count == FontStyle.allCases.count)
 }
+
+@Test func arrangeAlignsAndSpreads() {
+    let boxes = [CGRect(x: 10, y: 10, width: 20, height: 20), CGRect(x: 100, y: 50, width: 40, height: 10), CGRect(x: 40, y: 90, width: 10, height: 30)]
+    func moved(_ a: Arrange) -> [CGRect] { zip(boxes, a.moves(boxes)).map { $0.offsetBy(dx: $1.dx, dy: $1.dy) } }
+    #expect(moved(.left).allSatisfy { $0.minX == 10 } && moved(.right).allSatisfy { $0.maxX == 140 } && moved(.center).allSatisfy { $0.midX == 75 })
+    #expect(moved(.top).allSatisfy { $0.minY == 10 } && moved(.bottom).allSatisfy { $0.maxY == 120 } && moved(.middle).allSatisfy { $0.midY == 65 })
+    let across = moved(.spreadAcross) // de gauche à droite : 1er, 3e, 2e ; les extrêmes ne bougent pas
+    #expect(across[0] == boxes[0] && across[1] == boxes[1])
+    #expect(across[2].minX - across[0].maxX == across[1].minX - across[2].maxX)
+    let down = moved(.spreadDown)
+    #expect(down[1].minY - down[0].maxY == down[2].minY - down[1].maxY)
+    #expect(Arrange.spreadAcross.moves(Array(boxes.prefix(2))) == [.zero, .zero])
+}
+
+@Test func snapCatchesOnlyWhatIsNear() {
+    let other = CGRect(x: 100, y: 100, width: 50, height: 50)
+    let s = Snap(CGRect(x: 103, y: 10, width: 14, height: 20), to: [other], within: 5)
+    #expect(s.offset == CGVector(dx: -3, dy: 0) && s.xs == [100] && s.ys.isEmpty)
+    let far = Snap(CGRect(x: 10, y: 10, width: 20, height: 20), to: [other], within: 5)
+    #expect(far.offset == .zero && far.xs.isEmpty && far.ys.isEmpty)
+    // Le plus proche l'emporte, et tous les repères touchés s'affichent.
+    #expect(Snap(CGRect(x: 101, y: 0, width: 50, height: 5), to: [other], within: 5).xs == [100, 125, 150])
+}
