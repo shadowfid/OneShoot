@@ -7,12 +7,12 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(model: model, capture: capture)
+            Header(model: model, keys: model.shortcuts, capture: capture)
             Divider()
             if model.tab == .library || model.current == nil {
                 LibraryView(model: model, capture: capture)
             } else {
-                EditorView(model: model)
+                EditorView(model: model, keys: model.shortcuts)
             }
         }
         .background(Color.white)
@@ -43,6 +43,7 @@ struct RootView: View {
 
 private struct Header: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var keys: Shortcuts
     let capture: (CaptureMode) -> Void
     @ViewState private var showOptions = false
 
@@ -52,13 +53,13 @@ private struct Header: View {
                 Button { capture(.interactive) } label: {
                     Label(model.timer.on ? "Capturer · \(model.timer.seconds) s" : "Capturer", systemImage: model.timer.on ? "timer" : "viewfinder")
                 }
-                    .buttonStyle(BoxButton(filled: true)).help("Zone ou fenêtre (⌃⇧4)")
+                    .buttonStyle(BoxButton(filled: true)).help(keys.hint("Zone ou fenêtre", .captureRegion))
                 Button { capture(.fullScreen) } label: { Label("Plein écran", systemImage: "display") }
-                    .buttonStyle(BoxButton()).help("Écran entier (⌃⇧3)")
+                    .buttonStyle(BoxButton()).help(keys.hint("Écran entier", .captureScreen))
                 Button { showOptions.toggle() } label: { Label("Options", systemImage: "slider.horizontal.3") }
-                    .buttonStyle(BoxButton()).help("Minuteur et reprise de la dernière zone")
+                    .buttonStyle(BoxButton()).help("Minuteur et raccourcis clavier")
                     .popover(isPresented: $showOptions, arrowEdge: .bottom) {
-                        CaptureOptions(model: model) { showOptions = false; capture($0) }
+                        CaptureOptions(model: model, keys: keys) { showOptions = false; capture($0) }
                     }
                 TabButton(title: "Bibliothèque", active: model.tab == .library) { model.endTextEditing(); model.tab = .library }
                     .padding(.leading, 8)
@@ -73,8 +74,8 @@ private struct Header: View {
             }
             Spacer(minLength: 0)
             Group {
-                Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton())
-                Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton())
+                Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image (⌘C)")
+                Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton()).help(keys.hint("Exporter en PNG", .export))
             }
         }
         .padding(.horizontal, 14)
@@ -84,12 +85,27 @@ private struct Header: View {
 
 /// Réglages choisis avant la capture, gardés d'une fois à l'autre.
 struct CaptureOptions: View {
+    enum Page { case capture, shortcuts }
     @ObservedObject var model: AppModel
+    @ObservedObject var keys: Shortcuts
+    @ViewState var page = Page.capture
     let capture: (CaptureMode) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Options de capture").font(.system(size: 14, weight: .bold))
+            Picker("Options", selection: $page) {
+                Text("Capture").tag(Page.capture)
+                Text("Raccourcis").tag(Page.shortcuts)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            if page == .capture { timer } else { ShortcutList(keys: keys) }
+        }
+        .padding(16).frame(width: 320, alignment: .leading)
+        .foregroundStyle(Theme.navy).tint(Theme.deepRed)
+        .onDisappear { keys.stopRecording() }
+    }
+
+    @ViewBuilder private var timer: some View {
             Toggle("Minuteur", isOn: $model.timer.on).toggleStyle(.switch).font(.system(size: 13, weight: .semibold))
             Picker("Durée", selection: $model.timer.seconds) {
                 ForEach(CaptureTimer.choices, id: \.self) { Text("\($0) s").tag($0) }
@@ -104,11 +120,52 @@ struct CaptureOptions: View {
             HStack(spacing: 8) {
                 Button { capture(.interactive) } label: { Label("Capturer", systemImage: "viewfinder") }
                     .buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction)
-                Button("Même zone") { capture(.sameRegion) }.buttonStyle(BoxButton()).help("Reprendre la dernière zone (⌃⇧5)")
+                Button("Même zone") { capture(.sameRegion) }.buttonStyle(BoxButton()).help(keys.hint("Reprendre la dernière zone", .captureAgain))
+            }
+    }
+}
+
+/// Un clic sur une touche, puis la nouvelle combinaison.
+private struct ShortcutList: View {
+    @ObservedObject var keys: Shortcuts
+
+    var body: some View {
+        Text(keys.message ?? (keys.recording == nil ? "Cliquez sur un raccourci pour le changer."
+             : "Appuyez sur la nouvelle combinaison. ⌫ retire le raccourci, Échap annule."))
+            .font(.system(size: 12, weight: keys.message == nil ? .regular : .semibold))
+            .foregroundStyle(keys.message == nil ? Theme.slate : Theme.deepRed)
+            .fixedSize(horizontal: false, vertical: true).frame(height: 32, alignment: .topLeading)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                group("Capturer, depuis n’importe quelle app", Command.captures)
+                group("Outils", Command.tools)
+                group("Éditeur", Command.edits)
+            }
+            .padding(.trailing, 12)
+        }
+        .frame(height: 380)
+        Divider()
+        Button("Rétablir les raccourcis d’origine") { keys.reset() }.buttonStyle(BoxButton()).disabled(keys.isStandard)
+    }
+
+    @ViewBuilder private func group(_ title: String, _ list: [Command]) -> some View {
+        Text(title).font(.system(size: 12, weight: .bold)).padding(.top, 8)
+        ForEach(list, id: \.self) { c in
+            let active = keys.recording == c
+            HStack {
+                Text(c.label).font(.system(size: 13))
+                Spacer()
+                Button { active ? keys.stopRecording() : keys.record(c) } label: {
+                    Text(active ? "Appuyez…" : keys.label(c) ?? "Aucun").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        .foregroundStyle(active ? .white : keys.label(c) == nil ? Theme.slate : Theme.navy)
+                        .frame(width: 92, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(active ? Theme.navy : Theme.canvas))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(active ? .clear : Theme.line))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Raccourci pour \(c.label) : \(keys.label(c) ?? "aucun")")
             }
         }
-        .padding(16).frame(width: 290, alignment: .leading)
-        .foregroundStyle(Theme.navy).tint(Theme.deepRed)
     }
 }
 
@@ -144,12 +201,19 @@ struct BoxButton: ButtonStyle {
 
 private struct EditorView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var keys: Shortcuts
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 ForEach(Tool.allCases) { t in
                     ToolButton(title: t.label, symbol: t.symbol, active: model.tool == t) { model.pick(t) }
+                        .onHover { inside in
+                            if inside { model.hinted = t } else if model.hinted == t { model.hinted = nil }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if model.hinted == t { ToolHint(title: t.label, key: keys.label(.tool(t))).offset(y: 34) }
+                        }
                 }
                 Spacer()
                 ToolButton(title: "Annuler", symbol: "arrow.uturn.backward", active: false) { model.endTextEditing(); model.undo.undo() }
@@ -158,6 +222,7 @@ private struct EditorView: View {
                     .disabled(!model.undo.canRedo)
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
+            .zIndex(1) // les infobulles passent au-dessus de l'image
             Divider()
             HStack(spacing: 0) {
                 Canvas(model: model)
@@ -167,6 +232,25 @@ private struct EditorView: View {
             Divider()
             Tray(model: model)
         }
+    }
+}
+
+/// Petite infobulle sous un outil : son nom et son raccourci.
+private struct ToolHint: View {
+    let title: String, key: String?
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 12, weight: .semibold))
+            if let key {
+                Text(key).font(.system(size: 12, weight: .semibold)).padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(.white.opacity(0.18)))
+            }
+        }
+        .foregroundStyle(.white).fixedSize()
+        .padding(.horizontal, 10).frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.navy))
+        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -207,12 +291,12 @@ private struct Properties: View {
                     if model.selected != nil {
                         section("Élément choisi") {
                             HStack(spacing: 6) {
-                                Button("Dupliquer") { model.duplicateSelection() }.help("⌘D")
+                                Button("Dupliquer") { model.duplicateSelection() }.help(model.shortcuts.hint("Dupliquer", .duplicate))
                                 Button("Supprimer") { model.deleteSelection() }.help("Touche Effacer")
                             }
                             HStack(spacing: 6) {
-                                Button("Devant") { model.reorder(front: true) }.disabled(!model.canReorder(front: true)).help("Mettre devant les autres (⌥⌘↑)")
-                                Button("Derrière") { model.reorder(front: false) }.disabled(!model.canReorder(front: false)).help("Mettre derrière les autres (⌥⌘↓)")
+                                Button("Devant") { model.reorder(front: true) }.disabled(!model.canReorder(front: true)).help(model.shortcuts.hint("Mettre devant les autres", .front))
+                                Button("Derrière") { model.reorder(front: false) }.disabled(!model.canReorder(front: false)).help(model.shortcuts.hint("Mettre derrière les autres", .back))
                             }
                         }
                         .buttonStyle(BoxButton())
@@ -335,8 +419,10 @@ private struct Properties: View {
             if kind == .number {
                 if let a = model.selected, let n = Int(a.text) {
                     Stepper("Numéro : \(n)", value: Binding(get: { n }, set: { model.setNumber($0) }), in: 1...999).font(.system(size: 13))
+                    Text("Double-clic sur la pastille pour taper un numéro. Les suivantes continuent après lui.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Cliquez pour poser le numéro \(Annotation.nextNumber(in: model.state.annotations)).").font(.system(size: 13)).foregroundStyle(Theme.slate)
+                    Text("Cliquez pour poser le numéro \(model.nextNumber).").font(.system(size: 13)).foregroundStyle(Theme.slate)
                 }
             }
             if kind == .arrow || (kind.isShape && !model.style.filled) {
@@ -512,7 +598,7 @@ private struct LibraryView: View {
         if model.captures.isEmpty {
             VStack(spacing: 12) {
                 Text("Aucune capture pour l’instant").font(.system(size: 20, weight: .bold))
-                Text("Votre première capture apparaîtra ici. Raccourcis : ⌃⇧4 pour une zone ou une fenêtre, ⌃⇧3 pour l’écran entier.")
+                Text("Votre première capture apparaîtra ici. Les raccourcis se règlent dans Options.")
                     .foregroundStyle(Theme.slate).multilineTextAlignment(.center).frame(maxWidth: 420)
                 Button { capture(.interactive) } label: { Label("Faire une capture", systemImage: "viewfinder") }.buttonStyle(BoxButton(filled: true))
             }

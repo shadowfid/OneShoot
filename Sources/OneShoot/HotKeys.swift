@@ -4,6 +4,7 @@ import Foundation
 /// Raccourcis clavier globaux. L'API Carbon n'exige aucune autorisation d'accessibilité.
 enum HotKeys {
     private static var handlers: [UInt32: () -> Void] = [:]
+    private static var refs: [EventHotKeyRef] = []
     private static var installed = false
 
     /// Renvoie `false` si une autre app a déjà pris le raccourci.
@@ -12,8 +13,15 @@ enum HotKeys {
         handlers[id] = handler
         var ref: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: OSType(0x4F53_4854), id: id) // « OSHT »
-        return RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), hotKeyID,
-                                   GetApplicationEventTarget(), 0, &ref) == noErr
+        guard RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), hotKeyID, GetApplicationEventTarget(), 0, &ref) == noErr,
+              let ref else { return false }
+        refs.append(ref)
+        return true
+    }
+
+    static func unregisterAll() {
+        refs.forEach { UnregisterEventHotKey($0) }
+        refs = []; handlers = [:]
     }
 
     private static func install() {

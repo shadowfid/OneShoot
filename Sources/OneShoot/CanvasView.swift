@@ -80,7 +80,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         }
         Renderer.draw(image: image, size: model.fullRect.size, annotations: shown, in: ctx)
         // Pendant la saisie, le champ transparent est posé sur la bulle dessinée sans son texte.
-        if let a = written, a.kind == .callout { Renderer.drawCallout(a, ctx) }
+        if let a = written {
+            if a.kind == .callout { Renderer.drawCallout(a, ctx) }
+            if a.kind == .number { Renderer.drawBadge(a, ctx) }
+        }
 
         if model.tool == .crop, let c = model.pendingCrop {
             ctx.setFillColor(CGColor(gray: 0, alpha: 0.5))
@@ -178,7 +181,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .select:
             let a = hit(p)
             model.selection = a?.id
-            if let a, a.kind.isWritten, e.clickCount == 2 { beginTextEditing(a) } else if let a { drag = .move(a, from: p) }
+            if let a, a.kind.isWritten || a.kind == .number, e.clickCount == 2 { beginTextEditing(a) } else if let a { drag = .move(a, from: p) }
         case .text:
             if let a = hit(p), a.kind == .text { beginTextEditing(a); return }
             model.selection = nil
@@ -191,12 +194,16 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 return
             }
             model.selection = nil
-            drag = .callout(fresh(.callout, at: clamp(p), text: "Texte"))
+            drag = .callout(freshCallout(at: clamp(p)))
         case .number:
             // Sur une pastille existante, on la déplace ; ailleurs, on pose la suivante.
-            if let a = hit(p), a.kind == .number { model.selection = a.id; drag = .move(a, from: p); return }
+            if let a = hit(p), a.kind == .number {
+                model.selection = a.id
+                if e.clickCount == 2 { beginTextEditing(a) } else { drag = .move(a, from: p) }
+                return
+            }
             model.selection = nil
-            drag = .place(fresh(.number, at: clamp(p), text: String(Annotation.nextNumber(in: model.state.annotations))))
+            drag = .place(fresh(.number, at: clamp(p), text: String(model.nextNumber)))
             needsDisplay = true
         default:
             guard let kind = model.toolKind else { return }
@@ -210,6 +217,16 @@ final class CanvasView: NSView, NSTextViewDelegate {
     /// Nouvelle annotation, avec les derniers réglages de son outil.
     private func fresh(_ kind: AnnotationKind, at p: CGPoint, text: String = "") -> Annotation {
         model.style(for: kind).applied(to: Annotation(kind: kind, start: p, end: p, text: text))
+    }
+
+    /// Nouvelle bulle, assez grande pour écrire tout de suite, quel que soit le zoom de la capture.
+    private func freshCallout(at p: CGPoint) -> Annotation {
+        var a = fresh(.callout, at: p, text: "Texte")
+        if !model.sizeChosen.contains(.callout) { a.fontSize = max(a.fontSize, min(48, (16 / mag).rounded())) }
+        let pad = CGSize(width: a.padding.width * 2, height: a.padding.height * 2)
+        a.textWidth = max(a.fontSize * 3, min(max(a.fontSize * 14, 224 / mag), visible.width / 2 - pad.width))
+        a.textHeight = max(a.fontSize * 1.3, min(max(a.fontSize * 5, 80 / mag), visible.height / 3 - pad.height))
+        return a
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -292,6 +309,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private func add(_ a: Annotation) {
         model.state.annotations.append(a)
         model.selection = a.id
+        if a.kind == .number { model.lastNumber = a.id }
         model.commit(model.tool.label)
     }
 
@@ -332,11 +350,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         tv.textColor = a.ink.nsColor
         tv.insertionPointColor = a.ink.nsColor
         tv.backgroundColor = a.paper.nsColor
-        tv.drawsBackground = a.kind != .callout
-        tv.textContainerInset = NSSize(width: a.padding.width, height: a.padding.height)
+        tv.drawsBackground = a.kind == .text
+        tv.alignment = a.kind == .text ? .natural : .center
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = false
-        tv.textContainer?.size = NSSize(width: min(10_000, a.textLimit), height: 10_000)
         tv.string = a.text
         addSubview(tv)
         editor = tv
@@ -356,15 +373,31 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private func sizeEditor() {
         guard let tv = editor, let a = written else { return }
         let f = a.frame
-        tv.textContainer?.size = NSSize(width: min(10_000, a.textLimit), height: 10_000)
+        if a.kind == .number { // champ posé exactement sur la pastille
+            tv.textContainer?.size = NSSize(width: f.width, height: 10_000)
+            tv.textContainerInset = NSSize(width: 0, height: max(0, (f.height - a.attributedText.size().height) / 2))
+            tv.frame = f.offsetBy(dx: -visible.minX, dy: -visible.minY)
+            return
+        }
+        // Une bulle sans largeur réglée suit son texte ; deux points de marge évitent un retour à la ligne de trop.
+        let w = a.kind == .callout && a.textWidth == nil ? min(a.textLimit, a.textSize.width + 2) : min(10_000, a.textLimit)
+        tv.textContainer?.size = NSSize(width: w, height: 10_000)
+        tv.textContainerInset = NSSize(width: a.padding.width, height: a.textTop)
         tv.frame = CGRect(x: f.minX - visible.minX, y: f.minY - visible.minY, width: max(f.width + 4, 40), height: f.height)
     }
 
     func textDidChange(_ n: Notification) { sizeEditor(); needsDisplay = true }
     func undoManager(for view: NSTextView) -> UndoManager? { textUndo }
 
+    /// Une pastille ne prend que des chiffres, trois au plus.
+    func textView(_ tv: NSTextView, shouldChangeTextIn r: NSRange, replacementString s: String?) -> Bool {
+        guard editing?.kind == .number, let s else { return true }
+        return s.allSatisfy { ("0"..."9").contains($0) } && (tv.string as NSString).length - r.length + s.count <= 3
+    }
+
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
-        guard sel == #selector(cancelOperation(_:)) else { return false }
+        // Entrée valide un numéro ; dans un texte, elle passe à la ligne.
+        guard sel == #selector(cancelOperation(_:)) || (editing?.kind == .number && sel == #selector(insertNewline(_:))) else { return false }
         endTextEditing()
         return true
     }
@@ -373,7 +406,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
         guard var a = editing, let tv = editor else { return }
         // D'abord oublier la saisie : retirer la vue peut rappeler cette méthode.
         editing = nil; editor = nil
+        let old = a.text
         a.text = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if a.kind == .number { // vide ou zéro : on garde l'ancien numéro
+            a.text = Int(a.text).flatMap { $0 > 0 ? String($0) : nil } ?? old
+            if a.text != old { model.lastNumber = a.id }
+        }
         if !placedByHand { a = a.settled(in: visible) }
         tv.delegate = nil
         tv.removeFromSuperview()
@@ -423,6 +461,19 @@ final class CanvasScrollView: NSScrollView {
     }
 
     required init?(coder: NSCoder) { fatalError("non utilisé") }
+
+    /// ⌃ ou ⌘ avec la molette : zoome sur ce qui est sous le pointeur. Molette seule : fait défiler.
+    override func scrollWheel(with e: NSEvent) {
+        guard !e.modifierFlags.isDisjoint(with: [.control, .command]) else { super.scrollWheel(with: e); return }
+        // Tourner la molette vers l'avant agrandit, quel que soit le sens de défilement réglé dans macOS.
+        let d = e.isDirectionInvertedFromDevice ? -e.scrollingDeltaY : e.scrollingDeltaY
+        guard d != 0 else { return }
+        let factor = e.hasPreciseScrollingDeltas ? exp(max(-40, min(40, d)) * 0.01) : pow(1.12, max(-3, min(3, d)))
+        autoFit = false
+        setMagnification(max(minMagnification, min(maxMagnification, magnification * factor)),
+                         centeredAt: contentView.convert(e.locationInWindow, from: nil))
+        documentView?.needsDisplay = true
+    }
 
     @objc private func userZoomed() { autoFit = false }
 

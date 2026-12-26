@@ -1,5 +1,5 @@
 import AppKit
-import Carbon.HIToolbox
+import Combine
 import OneShootCore
 import SwiftUI
 
@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var window: NSWindow!
     private var statusItem: NSStatusItem!
     private var capturing = false
+    private var changes: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         _ = ScreenCapture.launched
@@ -24,11 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         buildMenu()
         buildWindow()
         buildStatusItem()
-        let mods = controlKey | shiftKey
-        let ok4 = HotKeys.register(id: 1, keyCode: kVK_ANSI_4, modifiers: mods) { [weak self] in self?.capture(.interactive) }
-        let ok3 = HotKeys.register(id: 2, keyCode: kVK_ANSI_3, modifiers: mods) { [weak self] in self?.capture(.fullScreen) }
-        let ok5 = HotKeys.register(id: 3, keyCode: kVK_ANSI_5, modifiers: mods) { [weak self] in self?.capture(.sameRegion) }
-        if !ok3 || !ok4 || !ok5 { model.error = "Un raccourci de capture (⌃⇧3, ⌃⇧4 ou ⌃⇧5) est déjà pris par une autre app. Les boutons fonctionnent quand même." }
+        listenToShortcuts()
         window.makeKeyAndOrderFront(nil) // sans forcer le premier plan : `open -g` reste discret
     }
 
@@ -58,15 +55,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShoot")
+        fillStatusMenu()
+    }
+
+    private func fillStatusMenu() {
         let m = NSMenu()
-        m.addItem(item("Zone ou fenêtre  (⌃⇧4)", #selector(captureInteractive)))
-        m.addItem(item("Plein écran  (⌃⇧3)", #selector(captureFullScreen)))
-        m.addItem(item("Même zone  (⌃⇧5)", #selector(captureSameRegion)))
-        m.addItem(item("Minuteur", #selector(toggleTimer)))
+        captureItems().forEach(m.addItem)
         m.addItem(.separator())
         m.addItem(item("Ouvrir OneShoot", #selector(showWindow)))
         m.addItem(NSMenuItem(title: "Quitter OneShoot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
         statusItem.menu = m
+    }
+
+    /// Le raccourci global est écrit dans le titre : macOS l'intercepte avant les menus.
+    private func captureItems() -> [NSMenuItem] {
+        let k = model.shortcuts
+        func title(_ c: Command) -> String { k.label(c).map { "\(c.label)  (\($0))" } ?? c.label }
+        return [item(title(.captureRegion), #selector(captureInteractive)), item(title(.captureScreen), #selector(captureFullScreen)),
+                item(title(.captureAgain), #selector(captureSameRegion)), item("Minuteur", #selector(toggleTimer))]
+    }
+
+    // MARK: Raccourcis
+
+    private func listenToShortcuts() {
+        let keys = model.shortcuts
+        keys.declare = { [weak self] wanted in
+            HotKeys.unregisterAll()
+            let modes: [(Command, CaptureMode)] = [(.captureRegion, .interactive), (.captureScreen, .fullScreen), (.captureAgain, .sameRegion)]
+            var refused = Set<Command>()
+            for (i, (command, mode)) in modes.enumerated() {
+                guard let s = wanted[command] else { continue }
+                if !HotKeys.register(id: UInt32(i + 1), keyCode: s.key, modifiers: s.carbonModifiers, handler: { self?.capture(mode) }) { refused.insert(command) }
+            }
+            return refused
+        }
+        let refused = Command.captures.filter(keys.declareGlobals().contains).compactMap(keys.label)
+        if !refused.isEmpty {
+            model.error = "Raccourci déjà pris par une autre app : \(refused.joined(separator: ", ")). Vous pouvez en choisir un autre dans Options > Raccourcis."
+        }
+        changes = keys.$map.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.buildMenu()
+            self?.fillStatusMenu()
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            MainActor.assumeIsolated { self?.handles(e) == true } ? nil : e
+        }
+    }
+
+    private func handles(_ e: NSEvent) -> Bool {
+        let keys = model.shortcuts, s = Shortcut(e)
+        if keys.recording != nil { keys.receive(s); return true }
+        guard NSApp.modalWindow == nil, window.attachedSheet == nil, window.isKeyWindow else { return false }
+        // Pendant la saisie, une touche avec ⌥ écrit un caractère.
+        if window.firstResponder is NSText, s.modifiers.isDisjoint(with: [.command, .control]), !s.isFunctionKey { return false }
+        return keys.command(for: s).map(model.perform) ?? false
     }
 
     // MARK: Capture
@@ -180,7 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             holder.submenu = m
             bar.addItem(holder)
         }
-        func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt32(key))!) }
+        func set(_ c: Command, _ s: Selector) -> NSMenuItem {
+            let k = model.shortcuts.map[c]
+            return item(c.label, s, k?.menuKey ?? "", k?.modifiers ?? [])
+        }
         // Sans cible : ces actions vont à l'élément actif (champ de texte, fenêtre).
         func free(_ t: String, _ s: Selector, _ k: String, _ m: NSEvent.ModifierFlags = .command) -> NSMenuItem {
             let i = NSMenuItem(title: t, action: s, keyEquivalent: k)
@@ -190,19 +235,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu("OneShoot", [free("À propos de OneShoot", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), .separator(),
                           free("Masquer OneShoot", #selector(NSApplication.hide(_:)), "h"),
                           free("Quitter OneShoot", #selector(NSApplication.terminate(_:)), "q")])
-        menu("Capture", [item("Zone ou fenêtre  (⌃⇧4)", #selector(captureInteractive)),
-                         item("Plein écran  (⌃⇧3)", #selector(captureFullScreen)),
-                         item("Même zone  (⌃⇧5)", #selector(captureSameRegion)), item("Minuteur", #selector(toggleTimer)), .separator(),
-                         item("Exporter…", #selector(exportCurrent), "e"),
+        menu("Capture", captureItems() + [.separator(),
+                         set(.export, #selector(exportCurrent)),
                          item("Mettre la capture à la corbeille", #selector(trashCurrent), "\u{8}"), .separator(),
                          free("Fermer la fenêtre", #selector(NSWindow.performClose(_:)), "w")])
         menu("Édition", [free("Annuler", Selector(("undo:")), "z"), free("Rétablir", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                          free("Couper", #selector(NSText.cut(_:)), "x"), free("Copier", #selector(NSText.copy(_:)), "c"),
                          free("Coller", #selector(NSText.paste(_:)), "v"), free("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), .separator(),
-                         item("Dupliquer l’élément", #selector(duplicateItem), "d"),
-                         item("Mettre devant", #selector(bringToFront), arrow(NSUpArrowFunctionKey), [.command, .option]),
-                         item("Mettre derrière", #selector(sendToBack), arrow(NSDownArrowFunctionKey), [.command, .option])])
-        menu("Présentation", [item("Ajuster à la fenêtre", #selector(zoomFit), "0"), item("Taille réelle", #selector(zoomActual), "1"),
+                         set(.duplicate, #selector(duplicateItem)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack))])
+        menu("Outils", Tool.allCases.enumerated().map { i, t in
+            let m = set(.tool(t), #selector(pickTool(_:)))
+            m.tag = i
+            return m
+        })
+        menu("Présentation", [set(.fit, #selector(zoomFit)), set(.actual, #selector(zoomActual)),
                               item("Agrandir", #selector(zoomIn), "+"), item("Réduire", #selector(zoomOut), "-")])
         let windows = NSMenuItem(title: "Fenêtre", action: nil, keyEquivalent: "")
         let wm = NSMenu(title: "Fenêtre")
@@ -217,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func copy(_ sender: Any?) { model.copy() }
     @objc private func exportCurrent() { model.export() }
     @objc private func trashCurrent() { if let id = model.current { model.delete(id) } }
+    @objc private func pickTool(_ i: NSMenuItem) { model.pick(Tool.allCases[i.tag]) }
     @objc private func duplicateItem() { model.duplicateSelection() }
     @objc private func bringToFront() { model.reorder(front: true) }
     @objc private func sendToBack() { model.reorder(front: false) }
@@ -231,6 +278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(duplicateItem): return model.tab == .editor && model.selected != nil
         case #selector(bringToFront): return model.tab == .editor && model.canReorder(front: true)
         case #selector(sendToBack): return model.tab == .editor && model.canReorder(front: false)
+        case #selector(pickTool(_:)):
+            i.state = model.tab == .editor && model.tool == Tool.allCases[i.tag] ? .on : .off
+            return model.current != nil && model.tab == .editor
         case #selector(captureSameRegion): return LastRegion.load() != nil
         case #selector(toggleTimer):
             i.title = "Minuteur (\(model.timer.seconds) s)"

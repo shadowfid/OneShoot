@@ -107,7 +107,17 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     }
     public var font: NSFont { .systemFont(ofSize: fontSize, weight: .semibold) }
     public var attributedText: NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink.nsColor])
+        let p = NSMutableParagraphStyle()
+        p.alignment = kind == .callout ? .center : .natural
+        return NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink.nsColor, .paragraphStyle: p])
+    }
+    private var writtenHeight: CGFloat {
+        ceil(attributedText.boundingRect(with: CGSize(width: textLimit, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
+    }
+    /// Du haut du cadre au texte. Dans une bulle plus haute que son texte, il est centré.
+    public var textTop: CGFloat {
+        guard kind == .callout, let h = textHeight else { return padding.height }
+        return padding.height + max(0, floor((h - writtenHeight) / 2))
     }
 
     /// Rectangle englobant de l'annotation.

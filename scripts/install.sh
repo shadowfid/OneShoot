@@ -20,16 +20,30 @@ if [[ -e "$APP" && "$(defaults read "$APP/Contents/Info" CFBundleIdentifier 2>/d
 fi
 
 scripts/make-certificate.sh
-# Compilée d'abord : si la compilation échoue, l'app ouverte n'est pas touchée.
-swift build -c release --product OneShoot
+# Fabriquée à part : l'app ouverte n'est pas touchée, et rien ne change si la fabrication échoue.
+STAGE="$PWD/.build/install"
+ONESHOOT_OUT="$STAGE" scripts/build-app.sh
 
-# Fermée avant d'être remplacée, sinon macOS ne la reconnaît plus et redemande l'autorisation.
-if [[ -z "${ONESHOOT_DEST:-}" ]] && pkill -x OneShoot; then
-  for i in {1..50}; do pgrep -qx OneShoot || break; sleep 0.1; done
-  if pgrep -qx OneShoot; then echo "OneShoot ne se ferme pas. Quittez-la (⌘Q), puis relancez cette commande."; exit 1; fi
-fi
-scripts/build-app.sh
+# Fermée juste avant d'être remplacée, sinon macOS ne la reconnaît plus et redemande l'autorisation.
+# Répété, car macOS ou l'utilisateur peut l'avoir rouverte entre-temps.
+quit_app() {
+  [[ -z "${ONESHOOT_DEST:-}" ]] || return 0
+  for i in {1..50}; do
+    pkill -x OneShoot || return 0
+    sleep 0.2
+  done
+  echo "OneShoot ne se ferme pas. Quittez-la (⌘Q), puis relancez cette commande."
+  exit 1
+}
+
+quit_app
 rm -rf "$APP"
-ditto dist/OneShoot.app "$APP"
+ditto "$STAGE/OneShoot.app" "$APP"
+rm -rf "$STAGE"
 echo "OneShoot est installée : $APP"
-[[ -n "${ONESHOOT_DEST:-}" ]] || open "$APP"
+if [[ -z "${ONESHOOT_DEST:-}" ]]; then
+  # Une seule copie par Mac : deux apps du même nom se confondent à l'ouverture.
+  quit_app
+  rm -rf dist/OneShoot.app
+  open "$APP"
+fi

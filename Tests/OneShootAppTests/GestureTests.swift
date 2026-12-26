@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import OneShootCore
 import SwiftUI
 import Testing
@@ -203,6 +204,142 @@ struct GestureTests {
         e.step { e.driver.drag(CGPoint(x: 10, y: 10), CGPoint(x: 90, y: 60)) }
         let blur = try #require(e.model.state.annotations.last)
         #expect(blur.blur == .soft && blur.outside && e.model.store.load().first?.state == e.model.state)
+    }
+
+    private func press(_ key: Int, _ mods: NSEvent.ModifierFlags) -> Shortcut { Shortcut(key, mods) }
+    private func freshDefaults() throws -> (UserDefaults, () -> Void) {
+        let name = "oneshoot-\(UUID().uuidString)"
+        let d = try #require(UserDefaults(suiteName: name))
+        return (d, { d.removePersistentDomain(forName: name) })
+    }
+
+    @Test func editedNumberSetsTheNextOnes() throws {
+        let e = try Editor()
+        e.model.pick(.number)
+        let p = CGPoint(x: 50, y: 60)
+        e.step { e.driver.click(p) }
+        func retype(_ s: String) throws {
+            e.driver.click(p, clicks: 2)
+            let tv = try field(e)
+            #expect(e.model.state.annotations.count >= 1 && tv.delegate?.textView?(tv, shouldChangeTextIn: NSRange(location: 0, length: 1), replacementString: "a") == false)
+            tv.selectAll(nil)
+            tv.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+            e.step { e.model.endTextEditing() }
+        }
+        try retype("3")
+        for x in [120, 190] { e.step { e.driver.click(CGPoint(x: x, y: 60)) } }
+        #expect(e.model.state.annotations.map(\.text) == ["3", "4", "5"])
+        // Repartir d'un numéro plus petit marche aussi, et un numéro vide ne change rien.
+        try retype("1")
+        e.step { e.driver.click(CGPoint(x: 260, y: 60)) }
+        #expect(e.model.state.annotations.map(\.text) == ["1", "4", "5", "2"])
+        try retype("")
+        #expect(e.model.state.annotations.first?.text == "1" && e.model.nextNumber == 3)
+        e.model.undo.undo()
+        #expect(e.model.state.annotations.count >= 3)
+        #expect(e.model.store.load().first?.state == e.model.state)
+    }
+
+    @Test func toolsAnswerToCommandDigits() throws {
+        let e = try Editor()
+        let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+        for (i, key) in keys.enumerated() {
+            let c = try #require(Command.allCases.first { $0.standard == press(key, .command) })
+            #expect(c == .tool(Tool.allCases[i]) && c.standard.label == "⌘\(i + 1)")
+            #expect(e.model.perform(c) && e.model.tool == Tool.allCases[i])
+        }
+        // Deux actions n'ont jamais le même raccourci d'origine.
+        #expect(Set(Command.allCases.map(\.standard)).count == Command.allCases.count)
+        // Changer d'outil termine la saisie sans perdre le texte.
+        e.model.pick(.text)
+        e.driver.click(CGPoint(x: 60, y: 60))
+        try field(e).insertText("Gardé", replacementRange: NSRange(location: NSNotFound, length: 0))
+        e.step { _ = e.model.perform(.tool(.arrow)) }
+        #expect(e.model.state.annotations.first?.text == "Gardé" && e.model.tool == .arrow)
+        e.model.tab = .library
+        #expect(!e.model.perform(.tool(.text)) && e.model.tool == .arrow)
+    }
+
+    @Test func shortcutsCanBeChanged() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let k = Shortcuts(defaults: d)
+        k.record(.tool(.arrow))
+        k.receive(press(kVK_ANSI_3, []))              // sans modificateur
+        #expect(k.recording != nil && k.message != nil)
+        k.receive(press(kVK_ANSI_C, .command))        // réservé
+        #expect(k.recording != nil && k.label(.tool(.arrow)) == "⌘3")
+        k.receive(press(kVK_ANSI_4, .command))        // déjà pris par l'outil Texte
+        #expect(k.message?.contains("Texte") == true)
+        k.receive(press(kVK_ANSI_3, [.option, .numericPad]))
+        #expect(k.recording == nil && k.message == nil && k.label(.tool(.arrow)) == "⌥3")
+        k.record(.duplicate); k.receive(press(kVK_Delete, []))
+        k.record(.export); k.receive(press(kVK_Escape, []))
+        let again = Shortcuts(defaults: d)
+        #expect(again.label(.tool(.arrow)) == "⌥3" && again.label(.duplicate) == nil && again.label(.export) == "⌘E")
+        #expect(again.command(for: press(kVK_ANSI_3, .option)) == .tool(.arrow) && again.command(for: press(kVK_ANSI_3, .command)) == nil)
+        again.reset()
+        #expect(Shortcuts(defaults: d).isStandard)
+    }
+
+    @Test func refusedCaptureShortcutKeepsTheOldOne() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let k = Shortcuts(defaults: d)
+        let taken = press(kVK_F13, [.control, .option])
+        var declared: [Command: Shortcut] = [:]
+        k.declare = { declared = $0; return Set($0.filter { $0.value == taken }.keys) }
+        k.record(.captureScreen)
+        #expect(declared.isEmpty) // aucune capture ne part pendant le réglage
+        k.receive(taken)
+        #expect(k.label(.captureScreen) == "⌃⇧3" && k.message != nil)
+        k.stopRecording()
+        #expect(declared.count == 3)
+        k.record(.captureScreen); k.receive(press(kVK_F14, [.control, .option]))
+        #expect(declared[.captureScreen]?.label == "⌃⌥F14")
+    }
+
+    @Test func controlWheelZoomsUnderThePointer() throws {
+        let e = try Editor()
+        let canvas = CanvasView(model: e.model)
+        let scroll = CanvasScrollView(canvas: canvas)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        canvas.refresh(); scroll.documentChanged(); scroll.layoutSubtreeIfNeeded()
+        let before = scroll.magnification
+        func wheel(_ lines: Int32, _ flags: CGEventFlags) throws {
+            let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0))
+            cg.flags = flags
+            scroll.scrollWheel(with: try #require(NSEvent(cgEvent: cg)))
+        }
+        try wheel(2, .maskControl)
+        let zoomed = scroll.magnification
+        #expect(zoomed != before)
+        try wheel(-2, .maskControl)
+        #expect(abs(scroll.magnification - before) < 0.001)
+        try wheel(2, [])
+        #expect(abs(scroll.magnification - before) < 0.001) // molette seule : pas de zoom
+        for _ in 0..<60 { try wheel(3, .maskCommand); try wheel(3, .maskCommand) }
+        #expect(scroll.magnification <= scroll.maxMagnification && scroll.magnification >= scroll.minMagnification)
+    }
+
+    @Test func newCalloutIsLargeEnoughToWriteIn() throws {
+        let e = try Editor()
+        e.model.pick(.callout)
+        e.driver.drag(CGPoint(x: 60, y: 280), CGPoint(x: 200, y: 100))
+        let tv = try field(e)
+        tv.insertText("Ici", replacementRange: NSRange(location: NSNotFound, length: 0))
+        e.step { e.model.endTextEditing() }
+        let a = try #require(e.model.state.annotations.first)
+        #expect(a.frame.width >= 195 && a.frame.height >= 90 && a.frame.width <= 201)
+        // Le texte est centré en hauteur, et le reste quand on l'écrit de nouveau.
+        #expect(a.textTop > a.padding.height)
+        e.driver.click(a.start, clicks: 2)
+        #expect(try field(e).textContainerInset.height == a.textTop)
+        e.step { e.model.endTextEditing() }
+        // Une taille de texte choisie à la main est respectée.
+        e.model.selection = nil
+        var s = e.model.style; s.fontSize = 24; e.model.setStyle(s)
+        #expect(e.model.sizeChosen == [.callout])
     }
 
     @Test func calloutGrowsWithTheMouse() throws {
@@ -567,7 +704,10 @@ struct SelectionTests {
         let size = CGSize(width: 1240, height: 820)
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
-        try await shoot("options", CaptureOptions(model: model) { _ in }.background(Color.white), CGSize(width: 290, height: 270))
+        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 290))
+        model.shortcuts.record(.tool(.text))
+        try await shoot("raccourcis", CaptureOptions(model: model, keys: model.shortcuts, page: .shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 540))
+        model.shortcuts.stopRecording()
         for rec in model.captures {
             model.open(rec.id)
             model.pick(rec.title == "Zone" ? .callout : .pixelate)
@@ -582,6 +722,7 @@ struct SelectionTests {
                 model.saveStyle()
             }
             if rec.title != "Plein écran" { model.selection = model.state.annotations.last?.id }
+            model.hinted = rec.title == "Plein écran" ? .select : .arrow
             try await shoot("editeur-\(rec.title)", RootView(model: model) { _ in }, rec.title == "Plein écran" ? CGSize(width: 990, height: 600) : size)
         }
     }

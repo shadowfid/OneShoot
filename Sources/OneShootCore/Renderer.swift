@@ -72,9 +72,7 @@ public enum Renderer {
 
         case .number:
             let f = a.frame, s = a.attributedText.size()
-            ctx.setFillColor(a.color.cgColor())
-            ctx.addPath(CGPath(roundedRect: f, cornerWidth: f.height / 2, cornerHeight: f.height / 2, transform: nil))
-            ctx.fillPath()
+            drawBadge(a, ctx)
             drawText(a, at: CGPoint(x: f.midX - s.width / 2, y: f.midY - s.height / 2), ctx)
 
         case .highlight:
@@ -107,7 +105,7 @@ public enum Renderer {
                 ctx.addPath(CGPath(roundedRect: f, cornerWidth: 5, cornerHeight: 5, transform: nil))
                 ctx.fillPath()
             }
-            drawText(a, at: CGPoint(x: f.minX + a.padding.width, y: f.minY + a.padding.height), ctx)
+            drawText(a, at: CGPoint(x: f.minX + a.padding.width, y: f.minY + a.textTop), ctx)
 
         case .pixelate:
             break
@@ -123,6 +121,14 @@ public enum Renderer {
     }
 
     // MARK: Bulles
+
+    /// Pastille sans son numéro : l'éditeur s'en sert pendant la saisie.
+    public static func drawBadge(_ a: Annotation, _ ctx: CGContext) {
+        let f = a.frame
+        ctx.setFillColor(a.color.cgColor())
+        ctx.addPath(CGPath(roundedRect: f, cornerWidth: f.height / 2, cornerHeight: f.height / 2, transform: nil))
+        ctx.fillPath()
+    }
 
     /// Le corps et la pointe, sans le texte : l'éditeur s'en sert pendant la saisie.
     public static func drawCallout(_ a: Annotation, _ ctx: CGContext) {

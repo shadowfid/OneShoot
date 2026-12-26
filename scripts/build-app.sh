@@ -1,13 +1,15 @@
 #!/bin/zsh
-# Compile OneShoot et assemble dist/OneShoot.app .
+# Compile OneShoot et assemble dist/OneShoot.app (ou OneShoot.app dans le dossier ONESHOOT_OUT).
 set -euo pipefail
 cd "${0:A:h}/.."
 
 swift build -c release --product OneShoot
 BIN="$(swift build -c release --show-bin-path)/OneShoot"
-FINAL="dist/OneShoot.app"
+OUT="${ONESHOOT_OUT:-dist}"
+mkdir -p "$OUT"
+FINAL="${OUT:A}/OneShoot.app"
 # Assemblée à part, puis mise en place d'un coup.
-APP="dist/.nouvelle/OneShoot.app"
+APP="${OUT:A}/.nouvelle/OneShoot.app"
 
 rm -rf "${APP:h}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -27,11 +29,11 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 IDENTITY="$(security find-identity -p codesigning | awk '/"OneShoot Signature locale"/ { print $2; exit }')"
 codesign --force --sign "${IDENTITY:--}" "$APP"
 # Remplacer une app ouverte la prive de l'autorisation d'enregistrer l'écran : macOS ne la reconnaît plus.
-if pgrep -qf "^$PWD/$FINAL/"; then
+if pgrep -qf "^$FINAL/"; then
   echo "OneShoot est ouverte depuis ce dossier. Quittez-la (⌘Q), puis relancez cette commande." >&2
   exit 1
 fi
 rm -rf "$FINAL"
 mv "$APP" "$FINAL"
 rmdir "${APP:h}"
-echo "OK : $PWD/$FINAL"
+echo "OK : $FINAL"

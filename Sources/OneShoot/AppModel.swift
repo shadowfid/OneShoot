@@ -90,6 +90,9 @@ final class AppModel: ObservableObject {
     @Published var needsPermission = false
     @Published var needsRelaunch = false
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
+    let shortcuts: Shortcuts
+    /// Outil survolé dans la barre : son infobulle s'affiche.
+    @Published var hinted: Tool?
     private let defaults: UserDefaults
     /// Styles enregistrés par l'utilisateur, rangés par outil.
     @Published private(set) var myStyles: [String: [Style]] { didSet { defaults.set(try? JSONEncoder().encode(myStyles), forKey: Self.stylesKey) } }
@@ -105,6 +108,7 @@ final class AppModel: ObservableObject {
     init(store: CaptureStore, defaults: UserDefaults = .standard) {
         self.store = store
         self.defaults = defaults
+        shortcuts = Shortcuts(defaults: defaults)
         timer = CaptureTimer.saved(defaults)
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
@@ -136,6 +140,7 @@ final class AppModel: ObservableObject {
         }
         undo.removeAllActions()
         selection = nil
+        lastNumber = nil
         pendingCrop = nil
         current = id
         committed = rec.state
@@ -198,6 +203,23 @@ final class AppModel: ObservableObject {
         pendingCrop = t == .crop ? (state.crop ?? fullRect) : nil
     }
 
+    /// Lance l'action d'un raccourci. `false` si elle n'a pas de sens ici : la touche garde alors son effet habituel.
+    func perform(_ c: Command) -> Bool {
+        let editing = tab == .editor && current != nil
+        switch c {
+        case .captureRegion, .captureScreen, .captureAgain: return false
+        case .export: guard current != nil else { return false }; export()
+        case _ where !editing: return false
+        case .tool(let t): pick(t)
+        case .duplicate: duplicateSelection()
+        case .front: reorder(front: true)
+        case .back: reorder(front: false)
+        case .fit: zoom(.fit)
+        case .actual: zoom(.actual)
+        }
+        return true
+    }
+
     func applyCrop() {
         guard let c = pendingCrop?.intersection(fullRect), c.width >= 4, c.height >= 4 else { return }
         state.crop = c == fullRect ? nil : c
@@ -216,7 +238,8 @@ final class AppModel: ObservableObject {
     func duplicateSelection() {
         endTextEditing()
         guard let a = selected else { return }
-        let copy = a.duplicated(in: state.annotations)
+        var copy = a.duplicated(in: state.annotations)
+        if a.kind == .number { copy.text = String(nextNumber); lastNumber = copy.id }
         state.annotations.append(copy)
         selection = copy.id
         commit("Dupliquer")
@@ -264,8 +287,19 @@ final class AppModel: ObservableObject {
         guard var a = selected, a.kind == .number, n > 0 else { return }
         a.text = String(n)
         update(a)
+        lastNumber = a.id
         commit("Changer le numéro")
     }
+
+    /// Dernière pastille posée ou renumérotée : la suivante continue après elle.
+    var lastNumber: UUID?
+    var nextNumber: Int {
+        state.annotations.first { $0.id == lastNumber && $0.kind == .number }.flatMap { Int($0.text) }.map { min(999, $0 + 1) }
+            ?? Annotation.nextNumber(in: state.annotations)
+    }
+
+    /// Outils dont l'utilisateur a réglé la taille du texte : elle ne suit plus le zoom.
+    private(set) var sizeChosen: Set<AnnotationKind> = []
 
     func style(for kind: AnnotationKind) -> Style { styles[kind.styleKey] ?? Style() }
 
@@ -278,6 +312,7 @@ final class AppModel: ObservableObject {
     func setStyle(_ s: Style, final: Bool = true) {
         endTextEditing()
         guard let kind = styledKind else { return }
+        if s.fontSize != style.fontSize { sizeChosen.insert(kind) }
         styles[kind.styleKey] = s
         if let a = selected {
             update(s.applied(to: a))
