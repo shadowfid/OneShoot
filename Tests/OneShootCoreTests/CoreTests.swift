@@ -1,3 +1,4 @@
+import ImageIO
 import CoreGraphics
 import Foundation
 import Testing
@@ -208,4 +209,18 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
     #expect(a.moved(dx: 5, dy: 0).frame.minX == 15)
     let back = try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(a))
     #expect(back == a)
+}
+
+@Test(arguments: ExportFormat.allCases, [false, true]) func exportsEveryFormat(format: ExportFormat, reduced: Bool) throws {
+    let data = try #require(Renderer.exportData(image(400, 200), scale: 2, format: format, reduced: reduced))
+    if format == .pdf {
+        let provider = try #require(CGDataProvider(data: data as CFData))
+        let doc = try #require(CGPDFDocument(provider))
+        #expect(doc.numberOfPages == 1 && doc.page(at: 1)?.getBoxRect(.mediaBox).size == CGSize(width: 200, height: 100))
+        return
+    }
+    let src = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    #expect(CGImageSourceGetType(src) as String? == format.type.identifier)
+    let img = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
+    #expect(img.width == (reduced ? 200 : 400) && img.height == (reduced ? 100 : 200))
 }

@@ -88,11 +88,11 @@ struct Shortcut: Codable, Hashable {
 enum Command: Hashable, CaseIterable {
     case captureRegion, captureScreen, captureAgain
     case tool(Tool)
-    case duplicate, front, back, export, fit, actual
+    case duplicate, front, back, export, pin, fit, actual
 
     static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain]
     static let tools = Tool.allCases.map(Command.tool)
-    static let edits: [Command] = [.duplicate, .front, .back, .export, .fit, .actual]
+    static let edits: [Command] = [.duplicate, .front, .back, .export, .pin, .fit, .actual]
     static let allCases = captures + tools + edits
 
     /// Marche même quand une autre app est devant.
@@ -112,6 +112,7 @@ enum Command: Hashable, CaseIterable {
         case .front: return "Mettre devant"
         case .back: return "Mettre derrière"
         case .export: return "Exporter"
+        case .pin: return "Épingler à l’écran"
         case .fit: return "Ajuster à la fenêtre"
         case .actual: return "Taille réelle"
         }
@@ -128,6 +129,7 @@ enum Command: Hashable, CaseIterable {
         case .front: return Shortcut(kVK_UpArrow, [.command, .option])
         case .back: return Shortcut(kVK_DownArrow, [.command, .option])
         case .export: return Shortcut(kVK_ANSI_E, .command)
+        case .pin: return Shortcut(kVK_ANSI_P, [.command, .option])
         case .fit: return Shortcut(kVK_ANSI_0, .command)
         case .actual: return Shortcut(kVK_ANSI_0, [.command, .option])
         }

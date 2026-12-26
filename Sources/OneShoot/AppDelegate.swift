@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         buildWindow()
         buildStatusItem()
         listenToShortcuts()
-        window.makeKeyAndOrderFront(nil) // sans forcer le premier plan : `open -g` reste discret
+        if !LoginItem.openedAtLogin { window.makeKeyAndOrderFront(nil) } // sans forcer le premier plan : `open -g` reste discret
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
@@ -236,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                           free("Masquer OneShoot", #selector(NSApplication.hide(_:)), "h"),
                           free("Quitter OneShoot", #selector(NSApplication.terminate(_:)), "q")])
         menu("Capture", captureItems() + [.separator(),
-                         set(.export, #selector(exportCurrent)),
+                         set(.export, #selector(exportCurrent)), set(.pin, #selector(pinCurrent)),
                          item("Mettre la capture à la corbeille", #selector(trashCurrent), "\u{8}"), .separator(),
                          free("Fermer la fenêtre", #selector(NSWindow.performClose(_:)), "w")])
         menu("Édition", [free("Annuler", Selector(("undo:")), "z"), free("Rétablir", Selector(("redo:")), "z", [.command, .shift]), .separator(),
@@ -262,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Dernier maillon de la chaîne : ⌘C copie l'image quand aucun texte n'est en cours de saisie.
     @objc func copy(_ sender: Any?) { model.copy() }
     @objc private func exportCurrent() { model.export() }
+    @objc private func pinCurrent() { model.pin() }
     @objc private func trashCurrent() { if let id = model.current { model.delete(id) } }
     @objc private func pickTool(_ i: NSMenuItem) { model.pick(Tool.allCases[i.tag]) }
     @objc private func duplicateItem() { model.duplicateSelection() }
@@ -274,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
-        case #selector(copy(_:)), #selector(exportCurrent): return model.current != nil
+        case #selector(copy(_:)), #selector(exportCurrent), #selector(pinCurrent): return model.current != nil
         case #selector(duplicateItem): return model.tab == .editor && model.selected != nil
         case #selector(bringToFront): return model.tab == .editor && model.canReorder(front: true)
         case #selector(sendToBack): return model.tab == .editor && model.canReorder(front: false)

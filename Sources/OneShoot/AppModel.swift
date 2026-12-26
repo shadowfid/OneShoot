@@ -92,6 +92,8 @@ final class AppModel: ObservableObject {
     @Published var needsPermission = false
     @Published var needsRelaunch = false
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
+    /// Copie l'image dès qu'elle est prise.
+    @Published var autoCopy: Bool { didSet { defaults.set(autoCopy, forKey: "copieAuto") } }
     let shortcuts: Shortcuts
     /// Outil survolé dans la barre : son infobulle s'affiche.
     @Published var hinted: Tool?
@@ -112,6 +114,7 @@ final class AppModel: ObservableObject {
         self.defaults = defaults
         shortcuts = Shortcuts(defaults: defaults)
         timer = CaptureTimer.saved(defaults)
+        autoCopy = defaults.bool(forKey: "copieAuto")
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
         undo.levelsOfUndo = 200
@@ -131,6 +134,7 @@ final class AppModel: ObservableObject {
             let rec = try store.add(image: image, scale: scale, title: title)
             captures.insert(rec, at: 0)
             open(rec.id)
+            if autoCopy { copy() }
         } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
     }
 
@@ -215,6 +219,7 @@ final class AppModel: ObservableObject {
         switch c {
         case .captureRegion, .captureScreen, .captureAgain: return false
         case .export: guard current != nil else { return false }; export()
+        case .pin: guard current != nil else { return false }; pin()
         case _ where !editing: return false
         case .tool(let t): pick(t)
         case .duplicate: duplicateSelection()
@@ -418,14 +423,21 @@ final class AppModel: ObservableObject {
     }
 
     func export(_ id: UUID? = nil) {
-        guard let (img, rec) = rendered(id ?? current), let png = Renderer.pngData(img, scale: rec.scale) else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = Self.fileName(rec)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try png.write(to: url, options: .atomic) } catch {
+        guard let (img, rec) = rendered(id ?? current) else { return }
+        let panel = ExportPanel(name: Self.fileName(rec), choice: ExportChoice.saved(defaults))
+        guard let url = panel.run() else { return }
+        panel.choice.save(defaults)
+        do {
+            guard let data = Renderer.exportData(img, scale: rec.scale, format: panel.choice.format, reduced: panel.choice.reduced) else { throw StoreError.encoding }
+            try data.write(to: url, options: .atomic)
+        } catch {
             self.error = "L’export a échoué. \(error.localizedDescription)"
         }
+    }
+
+    func pin(_ id: UUID? = nil) {
+        guard let (img, rec) = rendered(id ?? current) else { return }
+        Pin.show(img, scale: rec.scale, title: rec.title) { [weak self] in self?.copy(rec.id) }
     }
 
     static func fileName(_ rec: CaptureRecord) -> String {

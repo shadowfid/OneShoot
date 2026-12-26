@@ -331,6 +331,58 @@ struct GestureTests {
         #expect(declared[.captureScreen]?.label == "⌃⌥F14")
     }
 
+    @Test func spaceMovesTheViewInsteadOfDrawing() throws {
+        let e = try Editor()
+        let canvas = CanvasView(model: e.model)
+        let scroll = CanvasScrollView(canvas: canvas)
+        let d = Driver(scroll, size: CGSize(width: 300, height: 200))
+        canvas.refresh(); scroll.documentChanged(); scroll.layoutSubtreeIfNeeded()
+        scroll.zoom(.actual)
+        let start = scroll.contentView.bounds.origin
+        func send(_ t: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: 0, windowNumber: d.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        func key(_ t: NSEvent.EventType) -> NSEvent {
+            NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: d.window.windowNumber, context: nil,
+                             characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!
+        }
+        canvas.keyDown(with: key(.keyDown))
+        canvas.mouseDown(with: send(.leftMouseDown, CGPoint(x: 150, y: 100)))
+        canvas.mouseDragged(with: send(.leftMouseDragged, CGPoint(x: 170, y: 90)))
+        canvas.mouseUp(with: send(.leftMouseUp, CGPoint(x: 170, y: 90)))
+        canvas.keyUp(with: key(.keyUp))
+        let end = scroll.contentView.bounds.origin
+        #expect(abs(end.x - start.x + 20) < 0.5 && abs(end.y - start.y + 10) < 0.5, "\(start) → \(end), zoom \(scroll.magnification)")
+        #expect(e.model.state.annotations.isEmpty)
+        scroll.pan(dx: 5000, dy: 5000)
+        #expect(scroll.contentView.bounds.origin.x > -1 && scroll.contentView.bounds.origin.y > -1) // jamais au-delà du bord
+        // Espace relâché : on dessine de nouveau.
+        canvas.mouseDown(with: send(.leftMouseDown, CGPoint(x: 100, y: 100)))
+        canvas.mouseDragged(with: send(.leftMouseDragged, CGPoint(x: 150, y: 60)))
+        e.step { canvas.mouseUp(with: send(.leftMouseUp, CGPoint(x: 150, y: 60))) }
+        #expect(e.model.state.annotations.count == 1)
+    }
+
+    @Test func pinStartsAtAReasonableSize() {
+        #expect(Pin.startSize(CGSize(width: 300, height: 200), in: CGSize(width: 1600, height: 1000)) == CGSize(width: 300, height: 200))
+        #expect(Pin.startSize(CGSize(width: 1600, height: 1000), in: CGSize(width: 1600, height: 1000)) == CGSize(width: 800, height: 500))
+        let p = Pin(blank(400, 200), scale: 2, title: "Essai") {}
+        p.resize(by: 2)
+        #expect(p.frame.size == CGSize(width: 400, height: 200) && p.level == .floating && !p.hidesOnDeactivate)
+        p.resize(by: 0.001)
+        #expect(p.frame.width == 60)
+    }
+
+    @Test func optionsAreRemembered() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let e = try Editor()
+        let m = AppModel(store: e.model.store, defaults: d)
+        #expect(!m.autoCopy)
+        m.autoCopy = true
+        ExportChoice(format: .jpeg, reduced: true).save(d)
+        #expect(AppModel(store: e.model.store, defaults: d).autoCopy && ExportChoice.saved(d) == ExportChoice(format: .jpeg, reduced: true))
+    }
+
     @Test func controlWheelZoomsUnderThePointer() throws {
         let e = try Editor()
         let canvas = CanvasView(model: e.model)
@@ -738,7 +790,7 @@ struct SelectionTests {
         let size = CGSize(width: 1240, height: 820)
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
-        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 290))
+        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 380))
         model.shortcuts.record(.tool(.text))
         try await shoot("raccourcis", CaptureOptions(model: model, keys: model.shortcuts, page: .shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 540))
         model.shortcuts.stopRecording()

@@ -8,13 +8,7 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.2** Floutage au pinceau, duplication, ordre des éléments, styles enregistrés. Bulles à agrandir à la souris. Numéros modifiables. Feuille à agrandir autour de l'image. Raccourcis au choix, ⌘1 à ⌘9 pour les outils, zoom à la molette. Installation en une commande.
 
-## 0.3 Capturer et envoyer plus vite
-
-- Copie automatique après la capture, en option (G)
-- Export en PNG, JPEG ou PDF, et en taille réduite pour les courriels (G)
-- Se déplacer dans l'image zoomée avec Espace et la souris (G)
-- Épingler une capture au-dessus des autres fenêtres (G)
-- Ouverture automatique au démarrage du Mac, en option (G)
+**0.3** Copie automatique après la capture, export en PNG, JPEG ou PDF et en taille réduite, déplacement avec Espace ou le bouton du milieu, capture épinglée au-dessus des autres fenêtres, ouverture au démarrage du Mac.
 
 ## 0.4 Retrouver et protéger
 

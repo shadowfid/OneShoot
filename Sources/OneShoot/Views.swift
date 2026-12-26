@@ -75,7 +75,7 @@ private struct Header: View {
             Spacer(minLength: 0)
             Group {
                 Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image (⌘C)")
-                Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton()).help(keys.hint("Exporter en PNG", .export))
+                Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton()).help(keys.hint("Exporter en PNG, JPEG ou PDF", .export))
             }
         }
         .padding(.horizontal, 14)
@@ -89,6 +89,7 @@ struct CaptureOptions: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keys: Shortcuts
     @ViewState var page = Page.capture
+    @ViewState private var atLogin = LoginItem.isOn
     let capture: (CaptureMode) -> Void
 
     var body: some View {
@@ -116,6 +117,14 @@ struct CaptureOptions: View {
                  : "Sans minuteur, l’image est prise dès que vous avez choisi la zone.")
                 .font(.system(size: 12)).foregroundStyle(Theme.slate)
                 .fixedSize(horizontal: false, vertical: true).frame(height: 62, alignment: .topLeading)
+            Divider()
+            Toggle("Copier l’image dès qu’elle est prise", isOn: $model.autoCopy)
+                .toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
+            Toggle("Ouvrir OneShoot au démarrage du Mac", isOn: Binding(get: { atLogin }, set: { on in
+                if let m = LoginItem.set(on) { model.error = m }
+                atLogin = LoginItem.isOn
+            }))
+            .toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
             Divider()
             HStack(spacing: 8) {
                 Button { capture(.interactive) } label: { Label("Capturer", systemImage: "viewfinder") }
@@ -320,6 +329,8 @@ private struct Properties: View {
             HStack(spacing: 6) {
                 Button("Ajuster") { model.zoom(.fit) }.buttonStyle(BoxButton())
                 Button("100 %") { model.zoom(.actual) }.buttonStyle(BoxButton())
+                Button { model.pin() } label: { Image(systemName: "pin") }.buttonStyle(BoxButton())
+                    .help(model.shortcuts.hint("Épingler au-dessus des autres fenêtres", .pin)).accessibilityLabel("Épingler à l’écran")
             }
         }
         .padding(14)
@@ -734,6 +745,7 @@ private struct Cell: View {
             Button("Ouvrir dans l’éditeur") { model.open(rec.id) }
             Button("Copier l’image") { model.copy(rec.id) }
             Button("Exporter…") { model.export(rec.id) }
+            Button("Épingler à l’écran") { model.pin(rec.id) }
             Button("Renommer…") { name = rec.title; renaming = true }
             Divider()
             Button("Mettre à la corbeille", role: .destructive) { model.delete(rec.id) }

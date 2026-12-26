@@ -24,6 +24,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
     /// Bulle réglée à la souris pendant la saisie : elle reste où l'utilisateur l'a mise.
     private var placedByHand = false
     private let textUndo = UndoManager()
+    /// Espace enfoncé : la souris déplace la vue au lieu de dessiner.
+    private var handHeld = false { didSet { if handHeld != oldValue { window?.invalidateCursorRects(for: self) } } }
+    private var panFrom: CGPoint?
 
     init(model: AppModel) {
         self.model = model
@@ -60,6 +63,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     override func resetCursorRects() {
+        if handHeld { addCursorRect(visibleRect, cursor: panFrom == nil ? .openHand : .closedHand); return }
         let blur = model.style(for: .pixelate)
         if model.tool == .pixelate, blur.area == .brush { addCursorRect(visibleRect, cursor: brushCursor(blur.lineWidth)); return }
         addCursorRect(visibleRect, cursor: model.tool == .select ? .arrow : model.tool == .text ? .iBeam : .crosshair)
@@ -158,7 +162,21 @@ final class CanvasView: NSView, NSTextViewDelegate {
         model.state.annotations.last { $0.contains(p, tolerance: 5 / mag) }
     }
 
+    private func pan(_ e: NSEvent) {
+        guard let from = panFrom else { return }
+        let p = e.locationInWindow
+        (enclosingScrollView as? CanvasScrollView)?.pan(dx: p.x - from.x, dy: from.y - p.y)
+        panFrom = p
+    }
+    // Le bouton du milieu déplace aussi la vue.
+    override func otherMouseDown(with e: NSEvent) { panFrom = e.locationInWindow }
+    override func otherMouseDragged(with e: NSEvent) { pan(e) }
+    override func otherMouseUp(with e: NSEvent) { panFrom = nil }
+    override func keyUp(with e: NSEvent) { if e.keyCode == 49 { handHeld = false } else { super.keyUp(with: e) } }
+    override func resignFirstResponder() -> Bool { handHeld = false; return super.resignFirstResponder() }
+
     override func mouseDown(with e: NSEvent) {
+        if handHeld { panFrom = e.locationInWindow; return }
         let p = point(e)
         if editing != nil {
             if let (a, h) = writingHandle(at: p) { drag = .resizeWriting(a, h) } else { endTextEditing() }
@@ -231,6 +249,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     override func mouseDragged(with e: NSEvent) {
+        if panFrom != nil { pan(e); return }
         autoscroll(with: e)
         let p = point(e), shift = e.modifierFlags.contains(.shift)
         switch drag {
@@ -286,6 +305,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     override func mouseUp(with e: NSEvent) {
+        if panFrom != nil { panFrom = nil; return }
         defer { drag = nil; needsDisplay = true }
         switch drag {
         case .create(let a):
@@ -320,6 +340,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func keyDown(with e: NSEvent) {
         let step: CGFloat = e.modifierFlags.contains(.shift) ? 10 : 1
         switch e.keyCode {
+        case 49: handHeld = true
         case 51, 117: model.deleteSelection()
         case 36, 76: if model.tool == .crop { model.applyCrop() }
         case 53: if model.tool == .crop { model.cancelCrop() } else { model.selection = nil }
@@ -467,14 +488,20 @@ final class CanvasScrollView: NSScrollView {
     /// ⌃ ou ⌘ avec la molette : zoome sur ce qui est sous le pointeur. Molette seule : fait défiler.
     override func scrollWheel(with e: NSEvent) {
         guard !e.modifierFlags.isDisjoint(with: [.control, .command]) else { super.scrollWheel(with: e); return }
-        // Tourner la molette vers l'avant agrandit, quel que soit le sens de défilement réglé dans macOS.
-        let d = e.isDirectionInvertedFromDevice ? -e.scrollingDeltaY : e.scrollingDeltaY
-        guard d != 0 else { return }
-        let factor = e.hasPreciseScrollingDeltas ? exp(max(-40, min(40, d)) * 0.01) : pow(1.12, max(-3, min(3, d)))
+        guard let factor = e.wheelZoom else { return }
         autoFit = false
         setMagnification(max(minMagnification, min(maxMagnification, magnification * factor)),
                          centeredAt: contentView.convert(e.locationInWindow, from: nil))
         documentView?.needsDisplay = true
+    }
+
+    /// Fait glisser l'image sous le pointeur, sans dépasser ses bords.
+    func pan(dx: CGFloat, dy: CGFloat) {
+        var b = contentView.bounds
+        b.origin.x -= dx / magnification
+        b.origin.y -= dy / magnification
+        contentView.scroll(to: contentView.constrainBoundsRect(b).origin)
+        reflectScrolledClipView(contentView)
     }
 
     @objc private func userZoomed() { autoFit = false }

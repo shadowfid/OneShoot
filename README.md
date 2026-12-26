@@ -7,7 +7,7 @@ Capture d'écran et annotation pour macOS, dans l'esprit de Snagit. App native S
 - **Capture** : une zone (glisser), une fenêtre détectée sous le curseur (cliquer) ou l'écran entier (Espace). Une loupe montre le pixel exact sous le pointeur. On peut reprendre la dernière zone. Avec le minuteur (bouton Options), un décompte s'affiche à côté de la zone choisie avant la prise : le temps d'ouvrir un menu.
 - **Bibliothèque** : toutes les captures, classées par jour, avec recherche par titre ou application. La corbeille au survol, ou « Sélectionner » pour plusieurs images, les met à la corbeille du Mac.
 - **Éditeur** : formes en contour ou pleines (rectangle, ellipse, triangle), flèche, texte, quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter et un cadre à agrandir à la souris, pastilles numérotées (double-clic pour changer le numéro, les suivantes continuent après), surligneur, floutage (pavés, flou ou cache, dans la zone, autour ou au pinceau), recadrage, feuille à agrandir autour de l'image, avec annulation sur 200 étapes.
-- **Sortie** : copier, exporter en PNG, ou glisser une vignette vers une autre app.
+- **Sortie** : copier (aussitôt après la capture si on le souhaite), exporter en PNG, JPEG ou PDF, en taille réduite pour un e-mail, glisser une vignette vers une autre app, ou épingler l'image au-dessus des autres fenêtres.
 
 Les raccourcis des captures, des outils et de l'éditeur se changent dans Options > Raccourcis.
 
@@ -23,6 +23,8 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌘C / ⌘E | Copier / exporter la capture ouverte |
 | ⌘Z / ⇧⌘Z | Annuler / rétablir |
 | ⌘1 à ⌘9 | Choisir un outil, dans l'ordre de la barre |
+| Espace + glisser | Se déplacer dans l'image zoomée (bouton du milieu aussi) |
+| ⌥⌘P | Épingler la capture à l'écran |
 | ⌃ + molette | Zoomer sous le pointeur (⌘ + molette aussi) |
 | ⌘0 / ⌥⌘0 | Ajuster à la fenêtre / taille réelle |
 | ⌘D | Dupliquer l'élément choisi |
