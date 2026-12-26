@@ -4,13 +4,14 @@ Capture d'écran et annotation pour macOS, dans l'esprit de Snagit. App native S
 
 ## Fonctions
 
+- **Page longue** : ⌃⇧6, choisir la zone, puis faire défiler doucement. OneShoot assemble l'image au fur et à mesure.
 - **Capture** : une zone (glisser), une fenêtre détectée sous le curseur (cliquer) ou l'écran entier (Espace). Une loupe montre le pixel exact sous le pointeur. On peut reprendre la dernière zone. Avec le minuteur (bouton Options), un décompte s'affiche à côté de la zone choisie avant la prise : le temps d'ouvrir un menu.
 - **Bibliothèque** : toutes les captures, classées par jour, avec recherche par titre ou application. La corbeille au survol, ou « Sélectionner » pour plusieurs images, les met à la corbeille du Mac.
-- **Éditeur** : formes en contour ou pleines (rectangle, ellipse, triangle), flèche, texte, quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter et un cadre à agrandir à la souris, pastilles numérotées (double-clic pour changer le numéro, les suivantes continuent après), surligneur, floutage (pavés, flou ou cache, dans la zone, autour ou au pinceau), recadrage, feuille à agrandir autour de l'image, avec annulation sur 200 étapes.
+- **Éditeur** : styles rapides à choisir d'un clic (seize pour les formes, huit pour les flèches, huit pour les textes), cinq polices, quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter et un cadre à agrandir à la souris, pastilles numérotées (double-clic pour changer le numéro, les suivantes continuent après), surligneur, floutage (pavés, flou ou cache, dans la zone, autour ou au pinceau), recadrage, feuille à agrandir autour de l'image, avec annulation sur 200 étapes.
 - **Texte des images** : la recherche trouve les mots écrits dans les captures, et ⇧⌘C copie leur texte. « Flouter les données » cache les e-mails, téléphones, IBAN et numéros de carte. Tout est lu sur le Mac ; l'image reste à relire avant l'envoi.
 - **Mire** : quatre modèles, trois tailles et cinq couleurs, avec ou sans loupe, dans Options > Mire. Pendant la capture, M change de mire et les flèches la déplacent d'un point (dix avec Maj).
 - **Présenter** : « Ombre » assombrit tout sauf la zone à montrer, et un fond de couleur ajoute une marge, une ombre et des coins arrondis. Dans la bibliothèque, « Sélectionner » réunit deux captures en « Avant / après », ou plusieurs dans un guide pas à pas en PDF.
-- **Sortie** : copier (aussitôt après la capture si on le souhaite), exporter en PNG, JPEG ou PDF, en taille réduite pour un e-mail, glisser une vignette vers une autre app, ou épingler l'image au-dessus des autres fenêtres.
+- **Sortie** : chaque capture va dans le presse-papiers (réglable dans Options), ⌘C copie la version annotée ; vignette flottante au choix pour copier, annoter, épingler ou jeter sans ouvrir l'éditeur, exporter en PNG, JPEG ou PDF, en taille réduite pour un e-mail, glisser une vignette vers une autre app, ou épingler l'image au-dessus des autres fenêtres.
 
 Les raccourcis des captures, des outils et de l'éditeur se changent dans Options > Raccourcis.
 
@@ -23,6 +24,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌃⇧4 | Capturer une zone ou une fenêtre |
 | ⌃⇧3 | Capturer l'écran entier |
 | ⌃⇧5 | Capturer de nouveau la dernière zone |
+| ⌃⇧6 | Capturer une page longue en la faisant défiler |
 | ⌘C / ⌘E | Copier / exporter la capture ouverte |
 | ⌘Z / ⇧⌘Z | Annuler / rétablir |
 | ⌘1 à ⌘9 | Choisir un outil, dans l'ordre de la barre |

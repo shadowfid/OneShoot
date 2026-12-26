@@ -1,6 +1,6 @@
 import Foundation
 
-enum CaptureMode: Equatable { case interactive, fullScreen, sameRegion }
+enum CaptureMode: Equatable { case interactive, fullScreen, sameRegion, scrolling }
 
 /// Minuteur : une fois la zone choisie, temps laissé pour préparer l'écran avant de prendre l'image.
 struct CaptureTimer: Codable, Equatable {

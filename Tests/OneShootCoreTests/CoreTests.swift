@@ -328,3 +328,123 @@ private func plain(_ w: Int, _ h: Int, _ c: RGBA = .white) -> CGImage {
     a.blur = .shade
     #expect(r.visibleText(EditState(annotations: [a])) == "haut\nbas")
 }
+
+/// Page factice : des lignes de texte toutes différentes, avec des blancs entre elles.
+private func longPage(_ w: Int, _ h: Int) -> CGImage {
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(.white); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    var seed: UInt64 = 7
+    func next(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
+    ctx.setFillColor(CGColor(gray: 0.1, alpha: 1))
+    for y in stride(from: 10, to: h - 20, by: 26) where next(6) > 0 {
+        var x = 80
+        while x < w - 60 { let n = 6 + next(40); ctx.fill(CGRect(x: x, y: y + next(3), width: n, height: 11)); x += n + 5 + next(9) }
+    }
+    return ctx.makeImage()!
+}
+/// Ce que montre la fenêtre à la position `y`, avec en option un en-tête, un pied et un menu fixes.
+private func view(_ page: CGImage, _ y: Int, _ h: Int, bars: Bool = false) -> CGImage {
+    let ctx = CGContext(data: nil, width: page.width, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(page, in: CGRect(x: 0, y: y + h - page.height, width: page.width, height: page.height))
+    if bars {
+        ctx.setFillColor(CGColor(srgbRed: 0.8, green: 0.1, blue: 0.1, alpha: 1)); ctx.fill(CGRect(x: 0, y: h - 40, width: page.width, height: 40))
+        ctx.setFillColor(CGColor(srgbRed: 0.1, green: 0.1, blue: 0.8, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: page.width, height: 30))
+        ctx.setFillColor(CGColor(gray: 0.3, alpha: 1)); ctx.fill(CGRect(x: 10, y: 60, width: 50, height: h - 140))
+    }
+    return ctx.makeImage()!
+}
+private func bytes(_ i: CGImage) -> [UInt8] {
+    var p = [UInt8](repeating: 0, count: i.width * i.height * 4)
+    CGContext(data: &p, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        .draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height))
+    return p
+}
+
+@Test func scrollingRebuildsThePageExactly() throws {
+    let page = longPage(700, 2000)
+    var s = try #require(Stitcher(first: view(page, 0, 500)))
+    #expect(s.add(view(page, 0, 500)) == .still)
+    // Petits et grands pas, un retour en arrière, puis on repart.
+    for y in [3, 40, 210, 500, 430, 260, 480, 700, 1050, 1300, 1499, 1500] { #expect(s.add(view(page, y, 500)) == .moved, "\(y)") }
+    let out = try #require(s.finish())
+    #expect(out.height == 2000 && bytes(out) == bytes(page))
+}
+
+@Test func scrollingKeepsFixedBarsOnce() throws {
+    let page = longPage(700, 1800)
+    var s = try #require(Stitcher(first: view(page, 0, 500, bars: true)))
+    for y in stride(from: 150, through: 1200, by: 150) { #expect(s.add(view(page, y, 500, bars: true)) == .moved, "\(y)") }
+    let out = try #require(s.finish())
+    #expect(out.height == 1700)
+    func strong(_ y: Int, _ channel: Int) -> Bool { let p = shade(out, 680, y); return p[channel] > 180 && p[(channel + 1) % 3] < 80 }
+    #expect((0..<1700).filter { strong($0, 0) }.count == 40)  // un seul en-tête
+    #expect((0..<1700).filter { strong($0, 2) }.count == 30 && strong(1690, 2)) // un seul pied, à la fin
+}
+
+@Test func scrollingTooFastAddsNothingAndRecovers() throws {
+    let page = longPage(700, 3000)
+    var s = try #require(Stitcher(first: view(page, 0, 500)))
+    #expect(s.add(view(page, 200, 500)) == .moved)
+    #expect(s.add(view(page, 1500, 500)) == .lost && s.height == 700)
+    #expect(s.add(view(page, 420, 500)) == .moved && s.height == 920)
+    let out = try #require(s.finish())
+    #expect(bytes(out) == bytes(view(page, 0, 920)))
+    #expect(s.add(blankSized(600, 500)) == .lost) // la zone a changé de taille
+}
+private func blankSized(_ w: Int, _ h: Int) -> CGImage { plain(w, h) }
+
+@Test func longPagesAreReadInParts() throws {
+    let marks = stride(from: 40, to: 3900, by: 350).enumerated().map { i, y in
+        Annotation(kind: .text, start: CGPoint(x: 20, y: CGFloat(y)), end: .zero, color: .white, text: "Paragraphe numéro \(i + 101)", fontSize: 22)
+    }
+    let img = try #require(Renderer.render(image: plain(700, 4000), scale: 1, state: EditState(annotations: marks)))
+    let r = try Reading.read(img, scale: 1)
+    for (i, m) in marks.enumerated() {
+        let hits = r.lines.filter { $0.text.contains("\(i + 101)") }
+        #expect(hits.count == 1 && abs(hits[0].box.midY - m.frame.midY) < 12, "\(i)")
+    }
+}
+
+@Test(arguments: ArrowStyle.allCases) func everyArrowReachesItsTarget(style: ArrowStyle) throws {
+    var a = Annotation(kind: .arrow, start: CGPoint(x: 30, y: 150), end: CGPoint(x: 170, y: 50), color: .red, lineWidth: 5)
+    a.arrow = style
+    let out = try #require(Renderer.render(image: plain(200, 200), scale: 1, state: EditState(annotations: [a])))
+    func red(_ p: CGPoint) -> Bool { let c = shade(out, Int(p.x), Int(p.y)); return c[0] > 180 && c[1] < 140 }
+    // Juste avant la pointe et juste après le départ, le trait est là ; loin de lui, rien.
+    #expect(red(a.bent(0.97)), "pointe")
+    #expect(red(a.bent(0.02)), "départ")
+    #expect(!red(CGPoint(x: 20, y: 20)) && !red(CGPoint(x: 180, y: 180)))
+    #expect(a.contains(a.bent(0.5), tolerance: 1))
+    if style == .curve { #expect(!a.contains(CGPoint(x: 100, y: 100), tolerance: 1)) } // on saisit la courbe, pas la corde
+    #expect(try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(a)) == a)
+}
+
+@Test func shapeAndTextLooks() throws {
+    var a = Annotation(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 180, y: 180), color: .red, lineWidth: 6)
+    func render(_ a: Annotation) throws -> CGImage { try #require(Renderer.render(image: plain(200, 200, .blue), scale: 1, state: EditState(annotations: [a]))) }
+    func line(_ i: CGImage) -> Int { (40..<160).filter { shade(i, $0, 23)[0] > 180 }.count }
+    #expect(line(try render(a)) == 120)
+    a.dashed = true
+    #expect((40...100).contains(line(try render(a)))) // des trous réguliers
+    a.dashed = false; a.tinted = true
+    let mid = shade(try render(a), 100, 100), base = shade(plain(200, 200, .blue), 100, 100)
+    #expect(mid[0] > base[0] + 20 && mid[2] > 120) // teinté, mais l'image se voit encore
+    #expect(a.contains(CGPoint(x: 100, y: 100), tolerance: 1))
+    a.tinted = false; a.rounded = true
+    #expect(shade(try render(a), 21, 21)[0] < 100) // le coin est dégagé
+
+    var t = Annotation(kind: .text, start: CGPoint(x: 20, y: 20), end: .zero, color: .red, text: "MMMM", fontSize: 40)
+    func corner(_ l: TextLook) throws -> [Int] { t.look = l; return shade(try render(t), 28, 28) }
+    let blue = shade(plain(4, 4, .blue), 1, 1)
+    #expect(try corner(.label)[0] > 180)
+    #expect(try corner(.box) == [255, 255, 255, 255])
+    #expect(try corner(.plain) == blue && corner(.halo) == blue) // pas de fond
+    for look in [TextLook.plain, .halo] {
+        t.look = look
+        let i = try render(t), white = (20..<180).contains { x in (20..<70).contains { y in shade(i, x, y).allSatisfy { $0 > 245 } } }
+        #expect(white == (look == .halo) && t.ink == .red)
+    }
+    t.look = .label; t.rounded = true
+    #expect(shade(try render(t), 22, 22) == blue) // étiquette ronde : le coin est dégagé
+    #expect(Set(FontStyle.allCases.map { $0.font(20).fontName }).count == FontStyle.allCases.count)
+}

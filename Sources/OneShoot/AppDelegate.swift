@@ -9,11 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var window: NSWindow!
     private var statusItem: NSStatusItem!
     private var capturing = false
+    private var scroll: ScrollCapture?
+    private let vignette = Vignette()
     private var changes: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         _ = ScreenCapture.launched
-        do { model = AppModel(store: try CaptureStore(root: CaptureStore.defaultRoot)) } catch {
+        do { model = AppModel(store: try CaptureStore(root: CaptureStore.defaultRoot), pasteboard: .general) } catch {
             let a = NSAlert()
             a.messageText = "La bibliothèque n’a pas pu être ouverte."
             a.informativeText = error.localizedDescription
@@ -72,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let k = model.shortcuts
         func title(_ c: Command) -> String { k.label(c).map { "\(c.label)  (\($0))" } ?? c.label }
         return [item(title(.captureRegion), #selector(captureInteractive)), item(title(.captureScreen), #selector(captureFullScreen)),
-                item(title(.captureAgain), #selector(captureSameRegion)), item("Minuteur", #selector(toggleTimer))]
+                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item("Minuteur", #selector(toggleTimer))]
     }
 
     // MARK: Raccourcis
@@ -81,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let keys = model.shortcuts
         keys.declare = { [weak self] wanted in
             HotKeys.unregisterAll()
-            let modes: [(Command, CaptureMode)] = [(.captureRegion, .interactive), (.captureScreen, .fullScreen), (.captureAgain, .sameRegion)]
+            let modes: [(Command, CaptureMode)] = [(.captureRegion, .interactive), (.captureScreen, .fullScreen), (.captureAgain, .sameRegion), (.captureScroll, .scrolling)]
             var refused = Set<Command>()
             for (i, (command, mode)) in modes.enumerated() {
                 guard let s = wanted[command] else { continue }
@@ -116,11 +118,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func captureInteractive() { capture(.interactive) }
     @objc private func captureFullScreen() { capture(.fullScreen) }
     @objc private func captureSameRegion() { capture(.sameRegion) }
+    @objc private func captureScrolling() { capture(.scrolling) }
     @objc private func toggleTimer() { model.timer.on.toggle() }
 
     private func capture(_ mode: CaptureMode) {
+        // Pendant un défilement, n'importe quel raccourci de capture le termine.
+        if let scroll { scroll.finish(); return }
         guard !capturing else { return }
         capturing = true
+        vignette.close()
         model.endTextEditing()
         let previous = NSWorkspace.shared.frontmostApplication
         let timer = model.timer
@@ -138,11 +144,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else {
                     let windows = ScreenCapture.windows()
                     NSApp.activate(ignoringOtherApps: true) // sinon le curseur en croix ne s'affiche pas
-                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle) { self.model.reticle = $0 }
+                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, scrolling: mode == .scrolling) { self.model.reticle = $0 }
                 }
                 let mine = previous?.processIdentifier == getpid()
                 guard var choice else {
                     if !mine { previous?.activate() }
+                    return
+                }
+                if mode == .scrolling {
+                    try await self.scrollPage(choice, back: mine ? nil : previous)
                     return
                 }
                 if timer.on {
@@ -156,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     choice = try await fresh(choice)
                 }
                 try await store(choice)
-                showWindow()
+                present(on: choice.shot.screen, back: mine ? nil : previous)
             } catch CaptureError.notAllowed {
                 showWindow()
                 model.needsPermission = true
@@ -168,6 +178,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.error = "La capture a échoué. \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Ouvre l'éditeur, ou montre la vignette et rend la main à l'app de départ (`back`, si ce n'était pas OneShoot).
+    private func present(on screen: NSScreen, back: NSRunningApplication?) {
+        guard model.useVignette, let back, let rec = model.record, model.error == nil else { showWindow(); return }
+        NSApp.unhideWithoutActivation()
+        vignette.show(rec, model: model, on: screen) { [weak self] in
+            self?.model.open(rec.id)
+            self?.showWindow()
+        }
+        vignette.reveal()
+        back.activate()
+    }
+
+    private func scrollPage(_ choice: Selection, back: NSRunningApplication?) async throws {
+        let shot = choice.shot, f = shot.screen.frame
+        // Une fenêtre peut dépasser de l'écran : seule sa partie visible peut défiler sous nos yeux.
+        let area = (choice.area ?? f).intersection(f)
+        guard area.width >= 40, area.height >= 80 else {
+            showWindow()
+            model.notice = "Cette zone est trop petite pour une page longue. Choisissez toute la partie qui défile."
+            return
+        }
+        let rect = CGRect(x: area.minX - f.minX, y: f.maxY - area.maxY, width: area.width, height: area.height).integral
+        NSApp.hide(nil)
+        back?.activate()
+        let s = ScrollCapture()
+        scroll = s
+        defer { scroll = nil }
+        guard let page = try await s.run(shot: shot, rect: rect, area: area) else {
+            if back == nil { showWindow() } else { NSApp.unhideWithoutActivation() }
+            return
+        }
+        model.add(image: page.image, scale: page.scale, title: "Page longue")
+        present(on: shot.screen, back: back)
+        if page.full { model.notice = "La page est très longue : la capture s’est arrêtée à la hauteur maximale." }
     }
 
     /// Même choix, sur l'écran tel qu'il est après le décompte.

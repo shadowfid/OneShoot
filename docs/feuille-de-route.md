@@ -16,10 +16,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.6** Mire plus grande, au choix entre quatre modèles, trois tailles et cinq couleurs. Loupe ronde et plus grande. Réglage fin avec les flèches du clavier.
 
+**0.7** Capture d'une page longue en défilant, vignette flottante après la capture (en option). Styles rapides en un clic pour les formes, les flèches et les textes. Pointeur propre aux bords et aux coins. Chaque capture va dans le presse-papiers.
+
 ## Ensuite
 
-- Capture défilante d'une page longue (G)
-- Vignette flottante après la capture : copier, annoter ou jeter sans ouvrir la fenêtre (G)
 - Sélection de plusieurs annotations à la fois
 - Alignement aimanté des annotations (G)
 - Surligneur qui suit les lignes de texte (G)

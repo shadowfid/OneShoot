@@ -95,6 +95,15 @@ struct CaptureOptions: View {
     @ViewState private var atLogin = LoginItem.isOn
     let capture: (CaptureMode) -> Void
 
+    /// Libellé à gauche, sur deux lignes au besoin, interrupteurs alignés à droite.
+    private func option(_ name: String, _ on: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Text(name).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Toggle(name, isOn: on).toggleStyle(.switch).controlSize(.small).labelsHidden()
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Options", selection: $page) {
@@ -126,19 +135,21 @@ struct CaptureOptions: View {
                 .font(.system(size: 12)).foregroundStyle(Theme.slate)
                 .fixedSize(horizontal: false, vertical: true).frame(height: 62, alignment: .topLeading)
             Divider()
-            Toggle("Copier l’image dès qu’elle est prise", isOn: $model.autoCopy)
-                .toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
-            Toggle("Ouvrir OneShoot au démarrage du Mac", isOn: Binding(get: { atLogin }, set: { on in
+            option("Copier chaque capture dans le presse-papiers", $model.autoCopy)
+            option("Montrer une vignette au lieu d’ouvrir l’éditeur", $model.useVignette)
+                .help("Pour une capture lancée au clavier depuis une autre app")
+            option("Ouvrir OneShoot au démarrage du Mac", Binding(get: { atLogin }, set: { on in
                 if let m = LoginItem.set(on) { model.error = m }
                 atLogin = LoginItem.isOn
             }))
-            .toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
             Divider()
             HStack(spacing: 8) {
                 Button { capture(.interactive) } label: { Label("Capturer", systemImage: "viewfinder") }
                     .buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction)
                 Button("Même zone") { capture(.sameRegion) }.buttonStyle(BoxButton()).help(keys.hint("Reprendre la dernière zone", .captureAgain))
             }
+            Button { capture(.scrolling) } label: { Label("Page longue, en défilant", systemImage: "arrow.down.doc") }
+                .buttonStyle(BoxButton()).help(keys.hint("Réunit toute une page pendant que vous la faites défiler", .captureScroll))
     }
 }
 
@@ -366,8 +377,6 @@ private struct Properties: View {
     @ObservedObject var model: AppModel
     private static let colors: [(RGBA, String)] = [(.red, "Rouge"), (.orange, "Orange"), (.yellow, "Jaune"), (.green, "Vert"),
                                                    (.blue, "Bleu"), (.black, "Noir"), (.white, "Blanc")]
-    private static let quick: [Style] = [Style(color: .red, lineWidth: 4), Style(color: .blue, lineWidth: 4),
-                                         Style(color: .black, lineWidth: 3), Style(color: .red, lineWidth: 8)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -376,17 +385,12 @@ private struct Properties: View {
                 VStack(alignment: .leading, spacing: 18) {
                     // En premier : ces actions doivent rester visibles sans faire défiler.
                     if model.selected != nil {
-                        section("Élément choisi") {
-                            HStack(spacing: 6) {
-                                Button("Dupliquer") { model.duplicateSelection() }.help(model.shortcuts.hint("Dupliquer", .duplicate))
-                                Button("Supprimer") { model.deleteSelection() }.help("Touche Effacer")
-                            }
-                            HStack(spacing: 6) {
-                                Button("Devant") { model.reorder(front: true) }.disabled(!model.canReorder(front: true)).help(model.shortcuts.hint("Mettre devant les autres", .front))
-                                Button("Derrière") { model.reorder(front: false) }.disabled(!model.canReorder(front: false)).help(model.shortcuts.hint("Mettre derrière les autres", .back))
-                            }
+                        HStack(spacing: 6) {
+                            small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() }
+                            small("square.2.layers.3d.top.filled", model.shortcuts.hint("Mettre devant", .front), model.canReorder(front: true)) { model.reorder(front: true) }
+                            small("square.2.layers.3d.bottom.filled", model.shortcuts.hint("Mettre derrière", .back), model.canReorder(front: false)) { model.reorder(front: false) }
+                            small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
                         }
-                        .buttonStyle(BoxButton())
                     }
                     if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
                         Text("Cliquez sur une annotation pour la modifier, ou choisissez un outil.").font(.system(size: 13)).foregroundStyle(Theme.slate)
@@ -493,6 +497,30 @@ private struct Properties: View {
         }
     }
 
+    private func gallery(_ kind: AnnotationKind) -> some View {
+        section("Styles rapides") {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(48), spacing: 8), count: 4), alignment: .leading, spacing: 6) {
+                ForEach(QuickStyle.all(for: kind)) { q in
+                    let on = q.matches(kind, model.style)
+                    Button { model.apply(q) } label: {
+                        Image(nsImage: Swatch.quick(q, model.style)).clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.navy : Theme.line, lineWidth: on ? 2.5 : 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(kind.isShape ? "\(q.name) (Maj pendant le tracé : carré ou cercle parfait)" : q.name).accessibilityLabel(q.name).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func small(_ icon: String, _ name: String, _ on: Bool = true, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold)).frame(width: 49, height: 32)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!on).opacity(on ? 1 : 0.35).help(name).accessibilityLabel(name)
+    }
+
     /// Styles enregistrés pour cet outil : un clic les applique, un clic droit les retire.
     private func mine(_ kind: AnnotationKind) -> some View {
         section("Mes styles") {
@@ -519,8 +547,10 @@ private struct Properties: View {
     }
 
     @ViewBuilder private func controls(_ kind: AnnotationKind) -> some View {
-        mine(kind)
+        // La galerie d'abord : c'est le choix le plus fréquent, et il se fait en un clic.
+        if !QuickStyle.all(for: kind).isEmpty { gallery(kind) }
         settings(kind)
+        mine(kind)
     }
 
     @ViewBuilder private func settings(_ kind: AnnotationKind) -> some View {
@@ -564,24 +594,6 @@ private struct Properties: View {
                  : "Pour un mot de passe ou un numéro, préférez « Cache » : lui ne laisse rien deviner.")
                 .font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
         } else {
-            if kind.isShape {
-                section("Forme") {
-                    Picker("Forme", selection: Binding(get: { kind }, set: { model.setShape($0) })) {
-                        Image(systemName: "rectangle").accessibilityLabel("Rectangle").tag(AnnotationKind.rectangle)
-                        Image(systemName: "circle").accessibilityLabel("Ellipse").tag(AnnotationKind.ellipse)
-                        Image(systemName: "triangle").accessibilityLabel("Triangle").tag(AnnotationKind.triangle)
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                    Text("Maj : carré ou cercle parfait").font(.system(size: 11)).foregroundStyle(Theme.slate)
-                }
-                section("Remplissage") {
-                    Picker("Remplissage", selection: Binding(get: { model.style.filled }, set: { var s = model.style; s.filled = $0; model.setStyle(s) })) {
-                        Text("Contour").tag(false)
-                        Text("Pleine").tag(true)
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                }
-            }
             if kind == .number {
                 if let a = model.selected, let n = Int(a.text) {
                     Stepper("Numéro : \(n)", value: Binding(get: { n }, set: { model.setNumber($0) }), in: 1...999).font(.system(size: 13))
@@ -591,21 +603,8 @@ private struct Properties: View {
                     Text("Cliquez pour poser le numéro \(model.nextNumber).").font(.system(size: 13)).foregroundStyle(Theme.slate)
                 }
             }
-            if kind == .arrow || (kind.isShape && !model.style.filled) {
-                section("Styles rapides") {
-                    HStack(spacing: 8) {
-                        ForEach(Array(Self.quick.enumerated()), id: \.offset) { i, q in
-                            Button { var s = model.style; s.color = q.color; s.lineWidth = q.lineWidth; model.setStyle(s) } label: {
-                                RoundedRectangle(cornerRadius: 3).strokeBorder(Color(nsColor: q.color.nsColor), lineWidth: q.lineWidth)
-                                    .frame(width: 42, height: 30).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).accessibilityLabel("Style rapide \(i + 1)")
-                        }
-                    }
-                }
-            }
             if kind == .callout {
-                section("Type de bulle") {
+                section("Styles rapides") {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
                         ForEach(CalloutStyle.allCases, id: \.self) { c in calloutButton(c) }
                     }
@@ -623,6 +622,18 @@ private struct Properties: View {
                 Text(model.selected == nil ? "Appuyez sur ce que vous voulez montrer, glissez jusqu’à l’endroit de la bulle, puis écrivez."
                      : "Glissez la bulle ou le bout de sa pointe. Tirez un bord ou un coin pour l’agrandir, même pendant l’écriture. Double-clic pour changer le texte.")
                     .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+            }
+            if kind.isWritten {
+                section("Police") {
+                    Picker("Police", selection: Binding(get: { model.style.font }, set: { var s = model.style; s.font = $0; model.setStyle(s) })) {
+                        Text("Moderne").tag(FontStyle.system)
+                        Text("Ronde").tag(FontStyle.rounded)
+                        Text("Classique").tag(FontStyle.serif)
+                        Text("Code").tag(FontStyle.mono)
+                        Text("Manuscrite").tag(FontStyle.hand)
+                    }
+                    .labelsHidden()
+                }
             }
             if kind.isWritten || kind == .number {
                 section("Taille : \(Int(model.style.fontSize)) pt") {
@@ -706,6 +717,30 @@ private enum Swatch {
         ctx.scaleBy(x: 2, y: 2)
         draw(ctx)
         return ctx.makeImage()!
+    }
+
+    /// Aperçu d'un style rapide, dans la couleur en cours.
+    static func quick(_ q: QuickStyle, _ style: Style) -> NSImage {
+        let box = CGSize(width: 48, height: 36)
+        var s = q.applied(to: style)
+        s.lineWidth = q.kind == .arrow ? 2.5 : 3
+        s.fontSize = s.rounded ? 13 : 14
+        var a = Annotation(kind: q.kind, start: CGPoint(x: 8, y: 7), end: CGPoint(x: 40, y: 29))
+        if q.kind == .arrow { a.start = CGPoint(x: 8, y: 28); a.end = CGPoint(x: 40, y: 8) }
+        if q.kind == .text { a.text = "Abc" }
+        a = s.applied(to: a)
+        if q.kind == .text { let f = a.frame; a.start = CGPoint(x: (box.width - f.width) / 2, y: (box.height - f.height) / 2) }
+        // Une couleur claire, ou des lettres bordées de blanc, se voient mieux sur un fond soutenu.
+        let light = s.color.readableInk != .white
+        let dark = q.kind == .text ? (s.look == .halo) != light && s.look != .label && s.look != .box || s.look == .plain && light : light
+        let sample = a
+        return NSImage(size: box, flipped: true) { r in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.setFillColor(dark ? CGColor(srgbRed: 0.45, green: 0.54, blue: 0.60, alpha: 1) : CGColor(srgbRed: 0.955, green: 0.965, blue: 0.972, alpha: 1))
+            ctx.fill(r)
+            Renderer.draw(sample, in: ctx)
+            return true
+        }
     }
 
     static func image(_ kind: AnnotationKind, _ style: Style) -> NSImage {

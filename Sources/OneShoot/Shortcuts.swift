@@ -86,11 +86,11 @@ struct Shortcut: Codable, Hashable {
 
 /// Actions qui ont un raccourci réglable.
 enum Command: Hashable, CaseIterable {
-    case captureRegion, captureScreen, captureAgain
+    case captureRegion, captureScreen, captureAgain, captureScroll
     case tool(Tool)
     case duplicate, front, back, export, copyText, pin, fit, actual
 
-    static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain]
+    static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll]
     static let tools = Tool.allCases.map(Command.tool)
     static let edits: [Command] = [.duplicate, .front, .back, .export, .copyText, .pin, .fit, .actual]
     static let allCases = captures + tools + edits
@@ -107,6 +107,7 @@ enum Command: Hashable, CaseIterable {
         case .captureRegion: return "Zone ou fenêtre"
         case .captureScreen: return "Plein écran"
         case .captureAgain: return "Même zone"
+        case .captureScroll: return "Page longue"
         case .tool(let t): return t.label
         case .duplicate: return "Dupliquer"
         case .front: return "Mettre devant"
@@ -123,6 +124,7 @@ enum Command: Hashable, CaseIterable {
         case .captureRegion: return Shortcut(kVK_ANSI_4, [.control, .shift])
         case .captureScreen: return Shortcut(kVK_ANSI_3, [.control, .shift])
         case .captureAgain: return Shortcut(kVK_ANSI_5, [.control, .shift])
+        case .captureScroll: return Shortcut(kVK_ANSI_6, [.control, .shift])
         case .tool(let t):
             let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
             return Shortcut(keys[Tool.allCases.firstIndex(of: t)!], .command)

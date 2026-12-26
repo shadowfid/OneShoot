@@ -34,6 +34,28 @@ public enum AnnotationKind: String, Codable, Sendable {
 /// Allure d'une bulle.
 public enum CalloutStyle: String, Codable, CaseIterable, Sendable { case bubble, outline, leader, thought }
 
+/// Allure d'une flèche.
+public enum ArrowStyle: String, Codable, CaseIterable, Sendable { case classic, open, double, taper, curve, dashed, dot, line }
+
+/// Allure d'un texte : étiquette de couleur, cadre blanc, lettres bordées ou lettres seules.
+public enum TextLook: String, Codable, CaseIterable, Sendable { case label, box, halo, plain }
+
+public enum FontStyle: String, Codable, CaseIterable, Sendable {
+    case system, rounded, serif, mono, hand
+
+    public func font(_ size: CGFloat) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: .semibold)
+        func design(_ d: NSFontDescriptor.SystemDesign) -> NSFont { base.fontDescriptor.withDesign(d).flatMap { NSFont(descriptor: $0, size: size) } ?? base }
+        switch self {
+        case .system: return base
+        case .rounded: return design(.rounded)
+        case .serif: return design(.serif)
+        case .mono: return design(.monospaced)
+        case .hand: return NSFont(name: "Noteworthy-Bold", size: size) ?? base
+        }
+    }
+}
+
 /// Façon de cacher une zone.
 public enum BlurMode: String, Codable, CaseIterable, Sendable {
     case mosaic, soft, solid
@@ -54,6 +76,11 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var fontSize: CGFloat
     /// Forme pleine ; sinon seul le contour est dessiné et le milieu reste transparent.
     public var filled: Bool
+    /// Contour en pointillé, fond légèrement coloré, coins arrondis.
+    public var dashed = false, tinted = false, rounded = false
+    public var arrow = ArrowStyle.classic
+    public var look = TextLook.label
+    public var fontStyle = FontStyle.system
     public var callout = CalloutStyle.bubble
     /// Largeur du texte d'une bulle et hauteur minimale, si elles ont été réglées à la main.
     public var textWidth, textHeight: CGFloat?
@@ -82,6 +109,12 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         fontSize = try c.decode(CGFloat.self, forKey: .fontSize)
         // Absent des captures faites avec la version 0.1.
         filled = try c.decodeIfPresent(Bool.self, forKey: .filled) ?? false
+        dashed = try c.decodeIfPresent(Bool.self, forKey: .dashed) ?? false
+        tinted = try c.decodeIfPresent(Bool.self, forKey: .tinted) ?? false
+        rounded = try c.decodeIfPresent(Bool.self, forKey: .rounded) ?? false
+        arrow = try c.decodeIfPresent(ArrowStyle.self, forKey: .arrow) ?? .classic
+        look = try c.decodeIfPresent(TextLook.self, forKey: .look) ?? .label
+        fontStyle = try c.decodeIfPresent(FontStyle.self, forKey: .fontStyle) ?? .system
         callout = try c.decodeIfPresent(CalloutStyle.self, forKey: .callout) ?? .bubble
         textWidth = try c.decodeIfPresent(CGFloat.self, forKey: .textWidth)
         textHeight = try c.decodeIfPresent(CGFloat.self, forKey: .textHeight)
@@ -92,14 +125,20 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         points = try c.decodeIfPresent([CGPoint].self, forKey: .points) ?? []
     }
 
+    /// Étiquette aux bouts ronds.
+    var isPill: Bool { kind == .text && rounded && hasPaper }
+    var labelCorner: CGFloat { isPill ? min(frame.height / 2, fontSize * 0.8) : 5 }
+
     public var padding: CGSize {
-        guard kind == .callout else { return CGSize(width: 8, height: 4) }
+        guard kind == .callout else { return CGSize(width: isPill ? ceil(fontSize * 0.65) : 8, height: 4) }
         return callout == .thought ? CGSize(width: ceil(fontSize * 1.1), height: ceil(fontSize * 0.8))
             : CGSize(width: ceil(fontSize * 0.75), height: ceil(fontSize * 0.5))
     }
     /// Fond et encre d'un texte. Une bulle « contour » est blanche, bordée de sa couleur.
-    public var paper: RGBA { kind == .callout && callout == .outline ? .white : color }
-    public var ink: RGBA { paper.readableInk }
+    public var paper: RGBA { kind == .callout && callout == .outline || kind == .text && look == .box ? .white : color }
+    public var ink: RGBA { hasPaper ? paper.readableInk : color }
+    /// Faux pour des lettres posées directement sur l'image.
+    public var hasPaper: Bool { kind != .text || look == .label || look == .box }
     /// Au-delà, le texte passe à la ligne.
     public var textLimit: CGFloat {
         kind == .callout ? textWidth ?? ceil(fontSize * 16) : .greatestFiniteMagnitude
@@ -109,7 +148,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         return CGSize(width: kind == .callout ? textWidth ?? min(textLimit, ceil(r.width)) : ceil(r.width),
                       height: max(ceil(r.height), kind == .callout ? textHeight ?? 0 : 0))
     }
-    public var font: NSFont { .systemFont(ofSize: fontSize, weight: .semibold) }
+    public var font: NSFont { (kind.isWritten ? fontStyle : .system).font(fontSize) }
     public var attributedText: NSAttributedString {
         let p = NSMutableParagraphStyle()
         p.alignment = kind == .callout ? .center : .natural
@@ -177,9 +216,20 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             p.closeSubpath()
             return p
         default:
-            let c = min(3, r.width / 2, r.height / 2)
+            let c = min(rounded ? 14 : 3, r.width / 2, r.height / 2)
             return CGPath(roundedRect: r, cornerWidth: c, cornerHeight: c, transform: nil)
         }
+    }
+
+    /// Point qui courbe une flèche ; au milieu du segment quand elle est droite.
+    var bend: CGPoint {
+        let k: CGFloat = arrow == .curve ? 0.24 : 0
+        return CGPoint(x: (start.x + end.x) / 2 + (end.y - start.y) * k, y: (start.y + end.y) / 2 - (end.x - start.x) * k)
+    }
+    /// Point de la flèche courbe, de 0 (départ) à 1 (pointe).
+    func bent(_ t: CGFloat) -> CGPoint {
+        let b = bend, u = 1 - t
+        return CGPoint(x: u * u * start.x + 2 * u * t * b.x + t * t * end.x, y: u * u * start.y + 2 * u * t * b.y + t * t * end.y)
     }
 
     /// Bulle agrandie ou rétrécie par un bord ou un coin ; les côtés opposés restent en place.
@@ -296,12 +346,15 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public func contains(_ p: CGPoint, tolerance: CGFloat) -> Bool {
         switch kind {
         case .arrow:
-            return Self.distance(from: p, toSegment: start, end) <= lineWidth + tolerance
+            let parts = arrow == .curve ? 16 : 1
+            return (0..<parts).contains { i in
+                Self.distance(from: p, toSegment: bent(CGFloat(i) / CGFloat(parts)), bent(CGFloat(i + 1) / CGFloat(parts))) <= lineWidth + tolerance
+            }
         case .rectangle, .ellipse, .triangle:
             // Une forme vide se saisit par son trait : ce qu'elle entoure reste cliquable.
             let path = shapePath
             let edge = path.copy(strokingWithWidth: (filled ? 0 : lineWidth) + 2 * tolerance + 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1)
-            return edge.contains(p) || (filled && path.contains(p))
+            return edge.contains(p) || ((filled || tinted) && path.contains(p))
         case .callout:
             if frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) { return true }
             switch callout {

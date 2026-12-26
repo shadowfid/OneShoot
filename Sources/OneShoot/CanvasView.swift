@@ -25,7 +25,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private var placedByHand = false
     private let textUndo = UndoManager()
     /// Espace enfoncé : la souris déplace la vue au lieu de dessiner.
-    private var handHeld = false { didSet { if handHeld != oldValue { window?.invalidateCursorRects(for: self) } } }
+    private var handHeld = false { didSet { if handHeld != oldValue { updateCursor() } } }
     private var panFrom: CGPoint?
 
     init(model: AppModel) {
@@ -47,7 +47,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     func refresh() {
         if frame.size != visible.size { setFrameSize(visible.size) }
         needsDisplay = true
-        window?.invalidateCursorRects(for: self)
+        updateCursor()
     }
 
     /// Rond de la taille du pinceau.
@@ -62,12 +62,59 @@ final class CanvasView: NSView, NSTextViewDelegate {
         return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
     }
 
-    override func resetCursorRects() {
-        if handHeld { addCursorRect(visibleRect, cursor: panFrom == nil ? .openHand : .closedHand); return }
+    // MARK: Pointeur
+
+    /// Pointeur à montrer au point `p` : il annonce ce que ferait un clic.
+    func cursor(at p: CGPoint) -> NSCursor {
+        if handHeld { return panFrom == nil ? .openHand : .closedHand }
+        func of(_ h: Handle) -> NSCursor { if case .edge(let g) = h { return EditCursor.resize(g) } else { return EditCursor.anywhere } }
+        if model.tool == .crop, let c = model.pendingCrop {
+            if let g = Grip.all.first(where: { near($0.point(in: c), p) }) { return EditCursor.resize(g) }
+            return c.contains(p) && !c.contains(model.fullRect) ? .openHand : .crosshair
+        }
+        if let a = written {
+            if let (_, h) = writingHandle(at: p) { return of(h) }
+            return a.frame.contains(p) ? .iBeam : .arrow
+        }
+        if let a = model.selected, let h = handle(of: a, at: p) { return of(h) }
+        if movesSelection(at: p) { return .openHand }
         let blur = model.style(for: .pixelate)
-        if model.tool == .pixelate, blur.area == .brush { addCursorRect(visibleRect, cursor: brushCursor(blur.lineWidth)); return }
-        addCursorRect(visibleRect, cursor: model.tool == .select ? .arrow : model.tool == .text ? .iBeam : .crosshair)
+        switch model.tool {
+        case .select: return hit(p) == nil ? .arrow : .openHand
+        case .text: return .iBeam
+        case .callout: return hit(p)?.kind == .callout ? .openHand : .crosshair
+        case .number: return hit(p)?.kind == .number ? .openHand : .crosshair
+        case .pixelate where blur.area == .brush: return brushCursor(blur.lineWidth)
+        default: return .crosshair
+        }
     }
+
+    /// Avec l'outil Formes ou Flèche, l'élément qu'on vient de tracer se déplace sans changer d'outil.
+    private func movesSelection(at p: CGPoint) -> Bool {
+        guard model.tool == .shape || model.tool == .arrow, let a = model.selected, a.kind.isShape || a.kind == .arrow else { return false }
+        return a.contains(p, tolerance: 5 / mag)
+    }
+
+    fileprivate func updateCursor() {
+        guard let w = window, w.isKeyWindow, model.image != nil else { return }
+        let q = convert(w.mouseLocationOutsideOfEventStream, from: nil)
+        guard visibleRect.contains(q) else { return }
+        switch drag {
+        case .move, .moveCrop: NSCursor.closedHand.set()
+        case nil: cursor(at: CGPoint(x: q.x + visible.minX, y: q.y + visible.minY)).set()
+        default: break // pendant un tirage, le pointeur de départ reste
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard trackingAreas.isEmpty else { return }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with e: NSEvent) { updateCursor() }
+    override func mouseEntered(with e: NSEvent) { updateCursor() }
+    override func cursorUpdate(with e: NSEvent) { updateCursor() }
+    override func mouseExited(with e: NSEvent) { if drag == nil { NSCursor.arrow.set() } }
 
     // MARK: Dessin
 
@@ -90,6 +137,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         // Pendant la saisie, le champ transparent est posé sur la bulle dessinée sans son texte.
         if let a = written {
             if a.kind == .callout { Renderer.drawCallout(a, ctx) }
+            if a.kind == .text, a.hasPaper { Renderer.drawLabel(a, ctx) }
             if a.kind == .number { Renderer.drawBadge(a, ctx) }
         }
 
@@ -203,7 +251,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .select:
             let a = hit(p)
             model.selection = a?.id
-            if let a, a.kind.isWritten || a.kind == .number, e.clickCount == 2 { beginTextEditing(a) } else if let a { drag = .move(a, from: p) }
+            if let a, a.kind.isWritten || a.kind == .number, e.clickCount == 2 { beginTextEditing(a) } else if let a { drag = .move(a, from: p); updateCursor() }
         case .text:
             if let a = hit(p), a.kind == .text { beginTextEditing(a); return }
             model.selection = nil
@@ -228,6 +276,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             drag = .place(fresh(.number, at: clamp(p), text: String(model.nextNumber)))
             needsDisplay = true
         default:
+            if movesSelection(at: p), let a = model.selected { drag = .move(a, from: p); updateCursor(); return }
             guard let kind = model.toolKind else { return }
             model.selection = nil
             var a = fresh(kind, at: clamp(p))
@@ -309,7 +358,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     override func mouseUp(with e: NSEvent) {
         if panFrom != nil { panFrom = nil; return }
-        defer { drag = nil; needsDisplay = true }
+        defer { drag = nil; needsDisplay = true; updateCursor() }
         switch drag {
         case .create(let a):
             // Un simple clic ne crée rien.
@@ -367,7 +416,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         editing = a
         placedByHand = false
         model.selection = nil
-        let tv = NSTextView(frame: .zero)
+        let tv = WritingField(frame: .zero)
+        tv.canvas = self
         tv.isRichText = false
         tv.allowsUndo = true
         tv.isAutomaticQuoteSubstitutionEnabled = false
@@ -376,7 +426,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         tv.textColor = a.ink.nsColor
         tv.insertionPointColor = a.ink.nsColor
         tv.backgroundColor = a.paper.nsColor
-        tv.drawsBackground = a.kind == .text
+        tv.drawsBackground = false // le fond est dessiné dessous, comme dans l'image finale
         tv.alignment = a.kind == .text ? .natural : .center
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = false
@@ -451,6 +501,13 @@ final class CanvasView: NSView, NSTextViewDelegate {
         model.commit(a.kind.tool.label)
         needsDisplay = true
     }
+}
+
+/// Champ de saisie posé sur une bulle : près d'une poignée, c'est le pointeur de la poignée qui s'affiche.
+private final class WritingField: NSTextView {
+    weak var canvas: CanvasView?
+    override func mouseMoved(with e: NSEvent) { if let canvas { canvas.updateCursor() } else { super.mouseMoved(with: e) } }
+    override func cursorUpdate(with e: NSEvent) { if let canvas { canvas.updateCursor() } else { super.cursorUpdate(with: e) } }
 }
 
 /// Garde la capture au centre quand elle est plus petite que la fenêtre.

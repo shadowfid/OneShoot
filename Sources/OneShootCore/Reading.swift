@@ -31,6 +31,27 @@ public struct Reading: Codable, Equatable, Sendable {
     }
 
     public static func read(_ image: CGImage, scale: CGFloat) throws -> Reading {
+        // Une page longue serait trop réduite pour être lue d'un coup : on la lit par morceaux qui se recouvrent.
+        let part = 3000, overlap = 300
+        guard image.height > part + overlap else { return try readPart(image, scale: scale) }
+        var out = Reading(), y = 0
+        while y < image.height {
+            let h = min(part, image.height - y), last = y + h >= image.height
+            guard let piece = image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: h)) else { break }
+            let found = try readPart(piece, scale: scale)
+            // Chaque ligne n'est gardée que dans un morceau, celui où elle est loin du bord.
+            let from = y == 0 ? -1 : CGFloat(overlap / 2) / scale, to = last ? .infinity : CGFloat(h - overlap / 2) / scale
+            func kept(_ r: CGRect) -> Bool { r.midY >= from && r.midY < to }
+            let dy = CGFloat(y) / scale
+            out.lines += found.lines.filter { kept($0.box) }.map { Line(text: $0.text, box: $0.box.offsetBy(dx: 0, dy: dy)) }
+            out.sensitive += found.sensitive.filter(kept).map { $0.offsetBy(dx: 0, dy: dy) }
+            if last { break }
+            y += part - overlap
+        }
+        return out
+    }
+
+    private static func readPart(_ image: CGImage, scale: CGFloat) throws -> Reading {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true

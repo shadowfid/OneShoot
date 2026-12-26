@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 final class Countdown {
     private var cancelled = false
-    static let size = CGSize(width: 206, height: 52)
+    nonisolated static let size = CGSize(width: 206, height: 52)
 
     /// `rect` : zone en coordonnées AppKit globales, ou `nil` pour l'écran entier. Renvoie `false` si on a cliqué pour annuler.
     func run(seconds: Int, around rect: CGRect?, on screen: NSScreen) async -> Bool {
@@ -16,14 +16,7 @@ final class Countdown {
         badge.contentView = view
         var panels = [badge]
         if let rect {
-            let outline = Self.panel(rect.insetBy(dx: -3, dy: -3))
-            outline.ignoresMouseEvents = true // on peut cliquer dans la zone, par exemple pour ouvrir un menu
-            let v = NSView()
-            v.wantsLayer = true
-            v.layer?.borderColor = Theme.redNS.cgColor
-            v.layer?.borderWidth = 3
-            outline.contentView = v
-            panels.insert(outline, at: 0)
+            panels.insert(Self.outline(rect), at: 0)
         }
         defer { panels.forEach { $0.orderOut(nil) } }
         let end = Date().addingTimeInterval(Double(seconds))
@@ -38,7 +31,7 @@ final class Countdown {
     }
 
     /// Au-dessus de la zone, sinon dessous, sinon à droite, à gauche, et en dernier recours dedans.
-    static func place(beside r: CGRect, in area: CGRect) -> CGPoint {
+    static func place(beside r: CGRect, in area: CGRect, size: CGSize = Countdown.size) -> CGPoint {
         let gap: CGFloat = 10
         let x = max(area.minX + 4, min(r.minX, area.maxX - size.width - 4))
         let y = max(area.minY + 4, min(r.maxY - size.height, area.maxY - size.height - 4))
@@ -49,8 +42,19 @@ final class Countdown {
         return CGPoint(x: x + gap, y: y - gap)
     }
 
+    /// Cadre autour de la zone. On peut cliquer et défiler au travers, par exemple pour ouvrir un menu.
+    static func outline(_ rect: CGRect) -> NSPanel {
+        let p = panel(rect.insetBy(dx: -3, dy: -3)), v = NSView()
+        p.ignoresMouseEvents = true
+        v.wantsLayer = true
+        v.layer?.borderColor = Theme.redNS.cgColor
+        v.layer?.borderWidth = 3
+        p.contentView = v
+        return p
+    }
+
     /// Sans activation : l'app que l'on prépare garde le clavier et ses menus ouverts.
-    private static func panel(_ frame: CGRect) -> NSPanel {
+    static func panel(_ frame: CGRect) -> NSPanel {
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = .screenSaver
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]

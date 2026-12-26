@@ -6,6 +6,9 @@ import Testing
 @testable import OneShoot
 
 /// Vrais événements de souris et de clavier, envoyés à une vue dans une fenêtre jamais affichée.
+/// Presse-papiers à part : les essais ne touchent pas à celui de l'utilisateur.
+@MainActor private let testBoard = NSPasteboard(name: NSPasteboard.Name("oneshoot-essais"))
+
 @MainActor
 private struct Driver {
     let window: NSWindow
@@ -61,7 +64,7 @@ private final class Editor {
     let driver: Driver
 
     init() throws {
-        model = AppModel(store: try CaptureStore(root: root))
+        model = AppModel(store: try CaptureStore(root: root), pasteboard: testBoard)
         model.undo.groupsByEvent = false // pas de boucle d'événements pendant les tests
         canvas = CanvasView(model: model)
         driver = Driver(canvas, size: CGSize(width: 400, height: 300))
@@ -326,7 +329,7 @@ struct GestureTests {
         k.receive(taken)
         #expect(k.label(.captureScreen) == "⌃⇧3" && k.message != nil)
         k.stopRecording()
-        #expect(declared.count == 3)
+        #expect(declared.count == Command.captures.count)
         k.record(.captureScreen); k.receive(press(kVK_F14, [.control, .option]))
         #expect(declared[.captureScreen]?.label == "⌃⌥F14")
     }
@@ -457,19 +460,136 @@ struct GestureTests {
         }
         let (d, clean) = try freshDefaults(); defer { clean() }
         #expect(Reticle.saved(d) == Reticle())
-        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d)
+        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
         m.reticle = Reticle(style: .corners, size: .huge, tint: .green, loupe: false)
-        #expect(AppModel(store: e.model.store, defaults: d).reticle == m.reticle)
+        #expect(AppModel(store: e.model.store, defaults: d, pasteboard: testBoard).reticle == m.reticle)
+    }
+
+    @Test func vignetteLeavesAloneAndCanBeReplaced() async throws {
+        let e = try Editor(), screen = try #require(NSScreen.screens.first), rec = try #require(e.model.record)
+        let v = Vignette()
+        v.delay = .milliseconds(60)
+        v.show(rec, model: e.model, on: screen) {} // préparée, jamais affichée pendant les tests
+        let first = try #require(v.panel)
+        #expect(screen.visibleFrame.contains(first.frame) && !first.canBecomeMain && first.styleMask.contains(.nonactivatingPanel))
+        v.show(rec, model: e.model, on: screen) {}
+        #expect(v.panel != nil && v.panel !== first)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(v.panel == nil)
+    }
+
+    @Test func scrollBarTellsWhenTooFast() throws {
+        var ended = 0, cancelled = 0
+        let b = ScrollBar(finish: { ended += 1 }, cancel: { cancelled += 1 })
+        b.show(.moved, height: 1200)
+        #expect(b.count.stringValue.contains("1200"))
+        b.show(.lost, height: 1200)
+        #expect(b.label.stringValue.contains("Trop vite"))
+        b.show(.still, height: 1200)
+        #expect(b.label.stringValue.contains("Trop vite")) // le message reste tant qu'on n'a pas repris
+        b.show(.moved, height: 1300)
+        #expect(!b.label.stringValue.contains("Trop vite"))
+        for case let x as NSButton in b.subviews { x.performClick(nil) }
+        #expect(ended == 1 && cancelled == 1)
+        // La barre se place hors de la zone quand il y a la place.
+        let area = CGRect(x: 100, y: 200, width: 600, height: 400), p = Countdown.place(beside: area, in: CGRect(x: 0, y: 0, width: 1600, height: 1000), size: ScrollBar.size)
+        #expect(!area.intersects(CGRect(origin: p, size: ScrollBar.size)))
+    }
+
+    @Test func cursorTellsWhatAClickWillDo() throws {
+        let e = try Editor(), m = e.model, c = e.canvas
+        m.pick(.callout)
+        var a = Annotation(kind: .callout, start: CGPoint(x: 200, y: 120), end: CGPoint(x: 100, y: 250), text: "Bonjour")
+        a.textWidth = 160; a.textHeight = 60
+        m.state.annotations = [a]; m.selection = a.id
+        let f = a.frame
+        #expect(c.cursor(at: CGPoint(x: f.maxX, y: f.midY)) === EditCursor.leftRight)
+        #expect(c.cursor(at: CGPoint(x: f.midX, y: f.minY)) === EditCursor.upDown)
+        #expect(c.cursor(at: CGPoint(x: f.minX, y: f.minY)) === EditCursor.falling)
+        #expect(c.cursor(at: CGPoint(x: f.maxX, y: f.minY)) === EditCursor.rising)
+        #expect(c.cursor(at: a.end) === EditCursor.anywhere)
+        #expect(c.cursor(at: CGPoint(x: f.midX, y: f.midY)) == .openHand)
+        #expect(c.cursor(at: CGPoint(x: 380, y: 280)) == .crosshair) // seulement là où l'on dessine
+        // Pendant l'écriture aussi.
+        e.driver.click(CGPoint(x: f.midX, y: f.midY), clicks: 2)
+        #expect(c.cursor(at: CGPoint(x: f.maxX, y: f.midY)) === EditCursor.leftRight)
+        #expect(c.cursor(at: CGPoint(x: f.midX, y: f.midY)) == .iBeam)
+        e.step { m.pick(.crop) }
+        #expect(c.cursor(at: CGPoint(x: 400, y: 300)) === EditCursor.falling)
+        e.step { m.cancelCrop() }
+    }
+
+    @Test func freshShapeMovesWithoutChangingTool() throws {
+        let e = try Editor()
+        e.step { e.driver.drag(CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 120)) }
+        #expect(e.canvas.cursor(at: CGPoint(x: 80, y: 51)) == .openHand)
+        e.step { e.driver.drag(CGPoint(x: 80, y: 51), CGPoint(x: 100, y: 81)) }
+        #expect(e.model.state.annotations.map(\.frame) == [CGRect(x: 70, y: 80, width: 100, height: 70)])
+        // Au milieu d'une forme vide, on dessine toujours.
+        e.step { e.driver.drag(CGPoint(x: 100, y: 100), CGPoint(x: 140, y: 130)) }
+        #expect(e.model.state.annotations.count == 2)
+    }
+
+    @Test func quickStylesApplyInOneClick() throws {
+        let e = try Editor(), m = e.model
+        for kind in [AnnotationKind.rectangle, .arrow, .text] {
+            let all = QuickStyle.all(for: kind)
+            #expect(Set(all.map(\.id)).count == all.count)
+            // Chaque style est reconnu une fois appliqué, et aucun autre avec lui.
+            for q in all { #expect(all.filter { $0.matches(q.kind, q.applied(to: Style(rounded: true))) }.map(\.id) == [q.id]) }
+        }
+        var s = m.style; s.color = .blue; s.lineWidth = 7; e.step { m.setStyle(s) }
+        e.step { e.driver.drag(CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 120)) }
+        let q = try #require(QuickStyle.shapes.first { $0.name == "Ellipse teintée" })
+        e.step { m.apply(q) }
+        let a = try #require(m.state.annotations.first)
+        #expect(a.kind == .ellipse && a.tinted && !a.filled && a.color == .blue && a.lineWidth == 7)
+        #expect(m.shape == .ellipse) // la prochaine forme suit
+        m.undo.undo()
+        #expect(m.state.annotations.first?.kind == .rectangle && m.state.annotations.first?.tinted == false)
+        // Un style de texte n'a pas de sens sur une forme.
+        e.step { m.apply(QuickStyle.texts[0]) }
+        #expect(m.state.annotations.first?.kind == .rectangle)
+    }
+
+    @Test func oldSavedStylesSurvive() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let old = #"{"rectangle":[{"color":{"r":0.12,"g":0.48,"b":0.95},"lineWidth":6,"fontSize":20,"filled":true,"callout":"bubble","blur":"mosaic","area":"rectangle","outside":false,"strength":0.4}]}"#
+        d.set(Data(old.utf8), forKey: "mesStyles")
+        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        let s = try #require(m.styles(for: .rectangle).first)
+        #expect(s.color == .blue && s.lineWidth == 6 && s.filled && !s.dashed && s.arrow == .classic)
+    }
+
+    @Test func everyCaptureGoesToTheClipboard() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        func width() -> Int? { testBoard.data(forType: .png).flatMap { NSBitmapImageRep(data: $0)?.pixelsWide } }
+        testBoard.clearContents()
+        m.add(image: blank(640, 480), scale: 2, title: "Zone")
+        #expect(width() == 640 && testBoard.data(forType: .tiff) != nil)
+        m.autoCopy = false
+        m.add(image: blank(320, 200), scale: 2, title: "Zone")
+        #expect(width() == 640) // éteinte : le presse-papiers ne bouge pas
+        // Un très grand écran ne doit pas faire attendre.
+        let t = ContinuousClock.now
+        m.autoCopy = true
+        m.copy(m.captures.first { $0.title == "Zone" }?.id)
+        m.add(image: blank(5120, 2880), scale: 2, title: "Zone")
+        print("COPIE 5K:", ContinuousClock.now - t)
+        #expect(width() == 5120)
     }
 
     @Test func optionsAreRemembered() throws {
         let (d, clean) = try freshDefaults(); defer { clean() }
         let e = try Editor()
-        let m = AppModel(store: e.model.store, defaults: d)
-        #expect(!m.autoCopy)
-        m.autoCopy = true
+        let m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        #expect(m.autoCopy && !m.useVignette)
+        m.autoCopy = false
+        m.useVignette = true
+        #expect(AppModel(store: e.model.store, defaults: d, pasteboard: testBoard).useVignette)
         ExportChoice(format: .jpeg, reduced: true).save(d)
-        #expect(AppModel(store: e.model.store, defaults: d).autoCopy && ExportChoice.saved(d) == ExportChoice(format: .jpeg, reduced: true))
+        #expect(AppModel(store: e.model.store, defaults: d, pasteboard: testBoard).autoCopy == false && ExportChoice.saved(d) == ExportChoice(format: .jpeg, reduced: true))
     }
 
     @Test func controlWheelZoomsUnderThePointer() throws {
@@ -614,20 +734,20 @@ struct GestureTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let e = try Editor()
-        let m = AppModel(store: e.model.store, defaults: defaults)
+        let m = AppModel(store: e.model.store, defaults: defaults, pasteboard: testBoard)
         m.pick(.arrow)
         let mine = Style(color: .green, lineWidth: 9)
         m.setStyle(mine)
         m.saveStyle()
         #expect(!m.canSaveStyle) // déjà gardé
         m.setStyle(Style(color: .black))
-        let again = AppModel(store: e.model.store, defaults: defaults)
+        let again = AppModel(store: e.model.store, defaults: defaults, pasteboard: testBoard)
         #expect(again.styles(for: .arrow) == [mine] && again.styles(for: .text).isEmpty)
         again.pick(.arrow)
         again.apply(mine)
         #expect(again.style == mine)
         again.removeStyle(mine, for: .arrow)
-        #expect(AppModel(store: e.model.store, defaults: defaults).styles(for: .arrow).isEmpty)
+        #expect(AppModel(store: e.model.store, defaults: defaults, pasteboard: testBoard).styles(for: .arrow).isEmpty)
     }
 
     @Test func seesThatTheAppWasReplaced() throws {
@@ -647,11 +767,11 @@ struct GestureTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let e = try Editor()
-        let m = AppModel(store: e.model.store, defaults: defaults)
+        let m = AppModel(store: e.model.store, defaults: defaults, pasteboard: testBoard)
         #expect(m.timer == CaptureTimer(on: false, seconds: 5))
         m.timer.on = true
         m.timer.seconds = 10
-        #expect(AppModel(store: e.model.store, defaults: defaults).timer == CaptureTimer(on: true, seconds: 10))
+        #expect(AppModel(store: e.model.store, defaults: defaults, pasteboard: testBoard).timer == CaptureTimer(on: true, seconds: 10))
     }
 
     @Test func calloutFromASimpleClick() throws {
@@ -881,7 +1001,7 @@ struct SelectionTests {
         let paths = try #require(ProcessInfo.processInfo.environment["ONESHOOT_VUES"]).split(separator: ":").map(String.init)
         let defaults = try #require(UserDefaults(suiteName: "oneshoot-vues"))
         defer { defaults.removePersistentDomain(forName: "oneshoot-vues") }
-        let model = AppModel(store: try CaptureStore(root: URL(fileURLWithPath: paths[0])), defaults: defaults)
+        let model = AppModel(store: try CaptureStore(root: URL(fileURLWithPath: paths[0])), defaults: defaults, pasteboard: testBoard)
         func shoot(_ name: String, _ view: some View, _ size: CGSize) async throws {
             let host = NSHostingView(rootView: view)
             host.appearance = NSAppearance(named: .aqua)
@@ -900,7 +1020,7 @@ struct SelectionTests {
         if let first = model.captures.first, !first.isFavorite { model.toggleFavorite(first.id) }
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
-        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 380))
+        try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 460))
         try await shoot("mire", CaptureOptions(model: model, keys: model.shortcuts, page: .reticle) { _ in }.background(Color.white), CGSize(width: 320, height: 580))
         // L'écran de capture avec chaque mire, sur une image réelle agrandie à la taille de l'écran.
         if let screen = NSScreen.screens.first, let rec = model.captures.first, let img = model.store.original(rec.id) {
@@ -957,6 +1077,32 @@ struct SelectionTests {
             try await shoot("ombre", RootView(model: model) { _ in }, size)
             model.setBlur(.mosaic); model.state = kept
         }
+        if let rec = model.captures.first(where: { $0.title == "Zone" }) {
+            model.open(rec.id)
+            let kept = model.state
+            var list: [Annotation] = []
+            for (i, q) in QuickStyle.arrows.enumerated() {
+                var a = Annotation(kind: .arrow, start: CGPoint(x: 30 + CGFloat(i % 4) * 110, y: 80 + CGFloat(i / 4) * 80), end: CGPoint(x: 110 + CGFloat(i % 4) * 110, y: 30 + CGFloat(i / 4) * 80))
+                a = q.applied(to: Style()).applied(to: a); list.append(a)
+            }
+            for (i, q) in QuickStyle.texts.enumerated() {
+                let a = Annotation(kind: .text, start: CGPoint(x: 20 + CGFloat(i % 3) * 160, y: 190 + CGFloat(i / 3) * 50), end: .zero, text: q.name)
+                list.append(q.applied(to: Style()).applied(to: a))
+            }
+            model.state = EditState(annotations: list)
+            for (name, tool) in [("formes", Tool.shape), ("fleches", .arrow), ("textes", .text)] {
+                model.pick(tool)
+                if tool == .arrow { model.selection = list[4].id }
+                try await shoot("galerie-\(name)", RootView(model: model) { _ in }, size)
+            }
+            model.state = kept
+            try await shoot("vignette", VignetteView(model: model, rec: rec, close: {}, edit: {}) { _ in }, Vignette.size)
+        }
+        let bar = ScrollBar(finish: {}, cancel: {})
+        bar.show(.moved, height: 3480)
+        let picture = try #require(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+        bar.layoutSubtreeIfNeeded(); bar.cacheDisplay(in: bar.bounds, to: picture)
+        try #require(picture.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("defilement.png"))
         let all = model.inOrder(Set(model.captures.map(\.id)))
         try await shoot("choix", LibraryView(model: model, capture: { _ in }, picked: Set(all.prefix(2))).background(Color.white), CGSize(width: 990, height: 600))
         try await shoot("guide", GuideSheet(model: model, steps: all) {}, CGSize(width: 640, height: 560))

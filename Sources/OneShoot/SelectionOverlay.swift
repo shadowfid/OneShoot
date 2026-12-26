@@ -37,7 +37,7 @@ final class SelectionOverlay {
     private var shots: [ScreenShot] = []
 
     /// `changed` est appelé quand la mire change pendant la capture, avec la touche M.
-    func run(shots: [ScreenShot], windows: [WindowInfo], reticle: Reticle, changed: @escaping (Reticle) -> Void) async -> Selection? {
+    func run(shots: [ScreenShot], windows: [WindowInfo], reticle: Reticle, scrolling: Bool = false, changed: @escaping (Reticle) -> Void) async -> Selection? {
         self.shots = shots
         return await withCheckedContinuation { c in
             continuation = c
@@ -51,7 +51,7 @@ final class SelectionOverlay {
                 panel.animationBehavior = .none
                 panel.acceptsMouseMovedEvents = true
                 panel.isReleasedWhenClosed = false
-                let view = OverlayView(shot: shot, windows: windows, reticle: reticle, pickScreen: { self.finishWithScreenUnderPointer() },
+                let view = OverlayView(shot: shot, windows: windows, reticle: reticle, scrolling: scrolling, pickScreen: { self.finishWithScreenUnderPointer() },
                                        finish: { self.finish($0) })
                 view.changeReticle = { [weak self] r in
                     self?.panels.forEach { ($0.contentView as? OverlayView)?.reticle = r }
@@ -110,7 +110,7 @@ final class OverlayView: NSView {
     private var region: CGRect?
     private var hovered: (info: WindowInfo, rect: CGRect)?
 
-    init(shot: ScreenShot, windows: [WindowInfo], reticle: Reticle = Reticle(), pickScreen: @escaping () -> Void, finish: @escaping (Selection?) -> Void) {
+    init(shot: ScreenShot, windows: [WindowInfo], reticle: Reticle = Reticle(), scrolling: Bool = false, pickScreen: @escaping () -> Void, finish: @escaping (Selection?) -> Void) {
         self.shot = shot
         self.reticle = reticle
         self.pickScreen = pickScreen
@@ -142,7 +142,7 @@ final class OverlayView: NSView {
         badge.addSublayer(badgeText)
         layer?.addSublayer(badge)
         for l in [lineHalo, line] { l.fillColor = nil; layer?.addSublayer(l) }
-        addHint()
+        addHint(scrolling)
         addLoupe()
         styleReticle()
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -161,8 +161,8 @@ final class OverlayView: NSView {
                                                    .foregroundColor: NSColor.white])
     }
 
-    private func addHint() {
-        let s = Self.text("Glisser : zone   ·   Cliquer : fenêtre   ·   Espace : plein écran   ·   Flèches : ajuster   ·   M : autre mire   ·   Échap : annuler")
+    private func addHint(_ scrolling: Bool) {
+        let s = Self.text(scrolling ? "Glissez autour de la partie qui défile, ou cliquez sur une fenêtre   ·   Échap : annuler" : "Glisser : zone   ·   Cliquer : fenêtre   ·   Espace : plein écran   ·   Flèches : ajuster   ·   M : autre mire   ·   Échap : annuler")
         let size = s.size()
         let box = CALayer()
         box.backgroundColor = Theme.navyNS.cgColor

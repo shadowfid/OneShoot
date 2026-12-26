@@ -78,6 +78,31 @@ enum ScreenCapture {
         return shots
     }
 
+    /// Un écran, sans les fenêtres de OneShoot, prêt à être repris plusieurs fois de suite.
+    @MainActor
+    struct Source {
+        private let filter: SCContentFilter
+        let scale: CGFloat
+
+        init(_ screen: NSScreen) async throws {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let id = screen.displayID, let display = content.displays.first(where: { $0.displayID == id }) else { throw CaptureError.noScreen }
+            filter = SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
+            scale = CGFloat(filter.pointPixelScale)
+        }
+
+        /// `rect` en points, origine en haut à gauche de l'écran.
+        func grab(_ rect: CGRect) async throws -> CGImage {
+            let config = SCStreamConfiguration()
+            config.sourceRect = rect
+            config.width = Int((rect.width * scale).rounded())
+            config.height = Int((rect.height * scale).rounded())
+            config.showsCursor = false
+            config.captureResolution = .best
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
+    }
+
     /// Capture une fenêtre seule, même si une autre la recouvre en partie.
     static func grabWindow(_ id: CGWindowID) async throws -> (CGImage, CGFloat)? {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

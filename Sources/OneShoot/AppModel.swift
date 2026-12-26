@@ -52,18 +52,35 @@ struct Style: Equatable, Codable {
     var area = BlurArea.rectangle
     var outside = false
     var strength: CGFloat = 0.4
+    var dashed = false, tinted = false, rounded = false
+    var arrow = ArrowStyle.classic
+    var look = TextLook.label
+    var font = FontStyle.system
 }
 
 extension Style {
+    /// Un style enregistré par une version plus ancienne n'a pas tous les réglages : les absents gardent leur valeur d'origine.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        func read<T: Decodable>(_ key: CodingKeys, _ into: inout T) throws { if let v = try c.decodeIfPresent(T.self, forKey: key) { into = v } }
+        try read(.color, &color); try read(.lineWidth, &lineWidth); try read(.fontSize, &fontSize); try read(.filled, &filled)
+        try read(.callout, &callout); try read(.blur, &blur); try read(.area, &area); try read(.outside, &outside); try read(.strength, &strength)
+        try read(.dashed, &dashed); try read(.tinted, &tinted); try read(.rounded, &rounded)
+        try read(.arrow, &arrow); try read(.look, &look); try read(.font, &font)
+    }
+
     init(_ a: Annotation) {
         self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
-                  callout: a.callout, blur: a.blur, area: a.points.isEmpty ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength)
+                  callout: a.callout, blur: a.blur, area: a.points.isEmpty ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength,
+                  dashed: a.dashed, tinted: a.tinted, rounded: a.rounded, arrow: a.arrow, look: a.look, font: a.fontStyle)
     }
 
     func applied(to a: Annotation) -> Annotation {
         var a = a
         a.color = color; a.lineWidth = lineWidth; a.fontSize = fontSize; a.filled = filled
         a.callout = callout; a.blur = blur; a.oval = area == .oval; a.outside = outside; a.strength = strength
+        a.dashed = dashed; a.tinted = tinted; a.rounded = rounded; a.arrow = arrow; a.look = look; a.fontStyle = font
         return a
     }
 }
@@ -100,6 +117,8 @@ final class AppModel: ObservableObject {
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
     /// Copie l'image dès qu'elle est prise.
     @Published var autoCopy: Bool { didSet { defaults.set(autoCopy, forKey: "copieAuto") } }
+    /// Montre une vignette après la capture au lieu d'ouvrir l'éditeur.
+    @Published var useVignette: Bool { didSet { defaults.set(useVignette, forKey: "vignette") } }
     /// Mire affichée pendant le choix d'une zone.
     @Published var reticle: Reticle { didSet { reticle.save(defaults) } }
     let shortcuts: Shortcuts
@@ -117,13 +136,18 @@ final class AppModel: ObservableObject {
     var zoom: (ZoomAction) -> Void = { _ in }
     enum ZoomAction { case fit, actual, zoomIn, zoomOut }
 
-    init(store: CaptureStore, defaults: UserDefaults = .standard) {
+    private let pasteboard: NSPasteboard
+
+    /// Le presse-papiers est toujours donné : un essai ne doit jamais écrire dans celui de l'utilisateur.
+    init(store: CaptureStore, defaults: UserDefaults = .standard, pasteboard: NSPasteboard) {
+        self.pasteboard = pasteboard
         self.store = store
         self.defaults = defaults
         shortcuts = Shortcuts(defaults: defaults)
         timer = CaptureTimer.saved(defaults)
         reticle = Reticle.saved(defaults)
-        autoCopy = defaults.bool(forKey: "copieAuto")
+        useVignette = defaults.bool(forKey: "vignette")
+        autoCopy = defaults.object(forKey: "copieAuto") as? Bool ?? true // allumée tant qu'on ne l'a pas éteinte
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
         undo.levelsOfUndo = 200
@@ -237,8 +261,8 @@ final class AppModel: ObservableObject {
         withReading(id ?? current) { [weak self] r, rec in
             let text = r.visibleText(rec.state)
             guard !text.isEmpty else { self?.notice = "Aucun texte n’a été trouvé dans cette capture."; return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            self?.pasteboard.clearContents()
+            self?.pasteboard.setString(text, forType: .string)
             let n = text.split(separator: "\n").count
             self?.notice = n == 1 ? "1 ligne de texte copiée." : "\(n) lignes de texte copiées."
         }
@@ -308,7 +332,7 @@ final class AppModel: ObservableObject {
     func perform(_ c: Command) -> Bool {
         let editing = tab == .editor && current != nil
         switch c {
-        case .captureRegion, .captureScreen, .captureAgain: return false
+        case .captureRegion, .captureScreen, .captureAgain, .captureScroll: return false
         case .export: guard current != nil else { return false }; export()
         case .copyText: guard current != nil else { return false }; copyText()
         case .pin: guard current != nil else { return false }; pin()
@@ -504,6 +528,20 @@ final class AppModel: ObservableObject {
         setStyle(s)
     }
 
+    /// Applique un style rapide, forme comprise, à l'outil et à l'élément choisi. Une seule étape d'annulation.
+    func apply(_ q: QuickStyle) {
+        endTextEditing()
+        guard let kind = styledKind, kind.styleKey == q.kind.styleKey else { return }
+        let s = q.applied(to: style)
+        if q.kind.isShape { shape = q.kind }
+        styles[q.kind.styleKey] = s
+        if var a = selected {
+            a.kind = q.kind
+            update(s.applied(to: a))
+            commit("Modifier le style")
+        }
+    }
+
     // MARK: Sortie
 
     private func rendered(_ id: UUID?) -> (CGImage, CaptureRecord)? {
@@ -520,12 +558,11 @@ final class AppModel: ObservableObject {
 
     func copy(_ id: UUID? = nil) {
         guard let (img, rec) = rendered(id ?? current), let png = Renderer.pngData(img, scale: rec.scale) else { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
+        pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
-        pb.writeObjects([item])
+        pasteboard.writeObjects([item])
     }
 
     func export(_ id: UUID? = nil) {

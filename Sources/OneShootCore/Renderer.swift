@@ -72,9 +72,15 @@ public enum Renderer {
                 ctx.setFillColor(a.color.cgColor())
                 ctx.fillPath()
             } else {
+                if a.tinted {
+                    ctx.setFillColor(a.color.cgColor(alpha: 0.22))
+                    ctx.fillPath()
+                    ctx.addPath(a.shapePath)
+                }
                 ctx.setStrokeColor(a.color.cgColor())
                 ctx.setLineWidth(a.lineWidth)
                 ctx.setLineJoin(.round)
+                if a.dashed { ctx.setLineDash(phase: 0, lengths: [a.lineWidth * 2.4 + 2, a.lineWidth * 1.4 + 2]) }
                 ctx.strokePath()
             }
 
@@ -87,32 +93,11 @@ public enum Renderer {
             ctx.setFillColor(a.color.cgColor(alpha: 0.38))
             ctx.fill(a.frame)
 
-        case .arrow:
-            let dx = a.end.x - a.start.x, dy = a.end.y - a.start.y
-            let len = hypot(dx, dy)
-            guard len > 0.5 else { return }
-            let ux = dx / len, uy = dy / len
-            let head = min(len, 8 + a.lineWidth * 3), half = head * 0.55
-            let base = CGPoint(x: a.end.x - ux * head, y: a.end.y - uy * head)
-            // Le trait s'arrête dans la pointe, sinon il dépasse du sommet.
-            let stop = CGPoint(x: base.x + ux * head * 0.2, y: base.y + uy * head * 0.2)
-            ctx.setStrokeColor(a.color.cgColor())
-            ctx.setFillColor(a.color.cgColor())
-            ctx.setLineWidth(a.lineWidth)
-            ctx.setLineCap(.round)
-            ctx.move(to: a.start); ctx.addLine(to: stop); ctx.strokePath()
-            ctx.move(to: a.end)
-            ctx.addLine(to: CGPoint(x: base.x - uy * half, y: base.y + ux * half))
-            ctx.addLine(to: CGPoint(x: base.x + uy * half, y: base.y - ux * half))
-            ctx.closePath(); ctx.fillPath()
+        case .arrow: drawArrow(a, ctx)
 
         case .text, .callout:
             let f = a.frame
-            if a.kind == .callout { drawCallout(a, ctx) } else {
-                ctx.setFillColor(a.color.cgColor())
-                ctx.addPath(CGPath(roundedRect: f, cornerWidth: 5, cornerHeight: 5, transform: nil))
-                ctx.fillPath()
-            }
+            if a.kind == .callout { drawCallout(a, ctx) } else if a.hasPaper { drawLabel(a, ctx) }
             drawText(a, at: CGPoint(x: f.minX + a.padding.width, y: f.minY + a.textTop), ctx)
 
         case .pixelate:
@@ -123,9 +108,82 @@ public enum Renderer {
     private static func drawText(_ a: Annotation, at p: CGPoint, _ ctx: CGContext) {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        if a.kind == .text, a.look == .halo {
+            // Un bord clair ou sombre, selon la couleur : le texte reste lisible sur toute image.
+            let edge = NSMutableAttributedString(attributedString: a.attributedText)
+            edge.addAttributes([.strokeWidth: 22, .strokeColor: a.color.readableInk.nsColor], range: NSRange(location: 0, length: edge.length))
+            ctx.setLineJoin(.round)
+            edge.draw(with: CGRect(origin: p, size: CGSize(width: 100_000, height: 100_000)), options: [.usesLineFragmentOrigin])
+        }
         a.attributedText.draw(with: CGRect(origin: p, size: CGSize(width: a.kind == .callout ? a.textSize.width : 100_000, height: 100_000)),
                               options: [.usesLineFragmentOrigin])
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Fond d'un texte, sans ses lettres : l'éditeur s'en sert pendant la saisie.
+    public static func drawLabel(_ a: Annotation, _ ctx: CGContext) {
+        let f = a.frame, corner = min(a.labelCorner, f.width / 2, f.height / 2)
+        ctx.setFillColor(a.paper.cgColor())
+        ctx.addPath(CGPath(roundedRect: f, cornerWidth: corner, cornerHeight: corner, transform: nil))
+        ctx.fillPath()
+        guard a.look == .box else { return }
+        let w = max(1.5, a.fontSize * 0.1), r = f.insetBy(dx: w / 2, dy: w / 2), c = min(corner - w / 2, r.width / 2, r.height / 2)
+        ctx.setStrokeColor(a.color.cgColor())
+        ctx.setLineWidth(w)
+        ctx.addPath(CGPath(roundedRect: r, cornerWidth: max(0, c), cornerHeight: max(0, c), transform: nil))
+        ctx.strokePath()
+    }
+
+    // MARK: Flèches
+
+    private static func drawArrow(_ a: Annotation, _ ctx: CGContext) {
+        let len = hypot(a.end.x - a.start.x, a.end.y - a.start.y), w = a.lineWidth
+        guard len > 0.5 else { return }
+        ctx.setStrokeColor(a.color.cgColor())
+        ctx.setFillColor(a.color.cgColor())
+        ctx.setLineWidth(w)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        func unit(_ p: CGPoint, _ q: CGPoint) -> CGPoint { let l = max(0.01, hypot(q.x - p.x, q.y - p.y)); return CGPoint(x: (q.x - p.x) / l, y: (q.y - p.y) / l) }
+        func back(_ tip: CGPoint, _ u: CGPoint, _ d: CGFloat, _ side: CGFloat = 0) -> CGPoint {
+            CGPoint(x: tip.x - u.x * d - u.y * side, y: tip.y - u.y * d + u.x * side)
+        }
+        let head = min(a.arrow == .double ? len / 2 : len, 8 + w * 3), half = head * 0.55
+        let u = unit(a.arrow == .curve ? a.bend : a.start, a.end)
+        func point(_ tip: CGPoint, _ u: CGPoint) {
+            ctx.move(to: tip); ctx.addLine(to: back(tip, u, head, half)); ctx.addLine(to: back(tip, u, head, -half))
+            ctx.closePath(); ctx.fillPath()
+        }
+        // Le trait s'arrête dans la pointe, sinon il dépasse du sommet.
+        let stop = back(a.end, u, head * 0.8)
+        switch a.arrow {
+        case .line:
+            ctx.move(to: a.start); ctx.addLine(to: a.end); ctx.strokePath()
+        case .open:
+            ctx.move(to: a.start); ctx.addLine(to: a.end)
+            ctx.move(to: back(a.end, u, head * 0.8, head * 0.6)); ctx.addLine(to: a.end); ctx.addLine(to: back(a.end, u, head * 0.8, -head * 0.6))
+            ctx.strokePath()
+        case .taper:
+            let wide = min(len, 10 + w * 4), base = wide * 0.8, thick = w * 0.8 + 1
+            ctx.move(to: back(a.start, u, 0, 0.5)); ctx.addLine(to: back(a.end, u, base, thick)); ctx.addLine(to: back(a.end, u, wide, wide * 0.55))
+            ctx.addLine(to: a.end)
+            ctx.addLine(to: back(a.end, u, wide, -wide * 0.55)); ctx.addLine(to: back(a.end, u, base, -thick)); ctx.addLine(to: back(a.start, u, 0, -0.5))
+            ctx.closePath(); ctx.fillPath()
+        case .curve:
+            let c = a.bend, t = max(0, 1 - head * 0.8 / (2 * max(0.01, hypot(a.end.x - c.x, a.end.y - c.y))))
+            ctx.move(to: a.start)
+            ctx.addQuadCurve(to: a.bent(t), control: CGPoint(x: a.start.x + (c.x - a.start.x) * t, y: a.start.y + (c.y - a.start.y) * t))
+            ctx.strokePath()
+            point(a.end, u)
+        case .classic, .double, .dashed, .dot:
+            let from = a.arrow == .double ? back(a.start, CGPoint(x: -u.x, y: -u.y), head * 0.8) : a.start
+            if a.arrow == .dashed { ctx.setLineDash(phase: 0, lengths: [w * 1.6 + 2, w * 2 + 3]) }
+            ctx.move(to: from); ctx.addLine(to: stop); ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+            point(a.end, u)
+            if a.arrow == .double { point(a.start, CGPoint(x: -u.x, y: -u.y)) }
+            if a.arrow == .dot { let r = w * 1.3 + 2; ctx.fillEllipse(in: CGRect(x: a.start.x - r, y: a.start.y - r, width: 2 * r, height: 2 * r)) }
+        }
     }
 
     // MARK: Bulles
