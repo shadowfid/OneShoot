@@ -36,6 +36,8 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 
 ## Installer
 
+**Mettre à jour :** ouvrir [METTRE-A-JOUR.html](METTRE-A-JOUR.html) et copier la commande.
+
 **Sur un autre Mac :** ouvrir [INSTALLER.html](INSTALLER.html) dans un navigateur. Toutes les commandes y sont, avec un bouton pour les copier. Sur GitHub, télécharger d'abord le fichier avec « Download raw file ».
 
 **Depuis ce dossier :** il faut macOS 14 ou plus récent et les Command Line Tools (`xcode-select --install`). Xcode n'est pas nécessaire.
