@@ -305,7 +305,7 @@ private struct EditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 ForEach(Tool.allCases) { t in
                     ToolButton(title: t.label, symbol: t.symbol, active: model.tool == t) { model.pick(t) }
                         .onHover { inside in
@@ -364,7 +364,7 @@ private struct ToolButton: View {
                 Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(height: 18)
                 Text(title).font(.system(size: 12))
             }
-            .frame(width: 74, height: 46)
+            .frame(width: 66, height: 46) // douze outils tiennent dans la plus petite fenêtre
             .foregroundStyle(active ? .white : Theme.navy)
             .background(RoundedRectangle(cornerRadius: 6).fill(active ? Theme.navy : .clear))
             .contentShape(Rectangle())
@@ -741,6 +741,15 @@ private struct Properties: View {
             }
             if kind.isWritten { typography(kind) }
             if kind.isWritten || kind == .number { textSize }
+            if kind == .loupe {
+                section("Forme") { choice("Forme", \.rounded, [(false, "Ronde"), (true, "Carrée")]) }
+                section("Grossissement : ×\(String(format: "%g", Double(model.style.zoom)).replacingOccurrences(of: ".", with: ","))") {
+                    Slider(value: Binding(get: { model.style.zoom }, set: { var s = model.style; s.zoom = ($0 * 4).rounded() / 4; model.setStyle(s, final: false) }),
+                           in: 1.5...6) { if !$0 { model.commit("Modifier le style") } }
+                        .accessibilityLabel("Grossissement")
+                }
+            }
+            if kind == .pen { section("Trait") { choice("Trait", \.dashed, [(false, "Plein"), (true, "Pointillé")]) } }
             colors
             styleOpacity
             if kind == .text, model.selected == nil, model.writing == nil {
@@ -759,12 +768,20 @@ private struct Properties: View {
                 Text("Le surligneur se cale sur les lignes de texte trouvées. Tenez Commande pour un simple rectangle.")
                     .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
             }
-            if kind == .arrow || (kind.isShape && !model.style.filled) {
+            if kind == .arrow || kind == .pen || kind == .loupe || (kind.isShape && !model.style.filled) {
                 section("Épaisseur : \(Int(model.style.lineWidth)) pt") {
                     Slider(value: Binding(get: { model.style.lineWidth }, set: { var s = model.style; s.lineWidth = $0.rounded(); model.setStyle(s, final: false) }),
-                           in: 1...16) { if !$0 { model.commit("Modifier le style") } }
+                           in: 1...(kind == .pen ? 40 : 16)) { if !$0 { model.commit("Modifier le style") } }
                         .accessibilityLabel("Épaisseur")
                 }
+            }
+            if kind == .pen, model.selected == nil {
+                Text("Dessinez à main levée. Tenez Maj pour un trait droit.").font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
+            }
+            if kind == .loupe {
+                Text(model.selected == nil ? "Appuyez sur le détail à agrandir, puis glissez jusqu’à l’endroit de la loupe. Un détail flouté le reste dans la loupe."
+                     : "Glissez la loupe, ou le point au centre du détail. Tirez un coin pour l’agrandir.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
             }
             if kind == .callout {
                 Text(model.selected == nil ? "Appuyez sur ce que vous voulez montrer, glissez jusqu’à l’endroit de la bulle, puis écrivez."
@@ -1036,12 +1053,18 @@ private enum Swatch {
         case .text: a.start = CGPoint(x: 6, y: 6); a.text = "Ab"
         case .callout: a.start = CGPoint(x: 25, y: 12); a.end = CGPoint(x: 6, y: 29); a.text = "A"
         case .number: a.start = CGPoint(x: 21.5, y: 16); a.text = "1"
+        case .pen:
+            s.lineWidth = max(1.5, min(9, style.lineWidth * 0.6))
+            a.points = [(7, 21), (12, 10), (18, 21), (24, 10), (29, 20), (36, 11)].map { CGPoint(x: $0.0, y: $0.1) }
+        case .loupe:
+            s.lineWidth = min(2.5, style.lineWidth * 0.6)
+            a.loupeSide = 21; a.start = CGPoint(x: 29, y: 13); a.end = CGPoint(x: 9, y: 23)
         case .pixelate where style.area == .brush:
             s.lineWidth = max(6, min(18, style.lineWidth * 0.35))
             a.points = [CGPoint(x: 9, y: 22), CGPoint(x: 18, y: 10), CGPoint(x: 26, y: 21), CGPoint(x: 35, y: 9)]
         default: break
         }
-        let base = kind == .pixelate ? lines : paper
+        let base = kind == .pixelate || kind == .loupe ? lines : paper
         let out = Renderer.render(image: base, scale: 2, state: EditState(annotations: [s.applied(to: a)])) ?? base
         return NSImage(cgImage: out, size: size)
     }

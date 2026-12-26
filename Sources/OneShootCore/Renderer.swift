@@ -6,11 +6,13 @@ import UniformTypeIdentifiers
 /// Dessin partagé par l'éditeur et l'export : ce qu'on voit est ce qu'on exporte.
 public enum Renderer {
     /// Dessine l'image et ses annotations dans un contexte dont l'origine est en haut à gauche, en points.
-    public static func draw(image: CGImage, size: CGSize, annotations: [Annotation], in ctx: CGContext) {
+    public static func draw(image: CGImage, size: CGSize, annotations: [Annotation], paper: RGBA? = nil, sheet: CGRect? = nil, in ctx: CGContext) {
         drawImage(image, in: CGRect(origin: .zero, size: size), ctx: ctx)
         // Les floutages d'abord : ils masquent l'image, pas les autres annotations.
         drawBlurs(annotations.filter { $0.kind == .pixelate }, image: image, size: size, ctx: ctx)
-        for a in annotations where a.kind != .pixelate { draw(a, in: ctx) }
+        for a in annotations where a.kind != .pixelate {
+            if a.kind == .loupe { drawLoupe(a, image: image, size: size, annotations: annotations, paper: paper, sheet: sheet, in: ctx) } else { draw(a, in: ctx) }
+        }
     }
 
     /// Fond de la feuille, seulement si elle dépasse de l'image : sans cela, une image transparente le reste.
@@ -115,7 +117,13 @@ public enum Renderer {
             if a.kind == .callout { drawCallout(a, ctx) } else if a.hasPaper { drawLabel(a, ctx) }
             drawText(a, at: CGPoint(x: f.minX + a.padding.width, y: f.minY + a.textTop), ctx)
 
-        case .pixelate:
+        case .pen:
+            ctx.setStrokeColor(a.color.cgColor())
+            ctx.setLineWidth(a.lineWidth); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+            if a.dashed { ctx.setLineDash(phase: 0, lengths: [a.lineWidth * 1.6 + 2, a.lineWidth * 2 + 3]) }
+            ctx.addPath(a.penPath); ctx.strokePath()
+
+        case .pixelate, .loupe: // dessinés avec l'image, plus haut
             break
         }
     }

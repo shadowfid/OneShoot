@@ -34,7 +34,7 @@ extension Renderer {
         let sheet = state.crop ?? CGRect(origin: .zero, size: size)
         guard let b = state.backdrop else {
             drawPaper(state.paper, sheet: sheet, size: size, in: ctx)
-            draw(image: image, size: size, annotations: state.annotations, in: ctx)
+            draw(image: image, size: size, annotations: state.annotations, paper: state.paper, sheet: state.crop, in: ctx)
             return
         }
         let outer = state.outer(size), (from, to) = b.colors
@@ -51,7 +51,7 @@ extension Renderer {
         ctx.addPath(CGPath(roundedRect: sheet, cornerWidth: r, cornerHeight: r, transform: nil))
         ctx.clip()
         drawPaper(state.paper, sheet: sheet, size: size, in: ctx)
-        draw(image: image, size: size, annotations: state.annotations, in: ctx)
+        draw(image: image, size: size, annotations: state.annotations, paper: state.paper, sheet: state.crop, in: ctx)
         ctx.endTransparencyLayer()
         ctx.restoreGState()
     }

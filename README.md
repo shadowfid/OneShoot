@@ -20,6 +20,8 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Texte complet** : cliquer pour écrire, ou tracer la zone d'écriture. Toutes les polices du Mac, gras, italique, souligné, barré, alignement et taille, même pendant la saisie.
 - **Opacité** : réglable pour les textes, formes, flèches, bulles, tampons et surligneur, un par un ou ensemble.
 - **Dossiers** : ranger les captures par client ou par projet, et n'afficher qu'un dossier.
+- **Crayon** : dessiner à main levée, en trait plein ou pointillé. ⇧ enfoncée, le trait reste droit.
+- **Loupe** : agrandir un détail de l'image, relié à l'endroit d'où il vient. Un détail flouté, couvert ou recadré le reste dans la loupe.
 - **Pipette** : relever une couleur dans l'image, avec une loupe, et copier son code (`#1F7AF2`).
 - **QR codes** : lire ceux de la capture, copier leur contenu ou ouvrir le site. La lecture se fait sur le Mac.
 - **Tampons et logo** : poser son logo, des mots (« Validé », « Confidentiel » ou les siens) ou un symbole. Un tampon garde ses proportions, se range dans un coin et peut être transparent.
@@ -48,6 +50,8 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌘Z / ⇧⌘Z | Annuler / rétablir |
 | ⌘1 à ⌘9 | Choisir un outil, dans l'ordre de la barre |
 | ⌥⌘T | Choisir l'outil Tampon |
+| ⌥⌘R | Choisir l'outil Crayon |
+| ⌥⌘L | Choisir l'outil Loupe |
 | ⌥⌘C | Relever une couleur |
 | ⌥⌘K | Lire un QR code |
 | ⌘B / ⌘I / ⌘U | Gras / italique / souligné, pour un texte ou une bulle |

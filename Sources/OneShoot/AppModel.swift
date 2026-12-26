@@ -3,7 +3,7 @@ import OneShootCore
 import UniformTypeIdentifiers
 
 enum Tool: String, CaseIterable, Identifiable {
-    case select, shape, arrow, text, callout, number, highlight, pixelate, crop, stamp
+    case select, shape, arrow, text, callout, number, highlight, pixelate, crop, stamp, pen, loupe
     var id: String { rawValue }
 
     var label: String {
@@ -18,6 +18,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .pixelate: return "Flouter"
         case .crop: return "Recadrer"
         case .stamp: return "Tampon"
+        case .pen: return "Crayon"
+        case .loupe: return "Loupe"
         }
     }
     var symbol: String {
@@ -32,6 +34,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .pixelate: return "checkerboard.rectangle"
         case .crop: return "crop"
         case .stamp: return "seal"
+        case .pen: return "scribble.variable"
+        case .loupe: return "plus.magnifyingglass"
         }
     }
 }
@@ -64,6 +68,7 @@ struct Style: Equatable, Codable {
     var family: String?
     var bold = true, italic = false, underline = false, strike = false
     var align: TextAlign?
+    var zoom: CGFloat = 2
 }
 
 extension Style {
@@ -76,17 +81,17 @@ extension Style {
         try read(.callout, &callout); try read(.blur, &blur); try read(.area, &area); try read(.outside, &outside); try read(.strength, &strength)
         try read(.dashed, &dashed); try read(.tinted, &tinted); try read(.rounded, &rounded)
         try read(.arrow, &arrow); try read(.look, &look); try read(.font, &font)
-        try read(.stamp, &stamp); try read(.opacity, &opacity); try read(.tilted, &tilted)
+        try read(.stamp, &stamp); try read(.opacity, &opacity); try read(.tilted, &tilted); try read(.zoom, &zoom)
         try read(.bold, &bold); try read(.italic, &italic); try read(.underline, &underline); try read(.strike, &strike)
         family = try c.decodeIfPresent(String.self, forKey: .family); align = try c.decodeIfPresent(TextAlign.self, forKey: .align)
     }
 
     init(_ a: Annotation) {
         self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
-                  callout: a.callout, blur: a.blur, area: a.points.isEmpty ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength,
+                  callout: a.callout, blur: a.blur, area: a.points.isEmpty || a.kind != .pixelate ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength,
                   dashed: a.dashed, tinted: a.tinted, rounded: a.rounded, arrow: a.arrow, look: a.look, font: a.fontStyle,
                   stamp: a.stamp ?? .words("Validé"), opacity: a.opacity, tilted: a.tilted,
-                  family: a.family, bold: a.bold, italic: a.italic, underline: a.underline, strike: a.strike, align: a.align)
+                  family: a.family, bold: a.bold, italic: a.italic, underline: a.underline, strike: a.strike, align: a.align, zoom: a.zoom)
     }
 
     func applied(to a: Annotation) -> Annotation {
@@ -94,7 +99,7 @@ extension Style {
         a.color = color; a.lineWidth = lineWidth; a.fontSize = fontSize; a.filled = filled
         a.callout = callout; a.blur = blur; a.oval = area == .oval; a.outside = outside; a.strength = strength
         a.dashed = dashed; a.tinted = tinted; a.rounded = rounded; a.arrow = arrow; a.look = look; a.fontStyle = font
-        a.family = family; a.bold = bold; a.italic = italic; a.underline = underline; a.strike = strike; a.align = align
+        a.family = family; a.bold = bold; a.italic = italic; a.underline = underline; a.strike = strike; a.align = align; a.zoom = zoom
         if a.kind != .pixelate { a.opacity = opacity }
         if a.kind == .stamp {
             let side = a.stampSide, center = CGPoint(x: a.frame.midX, y: a.frame.midY), changed = a.stamp != stamp || a.tilted != tilted
@@ -136,10 +141,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var shape = AnnotationKind.rectangle
     @Published private var styles: [AnnotationKind: Style] = [
         .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black, lineWidth: 32),
-        .stamp: Style(color: .green)]
+        .stamp: Style(color: .green), .loupe: Style(lineWidth: 3)]
     @Published private(set) var logos: [Logo] = []
     /// Taille du dernier tampon réglé à la main : le suivant la reprend.
     var stampSide: CGFloat?
+    /// Taille de la dernière loupe réglée à la main.
+    var loupeSide: CGFloat?
     @Published var error: String?
     /// Information à montrer, sans gravité.
     @Published var notice: String?
@@ -262,7 +269,7 @@ final class AppModel: ObservableObject {
         undo.removeAllActions()
         selection = nil
         lastNumber = nil
-        stampSide = nil
+        stampSide = nil; loupeSide = nil
         pendingCrop = nil
         stopCut()
         stopPicking()

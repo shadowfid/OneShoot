@@ -888,6 +888,52 @@ struct GestureTests {
         #expect(m.store.load().first { $0.id == ids[0] }?.project == "Banque")
     }
 
+    @Test func penDrawsFreely() throws {
+        let e = try Editor(), m = e.model
+        e.step { m.pick(.pen) }
+        e.step { e.driver.drag(CGPoint(x: 40, y: 40), CGPoint(x: 140, y: 90)) }
+        // Rien ne reste choisi : le trait suivant part d'où l'on veut.
+        e.step { e.driver.drag(CGPoint(x: 90, y: 65), CGPoint(x: 90, y: 150)) }
+        #expect(m.state.annotations.map(\.kind) == [.pen, .pen] && m.selection == nil && m.tool == .pen)
+        #expect(m.state.annotations[0].points.first == CGPoint(x: 40, y: 40) && m.state.annotations[0].points.last == CGPoint(x: 140, y: 90))
+        // Maj : trait droit, ici horizontal.
+        e.step { e.driver.drag(CGPoint(x: 40, y: 200), CGPoint(x: 200, y: 206), flags: .shift) }
+        let line = try #require(m.state.annotations.last)
+        #expect(line.points.count == 2 && line.points.allSatisfy { $0.y == 200 })
+        e.step { e.driver.click(CGPoint(x: 300, y: 200)) }
+        #expect(m.state.annotations.count == 3)
+        // Un trait se choisit, change d'épaisseur et se déplace.
+        e.step { m.pick(.select); e.driver.click(CGPoint(x: 90, y: 140)) }
+        #expect(m.selected?.kind == .pen && m.styledKind == .pen)
+        var s = m.style; s.lineWidth = 12
+        e.step { m.setStyle(s) }
+        #expect(m.state.annotations[1].lineWidth == 12 && m.state.annotations[1].points.count > 1)
+        #expect(m.store.load().first?.state == m.state)
+    }
+
+    @Test func loupeIsPlacedFromItsTarget() throws {
+        let e = try Editor(), m = e.model
+        e.step { m.pick(.loupe) }
+        e.step { e.driver.drag(CGPoint(x: 60, y: 60), CGPoint(x: 260, y: 160)) }
+        let a = try #require(m.state.annotations.first)
+        #expect(a.kind == .loupe && a.end == CGPoint(x: 60, y: 60) && a.start == CGPoint(x: 260, y: 160) && m.selection == a.id)
+        // Le point central du détail se déplace ; la loupe reste.
+        e.step { e.driver.drag(CGPoint(x: 60, y: 60), CGPoint(x: 90, y: 200)) }
+        #expect(m.state.annotations[0].end == CGPoint(x: 90, y: 200) && m.state.annotations[0].start == a.start)
+        // Tirer un coin agrandit, et la suivante reprend cette taille.
+        let f = m.state.annotations[0].frame
+        e.step { e.driver.drag(CGPoint(x: f.maxX, y: f.maxY), CGPoint(x: f.maxX + 20, y: f.maxY + 20)) }
+        #expect(m.state.annotations[0].loupeSide == f.width + 20)
+        e.step { m.selection = nil; e.driver.click(CGPoint(x: 30, y: 270)) }
+        let b = try #require(m.state.annotations.last)
+        #expect(m.state.annotations.count == 2 && b.loupeSide == f.width + 20 && m.sheet.contains(b.frame))
+        // Grossissement, pour l'élément choisi.
+        var s = m.style; s.zoom = 3
+        e.step { m.setStyle(s) }
+        #expect(m.state.annotations.last?.zoom == 3 && m.state.annotations.first?.zoom == 2)
+        #expect(m.store.load().first?.state == m.state)
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -1465,6 +1511,18 @@ struct SelectionTests {
                 model.selection = list[0].id
                 try await shoot("tampon-choisi", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1240))
             }
+            var pen = Annotation(kind: .pen, start: .zero, end: .zero, color: .red, lineWidth: 6)
+            pen.points = (0...60).map { i in let t = CGFloat(i) / 60 * 2.1 * .pi; return CGPoint(x: 330 + 92 * cos(t - 2) + CGFloat(i) * 0.15, y: 452 + 34 * sin(t - 2)) }
+            var under = pen; under.id = UUID(); under.color = .blue; under.dashed = true
+            under.points = (0...50).map { i in CGPoint(x: 130 + CGFloat(i) * 5, y: 640 + 6 * sin(CGFloat(i) / 3)) }
+            var glass = Annotation(kind: .loupe, start: CGPoint(x: 560, y: 270), end: CGPoint(x: 640, y: 455), color: .red, lineWidth: 3)
+            glass.loupeSide = 210
+            var square = glass; square.id = UUID(); square.start = CGPoint(x: 250, y: 260); square.end = CGPoint(x: 210, y: 92); square.rounded = true; square.zoom = 3; square.color = .blue; square.loupeSide = 170
+            model.state.annotations = [pen, under, glass, square]
+            model.pick(.select); model.selection = glass.id
+            try await shoot("loupe-choisie", RootView(model: model) { _ in }, CGSize(width: 990, height: 900))
+            model.pick(.pen)
+            try await shoot("crayon", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))
             var zone = Annotation(kind: .text, start: CGPoint(x: 120, y: 150), end: .zero, color: .blue, text: "Une zone d’écriture tracée à la souris : le texte passe seul à la ligne.", fontSize: 26)
             zone.textWidth = 330; zone.look = .box; zone.align = .center; zone.italic = true
             var pale = Annotation(kind: .text, start: CGPoint(x: 560, y: 180), end: .zero, color: .red, text: "Opacité 50 %", fontSize: 34)

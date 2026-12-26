@@ -101,6 +101,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .number: return hit(p)?.kind == .number ? .openHand : .crosshair
         case .stamp: return hit(p)?.kind == .stamp ? .openHand : .crosshair
         case .pixelate where blur.area == .brush: return brushCursor(blur.lineWidth)
+        case .pen: return brushCursor(model.style(for: .pen).lineWidth)
+        case .loupe: return hit(p)?.kind == .loupe ? .openHand : .crosshair
         default: return .crosshair
         }
     }
@@ -270,9 +272,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
             // Pas de point à ajouter là où il collerait à une autre poignée.
             for (i, p) in a.bendSpots.enumerated() where !all.contains(where: { hypot($0.1.x - p.x, $0.1.y - p.y) * mag < 20 }) { all.append((.bend(i), p)) }
             return all
-        case .number: return []
-        // Par les coins seulement : un tampon garde ses proportions.
-        case .stamp: return Grip.all.filter { $0.dx != 0 && $0.dy != 0 }.map { (.edge($0), $0.point(in: a.frame)) }
+        case .number, .pen: return []
+        // Par les coins seulement : un tampon et une loupe gardent leurs proportions.
+        case .stamp, .loupe: return (a.kind == .loupe ? [(.end, a.end)] : []) + Grip.all.filter { $0.dx != 0 && $0.dy != 0 }.map { (.edge($0), $0.point(in: a.frame)) }
         case .callout, .text:
             // Sur un petit cadre, on garde les coins : le milieu doit rester libre pour le déplacer.
             let f = a.frame, tall = f.height * mag >= 36, wide = f.width * mag >= 36
@@ -424,12 +426,24 @@ final class CanvasView: NSView, NSTextViewDelegate {
             model.selection = nil
             drag = .place(freshStamp(at: clamp(p)))
             needsDisplay = true
+        case .loupe:
+            // On part du détail à agrandir et on glisse jusqu'à l'endroit de la loupe.
+            if let a = hit(p), a.kind == .loupe {
+                model.selection = a.id
+                drag = .move([a], from: p)
+                updateCursor()
+                return
+            }
+            model.selection = nil
+            var a = fresh(.loupe, at: clamp(p))
+            a.loupeSide = model.loupeSide ?? max(90, min(320, min(model.sheet.width, model.sheet.height) * 0.32))
+            drag = .callout(a)
         default:
             if movesSelection(at: p), let a = model.selected { drag = .move([a], from: p); updateCursor(); return }
             guard let kind = model.toolKind else { return }
             model.selection = nil
             var a = fresh(kind, at: clamp(p))
-            if kind == .pixelate, model.style(for: kind).area == .brush { a.points = [a.start] }
+            if kind == .pen || kind == .pixelate && model.style(for: kind).area == .brush { a.points = [a.start] }
             drag = .create(a)
         }
     }
@@ -466,7 +480,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch drag {
         case .create(var a) where !a.points.isEmpty:
             let q = clamp(p)
-            if let l = a.points.last, hypot(q.x - l.x, q.y - l.y) >= 2 { a.points.append(q) }
+            if a.kind == .pen, shift { a.points = [a.start, clamp(constrained(p, from: a.start, arrow: true))] } // Maj : trait droit
+            else if let l = a.points.last, hypot(q.x - l.x, q.y - l.y) >= min(2, 2 / mag) { a.points.append(q) }
             drag = .create(a)
         case .create(var a):
             a.end = clamp(shift ? constrained(p, from: a.start, arrow: a.kind == .arrow) : p)
@@ -533,6 +548,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .via(let i): a.via[i] = p
         case .bend(let i): a = a.bending(at: i, to: p)
         case .edge(let edge) where a.kind.isWritten: a = a.resized(edge, to: p)
+        case .edge(let edge) where a.kind == .loupe: a = a.resizedLoupe(edge, to: p)
         case .edge(let edge) where a.kind == .stamp: a = a.resizedStamp(edge, to: p)
         case .edge(let edge):
             let r = edge.resize(a.frame, to: p)
@@ -551,6 +567,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
             guard a.points.count > 1 || hypot(a.end.x - a.start.x, a.end.y - a.start.y) >= 4 else { return }
             add(a)
         case .place(let a): add(a)
+        case .callout(let a) where a.kind == .loupe:
+            // Un simple clic pose la loupe à côté du détail.
+            add(hypot(a.end.x - a.start.x, a.end.y - a.start.y) * mag < 8 ? a.beside(in: model.sheet) : a)
         case .callout(var a):
             // Un simple clic pose la bulle en haut à droite du point montré.
             if hypot(a.end.x - a.start.x, a.end.y - a.start.y) < 8 {
@@ -572,6 +591,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .resize(_, .via), .resize(_, .bend): model.commit("Courber")
         case .resize:
             if let a = model.selected, a.kind == .stamp { model.stampSide = a.stampSide }
+            if let a = model.selected, a.kind == .loupe { model.loupeSide = a.loupeSide }
             model.commit("Redimensionner")
         case .newCrop, .moveCrop, .resizeCrop: if let c = model.pendingCrop { model.makeRoom(around: c) }
         case .resizeWriting: window?.makeFirstResponder(editor) // on continue d'écrire
@@ -581,7 +601,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     private func add(_ a: Annotation) {
         model.state.annotations.append(a)
-        model.selection = a.id
+        // Au crayon, on trace souvent plusieurs traits de suite : aucun ne reste choisi.
+        model.selection = a.kind == .pen ? nil : a.id
         if a.kind == .number { model.lastNumber = a.id }
         model.commit(model.tool.label)
     }

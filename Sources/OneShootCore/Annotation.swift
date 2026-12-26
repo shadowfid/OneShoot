@@ -22,7 +22,7 @@ public struct RGBA: Codable, Hashable, Sendable {
 }
 
 public enum AnnotationKind: String, Codable, Sendable {
-    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate, stamp
+    case rectangle, ellipse, triangle, arrow, text, callout, number, highlight, pixelate, stamp, pen, loupe
 
     /// Formes fermées, dessinées en contour ou pleines.
     public static let shapes: [AnnotationKind] = [.rectangle, .ellipse, .triangle]
@@ -95,7 +95,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     /// Floutage : zone ovale, tout sauf la zone, et force de 0 à 1.
     public var oval = false, outside = false
     public var strength: CGFloat = 0.4
-    /// Trajet du pinceau, pour un floutage à main levée ; `lineWidth` est alors la taille du pinceau.
+    /// Trajet du crayon, ou du pinceau pour un floutage à main levée ; `lineWidth` est alors la taille du pinceau.
     public var points: [CGPoint] = []
     /// De 0 à 1, pour tout sauf un floutage, qui doit toujours cacher.
     public var opacity: CGFloat = 1
@@ -106,6 +106,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var via: [CGPoint] = []
     /// Lignes de texte couvertes par un surligneur qui suit le texte ; vide pour un simple rectangle.
     public var lines: [CGRect] = []
+    /// Loupe : côté ou diamètre, et grossissement.
+    public var loupeSide: CGFloat = 0, zoom: CGFloat = 2
 
     public init(kind: AnnotationKind, start: CGPoint, end: CGPoint, color: RGBA = .red,
                 lineWidth: CGFloat = 4, text: String = "", fontSize: CGFloat = 20, filled: Bool = false) {
@@ -150,6 +152,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         tilted = try c.decodeIfPresent(Bool.self, forKey: .tilted) ?? true
         via = try c.decodeIfPresent([CGPoint].self, forKey: .via) ?? []
         lines = try c.decodeIfPresent([CGRect].self, forKey: .lines) ?? []
+        loupeSide = try c.decodeIfPresent(CGFloat.self, forKey: .loupeSide) ?? 0
+        zoom = try c.decodeIfPresent(CGFloat.self, forKey: .zoom) ?? 2
     }
 
     /// Étiquette aux bouts ronds.
@@ -230,6 +234,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             return kind == .text ? CGRect(x: start.x, y: start.y, width: w, height: h)
                 : CGRect(x: start.x - w / 2, y: start.y - h / 2, width: w, height: h)
         }
+        if kind == .loupe { return CGRect(x: start.x - loupeSide / 2, y: start.y - loupeSide / 2, width: loupeSide, height: loupeSide) }
         if kind == .number { // pastille centrée sur le point cliqué, élargie à partir de deux chiffres
             let h = ceil(fontSize * 1.8), w = max(h, ceil(attributedText.size().width + fontSize * 0.9))
             return CGRect(x: start.x - w / 2, y: start.y - h / 2, width: w, height: h)
@@ -241,7 +246,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public func moved(dx: CGFloat, dy: CGFloat) -> Annotation {
         var a = self
         a.start.x += dx; a.start.y += dy
-        if kind == .callout { return a } // la pointe reste sur ce qu'elle montre
+        if kind == .callout || kind == .loupe { return a } // la pointe reste sur ce qu'elle montre, et la loupe sur son détail
         a.end.x += dx; a.end.y += dy
         a.points = points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
         a.lines = lines.map { $0.offsetBy(dx: dx, dy: dy) }
@@ -439,6 +444,11 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             // Un flou « autour » se saisit par le bord : ce qui reste net doit rester cliquable.
             if outside { return area.copy(strokingWithWidth: 2 * tolerance + 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(p) }
             return area.contains(p) || frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) && !oval && points.isEmpty
+        case .pen:
+            return zip(points, points.dropFirst()).contains { Self.distance(from: p, toSegment: $0, $1) <= lineWidth / 2 + tolerance }
+        case .loupe:
+            let ring = spotPath.copy(strokingWithWidth: lineWidth + 2 * tolerance, lineCap: .round, lineJoin: .round, miterLimit: 1)
+            return loupePath.contains(p) || ring.contains(p)
         case .highlight where !lines.isEmpty:
             return lines.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(p) }
         case .text, .number, .highlight, .stamp:

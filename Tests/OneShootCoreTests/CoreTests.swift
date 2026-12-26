@@ -737,3 +737,77 @@ private func qr(_ s: String) throws -> CGImage {
     // Seules les adresses web s'ouvrent.
     for t in ["file:///etc/hosts", "javascript:alert(1)", "WIFI:S:Bureau;;", "https://", "voir https://exemple.test", "tel:0612345678"] { #expect(ReadCode(t).link == nil, "\(t)") }
 }
+
+private func loupe(at c: CGPoint, on t: CGPoint, side: CGFloat = 60, zoom: CGFloat = 2) -> Annotation {
+    var a = Annotation(kind: .loupe, start: c, end: t, color: .red, lineWidth: 2)
+    a.loupeSide = side; a.zoom = zoom
+    return a
+}
+/// Image grise avec un carré noir de 10 points, de (20, 20) à (30, 30).
+private func marked() -> CGImage {
+    let mark = Annotation(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 30, y: 30), color: .black, filled: true)
+    return Renderer.render(image: plain(200, 100), scale: 1, state: EditState(annotations: [mark]))!
+}
+
+@Test func loupeEnlargesItsTarget() throws {
+    let image = marked(), a = loupe(at: CGPoint(x: 140, y: 50), on: CGPoint(x: 25, y: 25))
+    func shown(_ list: [Annotation], crop: CGRect? = nil) throws -> CGImage { try #require(Renderer.render(image: image, scale: 1, state: EditState(annotations: list, crop: crop))) }
+    let back = pixel(image, 80, 80)[0], out = try shown([a])
+    // Le carré fait maintenant 20 points : noir à 8 du centre, plus à 14.
+    for (dx, dy) in [(0, 0), (8, 0), (-8, 0), (0, 8), (0, -8)] { #expect(pixel(out, 140 + dx, 50 + dy)[0] < 40, "\(dx) \(dy)") }
+    for (dx, dy) in [(14, 0), (0, -14)] { #expect(abs(pixel(out, 140 + dx, 50 + dy)[0] - back) < 8, "\(dx) \(dy)") }
+    var big = a
+    big.zoom = 4 // 40 points
+    #expect(pixel(try shown([big]), 154, 50)[0] < 40)
+    #expect(a.frame == CGRect(x: 110, y: 20, width: 60, height: 60))
+    #expect(try JSONDecoder().decode(Annotation.self, from: JSONEncoder().encode(big)) == big)
+}
+
+@Test func loupeNeverUncoversWhatIsHidden() throws {
+    let image = marked(), a = loupe(at: CGPoint(x: 140, y: 50), on: CGPoint(x: 25, y: 25)), area = (CGPoint(x: 5, y: 5), CGPoint(x: 45, y: 45))
+    func centre(_ list: [Annotation], crop: CGRect? = nil, dx: Int = 0) throws -> [Int] {
+        pixel(try #require(Renderer.render(image: image, scale: 1, state: EditState(annotations: list, crop: crop))), 140 + dx - Int(crop?.minX ?? 0), 50)
+    }
+    var hide = Annotation(kind: .pixelate, start: area.0, end: area.1, color: .blue)
+    hide.blur = .solid
+    let cover = Annotation(kind: .rectangle, start: area.0, end: area.1, color: .blue, filled: true)
+    // Un cache, une forme pleine dessous, et une forme pleine posée après la loupe.
+    for list in [[hide, a], [cover, a], [a, cover]] {
+        let c = try centre(list)
+        #expect(c[2] > 200 && c[0] < 80, "\(c)")
+    }
+    // Ce que le recadrage retire ne revient pas : la loupe montre du papier.
+    #expect(try centre([a], crop: CGRect(x: 60, y: 0, width: 140, height: 100))[0] > 250)
+}
+
+@Test func loupeMovesAndResizes() {
+    let a = loupe(at: CGPoint(x: 140, y: 50), on: CGPoint(x: 25, y: 25))
+    #expect(a.moved(dx: 10, dy: 5).start == CGPoint(x: 150, y: 55) && a.moved(dx: 10, dy: 5).end == a.end)
+    let b = a.resizedLoupe(Grip(1, 1), to: CGPoint(x: 190, y: 90))
+    #expect(b.frame == CGRect(x: 110, y: 20, width: 80, height: 80))
+    let c = a.resizedLoupe(Grip(-1, -1), to: CGPoint(x: 169, y: 79))
+    #expect(c.loupeSide == Annotation.smallestLoupe && c.frame.maxX == 170 && c.frame.maxY == 80)
+    #expect(a.contains(CGPoint(x: 140, y: 30), tolerance: 2) && a.contains(CGPoint(x: 40, y: 25), tolerance: 2)) // la loupe et le tour du détail
+    #expect(!a.contains(CGPoint(x: 25, y: 25), tolerance: 2) && !a.contains(CGPoint(x: 80, y: 90), tolerance: 2))
+    // Toujours dans la feuille quand elle est posée d'un clic.
+    let sheet = CGRect(x: 0, y: 0, width: 400, height: 300)
+    for t in [CGPoint(x: 5, y: 5), CGPoint(x: 395, y: 5), CGPoint(x: 5, y: 295), CGPoint(x: 395, y: 295)] {
+        #expect(sheet.contains(loupe(at: t, on: t, side: 90).beside(in: sheet).frame), "\(t)")
+    }
+}
+
+@Test func penFollowsItsPath() throws {
+    var a = Annotation(kind: .pen, start: CGPoint(x: 10, y: 50), end: CGPoint(x: 10, y: 50), color: .red, lineWidth: 6)
+    a.points = stride(from: 10, through: 90, by: 4).map { CGPoint(x: CGFloat($0), y: 50) }
+    let out = try #require(Renderer.render(image: plain(100, 100), scale: 1, state: EditState(annotations: [a])))
+    #expect(isRed(pixel(out, 12, 50)) && isRed(pixel(out, 50, 50)) && isRed(pixel(out, 88, 50)) && !isRed(pixel(out, 50, 60)))
+    #expect(a.contains(CGPoint(x: 50, y: 52), tolerance: 1) && !a.contains(CGPoint(x: 50, y: 60), tolerance: 1))
+    #expect(a.moved(dx: 0, dy: 10).points.first == CGPoint(x: 10, y: 60))
+}
+
+@Test func bandKeepsLoupesInShape() throws {
+    func after(_ a: Annotation) throws -> [Annotation] { try #require(Cut.band(image: plain(200, 400), scale: 1, state: EditState(annotations: [a]), from: 100, to: 200)).state.annotations }
+    let kept = try #require(try after(loupe(at: CGPoint(x: 100, y: 300), on: CGPoint(x: 50, y: 250))).first)
+    #expect(kept.start == CGPoint(x: 100, y: 200) && kept.end == CGPoint(x: 50, y: 150) && kept.loupeSide == 60)
+    #expect(try after(loupe(at: CGPoint(x: 100, y: 300), on: CGPoint(x: 50, y: 150))).isEmpty) // son détail a disparu
+}

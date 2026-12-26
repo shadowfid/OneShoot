@@ -29,6 +29,11 @@ public enum Cut {
             let f = item.frame
             if f.minY >= a, f.maxY <= b, !item.outside { return nil }
             var n = item
+            if item.kind == .loupe { // ni la loupe ni son détail ne s'écrasent ; sans son détail, elle n'a plus rien à montrer
+                guard item.end.y <= a || item.end.y >= b else { return nil }
+                n = item.moved(dx: 0, dy: y(f.minY) - f.minY); n.end = move(item.end)
+                return n
+            }
             if item.kind == .stamp { return item.moved(dx: 0, dy: y(f.minY) - f.minY) } // un tampon ne s'écrase pas
             n.start = move(item.start); n.end = move(item.end)
             n.points = item.points.map(move)
