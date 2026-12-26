@@ -148,11 +148,11 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
     let a = Annotation(kind: .callout, start: CGPoint(x: 300, y: 200), end: .zero, text: text, fontSize: 16)
     let one = Annotation(kind: .callout, start: CGPoint(x: 300, y: 200), end: .zero, text: "Ici", fontSize: 16)
     #expect(a.frame.width <= 16 * 16 + 2 * a.padding.width && a.frame.height > one.frame.height)
-    let wide = a.widened(Grip(1, 0), to: CGPoint(x: a.frame.maxX + 200, y: 0))
+    let wide = a.resized(Grip(1, 0), to: CGPoint(x: a.frame.maxX + 200, y: 0))
     #expect(abs(wide.frame.minX - a.frame.minX) < 0.01 && abs(wide.frame.minY - a.frame.minY) < 0.01)
     #expect(abs(wide.frame.maxX - (a.frame.maxX + 200)) < 0.01 && wide.frame.height < a.frame.height)
     // On ne peut pas la réduire à rien.
-    #expect(a.widened(Grip(-1, 0), to: CGPoint(x: 5000, y: 0)).frame.width >= 48)
+    #expect(a.resized(Grip(-1, 0), to: CGPoint(x: 5000, y: 0)).frame.width >= 48)
 }
 
 @Test(arguments: BlurMode.allCases) func blurCoversInsideOrAround(mode: BlurMode) throws {

@@ -13,6 +13,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case callout(Annotation)
         case move(Annotation, from: CGPoint)
         case resize(Annotation, Handle)
+        case resizeWriting(Annotation, Handle)
         case newCrop(from: CGPoint)
         case moveCrop(CGRect, from: CGPoint)
         case resizeCrop(CGRect, Grip)
@@ -20,6 +21,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private var drag: Drag?
     private var editing: Annotation?
     private var editor: NSTextView?
+    /// Bulle réglée à la souris pendant la saisie : elle reste où l'utilisateur l'a mise.
+    private var placedByHand = false
     private let textUndo = UndoManager()
 
     init(model: AppModel) {
@@ -87,7 +90,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             ctx.setLineWidth(1.5 / mag)
             ctx.stroke(c)
             Grip.all.forEach { drawHandle(at: $0.point(in: c), ctx) }
-        } else if let a = model.selected, a.id != editing?.id {
+        } else if let a = editing == nil ? model.selected : written.flatMap({ $0.kind == .callout ? $0 : nil }) {
             if a.kind != .arrow {
                 ctx.setStrokeColor(Theme.navyNS.cgColor)
                 ctx.setLineWidth(1 / mag)
@@ -111,7 +114,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch a.kind {
         case .arrow: return [(.start, a.start), (.end, a.end)]
         case .text, .number: return []
-        case .callout: return [(.end, a.end)] + [Grip(-1, 0), Grip(1, 0)].map { (.edge($0), $0.point(in: a.frame)) }
+        case .callout:
+            // Sur une petite bulle, on garde les coins : le milieu doit rester libre pour la déplacer.
+            let f = a.frame, tall = f.height * mag >= 36, wide = f.width * mag >= 36
+            return [(.end, a.end)] + Grip.all.filter { ($0.dx != 0 || tall) && ($0.dy != 0 || wide) }.map { (.edge($0), $0.point(in: f)) }
         case .pixelate where !a.points.isEmpty: return []
         default: return Grip.all.map { (.edge($0), $0.point(in: a.frame)) }
         }
@@ -128,13 +134,32 @@ final class CanvasView: NSView, NSTextViewDelegate {
         return CGPoint(x: max(r.minX, min(r.maxX, p.x)), y: max(r.minY, min(r.maxY, p.y)))
     }
     private func near(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) <= 9 / mag }
+    /// Poignée la plus proche de `p`, s'il y en a une à portée.
+    private func handle(of a: Annotation, at p: CGPoint) -> Handle? {
+        func far(_ q: CGPoint) -> CGFloat { hypot(q.x - p.x, q.y - p.y) }
+        return handles(of: a).filter { near($0.1, p) }.min { far($0.1) < far($1.1) }?.0
+    }
+    /// Poignée de la bulle en cours de saisie.
+    private func writingHandle(at p: CGPoint) -> (Annotation, Handle)? {
+        guard let a = written, a.kind == .callout, let h = handle(of: a, at: p) else { return nil }
+        return (a, h)
+    }
+    /// Le champ de saisie couvre la bulle : ses poignées passent avant lui.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let q = superview.map { convert(point, from: $0) } ?? point
+        if editing != nil, writingHandle(at: CGPoint(x: q.x + visible.minX, y: q.y + visible.minY)) != nil { return self }
+        return super.hitTest(point)
+    }
     private func hit(_ p: CGPoint) -> Annotation? {
         model.state.annotations.last { $0.contains(p, tolerance: 5 / mag) }
     }
 
     override func mouseDown(with e: NSEvent) {
         let p = point(e)
-        if editing != nil { endTextEditing(); return }
+        if editing != nil {
+            if let (a, h) = writingHandle(at: p) { drag = .resizeWriting(a, h) } else { endTextEditing() }
+            return
+        }
         window?.makeFirstResponder(self)
         guard model.image != nil else { return }
 
@@ -145,8 +170,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
             return
         }
         // Les poignées de la sélection passent avant l'outil actif.
-        if let a = model.selected, let h = handles(of: a).first(where: { near($0.1, p) }) {
-            drag = .resize(a, h.0)
+        if let a = model.selected, let h = handle(of: a, at: p) {
+            drag = .resize(a, h)
             return
         }
         switch model.tool {
@@ -206,16 +231,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
             drag = .callout(a)
         case .move(let a, let from):
             model.update(a.moved(dx: p.x - from.x, dy: p.y - from.y))
-        case .resize(var a, let h):
-            switch h {
-            case .start: a.start = shift ? constrained(p, from: a.end, arrow: true) : p
-            case .end: a.end = shift ? constrained(p, from: a.start, arrow: true) : p
-            case .edge(let edge) where a.kind == .callout: a = a.widened(edge, to: p)
-            case .edge(let edge):
-                let r = edge.resize(a.frame, to: p)
-                a.start = r.origin; a.end = CGPoint(x: r.maxX, y: r.maxY)
-            }
-            model.update(a)
+        case .resize(let a, let h):
+            model.update(resized(a, h, to: p, shift))
+        case .resizeWriting(let a, let h):
+            editing = resized(a, h, to: p, shift)
+            placedByHand = true
+            sizeEditor()
         case .newCrop(let s):
             let q = clamp(shift ? constrained(p, from: s, arrow: false) : p)
             let r = CGRect(x: min(s.x, q.x), y: min(s.y, q.y), width: abs(q.x - s.x), height: abs(q.y - s.y))
@@ -231,6 +252,19 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case nil: return
         }
         needsDisplay = true
+    }
+
+    private func resized(_ a: Annotation, _ h: Handle, to p: CGPoint, _ shift: Bool) -> Annotation {
+        var a = a
+        switch h {
+        case .start: a.start = shift ? constrained(p, from: a.end, arrow: true) : p
+        case .end: a.end = shift ? constrained(p, from: a.start, arrow: true) : p
+        case .edge(let edge) where a.kind == .callout: a = a.resized(edge, to: p)
+        case .edge(let edge):
+            let r = edge.resize(a.frame, to: p)
+            a.start = r.origin; a.end = CGPoint(x: r.maxX, y: r.maxY)
+        }
+        return a
     }
 
     override func mouseUp(with e: NSEvent) {
@@ -250,6 +284,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             beginTextEditing(a)
         case .move: model.commit("Déplacer")
         case .resize: model.commit("Redimensionner")
+        case .resizeWriting: window?.makeFirstResponder(editor) // on continue d'écrire
         default: break
         }
     }
@@ -286,6 +321,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     private func beginTextEditing(_ a: Annotation) {
         editing = a
+        placedByHand = false
         model.selection = nil
         let tv = NSTextView(frame: .zero)
         tv.isRichText = false
@@ -314,11 +350,13 @@ final class CanvasView: NSView, NSTextViewDelegate {
     private var written: Annotation? {
         guard let tv = editor, var a = editing else { return nil }
         a.text = tv.string.isEmpty || tv.string.hasSuffix("\n") ? tv.string + " " : tv.string
-        return a.settled(in: visible)
+        return placedByHand ? a : a.settled(in: visible)
     }
 
     private func sizeEditor() {
-        guard let tv = editor, let f = written?.frame else { return }
+        guard let tv = editor, let a = written else { return }
+        let f = a.frame
+        tv.textContainer?.size = NSSize(width: min(10_000, a.textLimit), height: 10_000)
         tv.frame = CGRect(x: f.minX - visible.minX, y: f.minY - visible.minY, width: max(f.width + 4, 40), height: f.height)
     }
 
@@ -336,7 +374,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         // D'abord oublier la saisie : retirer la vue peut rappeler cette méthode.
         editing = nil; editor = nil
         a.text = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        a = a.settled(in: visible)
+        if !placedByHand { a = a.settled(in: visible) }
         tv.delegate = nil
         tv.removeFromSuperview()
         textUndo.removeAllActions()

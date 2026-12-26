@@ -369,7 +369,7 @@ private struct Properties: View {
             }
             if kind == .callout {
                 Text(model.selected == nil ? "Appuyez sur ce que vous voulez montrer, glissez jusqu’à l’endroit de la bulle, puis écrivez."
-                     : "Glissez la bulle ou le bout de sa pointe. Tirez un côté pour changer la largeur. Double-clic pour changer le texte.")
+                     : "Glissez la bulle ou le bout de sa pointe. Tirez un bord ou un coin pour l’agrandir, même pendant l’écriture. Double-clic pour changer le texte.")
                     .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
             }
             if kind.isWritten || kind == .number {

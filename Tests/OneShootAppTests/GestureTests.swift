@@ -205,6 +205,52 @@ struct GestureTests {
         #expect(blur.blur == .soft && blur.outside && e.model.store.load().first?.state == e.model.state)
     }
 
+    @Test func calloutGrowsWithTheMouse() throws {
+        let e = try Editor()
+        e.model.pick(.callout)
+        let tip = CGPoint(x: 40, y: 270)
+        e.driver.drag(tip, CGPoint(x: 150, y: 100))
+        try field(e).insertText("Ici", replacementRange: NSRange(location: NSNotFound, length: 0))
+        // Pendant la saisie, le coin se tire alors que le champ de texte est posé dessus.
+        let tv = try field(e)
+        let corner = CGPoint(x: tv.frame.minX, y: tv.frame.minY)
+        #expect(e.canvas.hitTest(e.canvas.convert(CGPoint(x: corner.x + 3, y: corner.y + 3), to: e.canvas.superview)) === e.canvas)
+        #expect(e.canvas.hitTest(e.canvas.convert(CGPoint(x: 150, y: 100), to: e.canvas.superview)) === tv)
+        e.driver.drag(corner, CGPoint(x: 60, y: 30))
+        #expect(try field(e) === tv && e.driver.window.firstResponder === tv)
+        tv.insertText(" et là", replacementRange: NSRange(location: NSNotFound, length: 0))
+        e.step { e.model.endTextEditing() }
+        let a = try #require(e.model.state.annotations.first)
+        #expect(a.text == "Ici et là" && a.end == tip)
+        #expect(abs(a.frame.minX - 60) < 0.01 && abs(a.frame.minY - 30) < 0.01)
+
+        // Une fois posée : le bas descend, le haut et la largeur ne bougent pas.
+        e.step { e.driver.drag(CGPoint(x: a.frame.midX, y: a.frame.maxY), CGPoint(x: a.frame.midX, y: a.frame.maxY + 40)) }
+        let b = try #require(e.model.state.annotations.first)
+        #expect(abs(b.frame.height - a.frame.height - 40) < 0.01 && abs(b.frame.minY - a.frame.minY) < 0.01 && b.frame.width == a.frame.width)
+        #expect(e.model.store.load().first?.state == e.model.state)
+        // Trop rétrécie, elle s'arrête à son texte.
+        e.step { e.driver.drag(CGPoint(x: b.frame.maxX, y: b.frame.maxY), CGPoint(x: b.frame.minX + 5, y: b.frame.minY + 5)) }
+        let c = try #require(e.model.state.annotations.first)
+        #expect(c.textHeight == nil && c.frame.width >= c.fontSize * 3 && c.frame.height > c.fontSize)
+        e.step { e.driver.drag(c.start, CGPoint(x: c.start.x + 30, y: c.start.y + 20)) }
+        #expect(e.model.state.annotations.first?.start == CGPoint(x: c.start.x + 30, y: c.start.y + 20)) // toujours déplaçable
+    }
+
+    /// Image de la saisie d'une bulle agrandie : ONESHOOT_SAISIE=image.png
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_SAISIE"] != nil))
+    func writeCalloutBeingTyped() throws {
+        let e = try Editor()
+        e.model.pick(.callout)
+        e.driver.drag(CGPoint(x: 60, y: 260), CGPoint(x: 200, y: 110))
+        let tv = try field(e)
+        tv.insertText("À vérifier avant l’envoi au client", replacementRange: NSRange(location: NSNotFound, length: 0))
+        e.driver.drag(CGPoint(x: tv.frame.maxX - 4, y: tv.frame.maxY), CGPoint(x: 330, y: 200))
+        let rep = try #require(e.canvas.bitmapImageRepForCachingDisplay(in: e.canvas.bounds))
+        e.canvas.cacheDisplay(in: e.canvas.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ONESHOOT_SAISIE"]!))
+    }
+
     @Test func brushFollowsTheMouse() throws {
         let e = try Editor()
         e.model.pick(.pixelate)

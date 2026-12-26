@@ -51,8 +51,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     /// Forme pleine ; sinon seul le contour est dessiné et le milieu reste transparent.
     public var filled: Bool
     public var callout = CalloutStyle.bubble
-    /// Largeur du texte d'une bulle, si elle a été réglée à la main.
-    public var textWidth: CGFloat?
+    /// Largeur du texte d'une bulle et hauteur minimale, si elles ont été réglées à la main.
+    public var textWidth, textHeight: CGFloat?
     public var blur = BlurMode.mosaic
     /// Floutage : zone ovale, tout sauf la zone, et force de 0 à 1.
     public var oval = false, outside = false
@@ -80,6 +80,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         filled = try c.decodeIfPresent(Bool.self, forKey: .filled) ?? false
         callout = try c.decodeIfPresent(CalloutStyle.self, forKey: .callout) ?? .bubble
         textWidth = try c.decodeIfPresent(CGFloat.self, forKey: .textWidth)
+        textHeight = try c.decodeIfPresent(CGFloat.self, forKey: .textHeight)
         blur = try c.decodeIfPresent(BlurMode.self, forKey: .blur) ?? .mosaic
         oval = try c.decodeIfPresent(Bool.self, forKey: .oval) ?? false
         outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
@@ -101,7 +102,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     }
     public var textSize: CGSize {
         let r = attributedText.boundingRect(with: CGSize(width: textLimit, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin])
-        return CGSize(width: kind == .callout ? textWidth ?? min(textLimit, ceil(r.width)) : ceil(r.width), height: ceil(r.height))
+        return CGSize(width: kind == .callout ? textWidth ?? min(textLimit, ceil(r.width)) : ceil(r.width),
+                      height: max(ceil(r.height), kind == .callout ? textHeight ?? 0 : 0))
     }
     public var font: NSFont { .systemFont(ofSize: fontSize, weight: .semibold) }
     public var attributedText: NSAttributedString {
@@ -166,15 +168,20 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Bulle élargie ou rétrécie en tirant son bord gauche ou droit ; le bord opposé et le haut restent en place.
-    public func widened(_ grip: Grip, to p: CGPoint) -> Annotation {
+    /// Bulle agrandie ou rétrécie par un bord ou un coin ; les côtés opposés restent en place.
+    /// Elle ne devient jamais plus basse que son texte : dans ce cas, sa hauteur le suit de nouveau.
+    public func resized(_ grip: Grip, to p: CGPoint) -> Annotation {
         var a = self
-        let f = frame
-        let w = max(fontSize * 3, (grip.dx > 0 ? p.x - f.minX : f.maxX - p.x) - padding.width * 2)
-        a.textWidth = w
-        let full = w + padding.width * 2
-        a.start.x = grip.dx > 0 ? f.minX + full / 2 : f.maxX - full / 2
-        a.start.y = f.minY + a.frame.height / 2
+        let f = frame, pad = CGSize(width: padding.width * 2, height: padding.height * 2)
+        if grip.dx != 0 { a.textWidth = max(fontSize * 3, (grip.dx > 0 ? p.x - f.minX : f.maxX - p.x) - pad.width) }
+        if grip.dy != 0 {
+            a.textHeight = nil
+            let h = (grip.dy > 0 ? p.y - f.minY : f.maxY - p.y) - pad.height
+            if h > a.textSize.height { a.textHeight = h }
+        }
+        let size = a.frame.size
+        a.start.x = grip.dx < 0 ? f.maxX - size.width / 2 : f.minX + size.width / 2
+        a.start.y = grip.dy < 0 ? f.maxY - size.height / 2 : f.minY + size.height / 2
         return a
     }
 
