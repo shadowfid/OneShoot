@@ -14,11 +14,7 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.5** Projecteur, fond avec marge et ombre, montage avant / après, guide pas à pas en PDF.
 
-## 0.6 Viser plus facilement
-
-- Mire plus grande, au choix entre plusieurs modèles, tailles et couleurs
-- Loupe plus grande
-- Réglage au pixel près avec les flèches du clavier
+**0.6** Mire plus grande, au choix entre quatre modèles, trois tailles et cinq couleurs. Loupe ronde et plus grande. Réglage fin avec les flèches du clavier.
 
 ## Ensuite
 

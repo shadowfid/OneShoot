@@ -443,6 +443,25 @@ struct GestureTests {
         #expect(e.model.captures.count == 3)
     }
 
+    @Test func reticleStaysVisibleAndIsRemembered() throws {
+        for style in Reticle.Style.allCases {
+            for size in Reticle.Size.allCases {
+                let r = Reticle(style: style, size: size), c = r.cursor
+                #expect(c.hotSpot == NSPoint(x: c.image.size.width / 2, y: c.image.size.height / 2))
+                #expect(c.image.size.width >= 52) // la croix du système fait environ 20 points
+                let box = r.path(at: .zero).boundingBox
+                #expect(abs(box.midX) < 0.01 && abs(box.midY) < 0.01 && box.width < size.side)
+                // Aucun trait ne passe sur le point visé.
+                #expect(!r.path(at: .zero).copy(strokingWithWidth: size.line + 4, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(.zero))
+            }
+        }
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        #expect(Reticle.saved(d) == Reticle())
+        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d)
+        m.reticle = Reticle(style: .corners, size: .huge, tint: .green, loupe: false)
+        #expect(AppModel(store: e.model.store, defaults: d).reticle == m.reticle)
+    }
+
     @Test func optionsAreRemembered() throws {
         let (d, clean) = try freshDefaults(); defer { clean() }
         let e = try Editor()
@@ -745,20 +764,40 @@ struct SelectionTests {
         }
     }
 
+    @Test func arrowsAndMAdjustTheReticle() throws {
+        let screen = try #require(NSScreen.screens.first)
+        var got: CGRect?, chosen: [Reticle.Style] = [], warps: [CGPoint] = []
+        let d = overlay(screen, []) { if case .region(_, let r) = $0 { got = r } }
+        let view = try #require(d.view as? OverlayView)
+        view.warp = { warps.append($0) } // surtout ne pas bouger la vraie souris
+        view.changeReticle = { chosen.append($0.style) }
+        let h = screen.frame.height
+        d.press(CGPoint(x: 100, y: h - 100), dragTo: CGPoint(x: 200, y: h - 180))
+        d.key(124); d.key(124); d.key(125) // deux à droite, un en bas
+        #expect(warps.last == CGPoint(x: 1202, y: 381)) // l'écran d'essai commence à (1000, 200)
+        view.mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: d.window.windowNumber,
+                                              context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!)
+        #expect(got == CGRect(x: 100, y: 100, width: 102, height: 81))
+        let m = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: d.window.windowNumber,
+                                 context: nil, characters: "m", charactersIgnoringModifiers: "m", isARepeat: false, keyCode: 41)!
+        for _ in 0..<4 { view.keyDown(with: m) }
+        #expect(chosen == [.target, .cross, .corners, .lines]) // on revient au premier
+    }
+
     @Test func loupeCentersThePixelUnderThePointer() throws {
         let screen = try #require(NSScreen.screens.first)
         let size = screen.frame.size, w = Int(size.width), h = Int(size.height)
         // Au milieu, puis dans deux coins, où une partie de la loupe sort de l'image.
-        for target in [(w / 2, h / 3), (0, 0), (w - 1, h - 1)] {
+        for (target, zoomed) in zip([(w / 2, h / 3), (0, 0), (w - 1, h - 1)], Reticle.Size.allCases) {
             let shot = ScreenShot(screen: screen, image: checker(w, h, blue: target), scale: 1, bounds: CGRect(origin: .zero, size: size))
-            let view = OverlayView(shot: shot, windows: [], pickScreen: {}, finish: { _ in })
+            let view = OverlayView(shot: shot, windows: [], reticle: Reticle(size: zoomed), pickScreen: {}, finish: { _ in })
             view.pointerMoved(to: CGPoint(x: CGFloat(target.0) + 0.5, y: size.height - CGFloat(target.1) - 0.5))
             let loupe = try #require(view.layer?.sublayers?.last)
             #expect(!loupe.isHidden)
             #expect(view.bounds.contains(loupe.frame))
             let picture = try #require(loupe.sublayers?.first)
             let image = picture.contents as! CGImage
-            let zoom = OverlayView.loupeZoom, middle = loupe.bounds.midX
+            let zoom = zoomed.loupeZoom, middle = loupe.bounds.midX
             // Case de la loupe au centre, ramenée en pixel de l'extrait.
             let px = Int((middle - picture.frame.minX) / zoom), py = Int((picture.frame.maxY - middle) / zoom)
             let one = try #require(image.cropping(to: CGRect(x: px, y: py, width: 1, height: 1)))
@@ -862,6 +901,26 @@ struct SelectionTests {
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         model.timer.on = true
         try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 380))
+        try await shoot("mire", CaptureOptions(model: model, keys: model.shortcuts, page: .reticle) { _ in }.background(Color.white), CGSize(width: 320, height: 580))
+        // L'écran de capture avec chaque mire, sur une image réelle agrandie à la taille de l'écran.
+        if let screen = NSScreen.screens.first, let rec = model.captures.first, let img = model.store.original(rec.id) {
+            let size = screen.frame.size, full = CGRect(origin: .zero, size: size)
+            func canvas() -> CGContext { CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)! }
+            let bg = canvas(); bg.draw(img, in: full)
+            let shot = ScreenShot(screen: screen, image: bg.makeImage()!, scale: 1, bounds: full)
+            for style in Reticle.Style.allCases {
+                let r = Reticle(style: style)
+                let d = Driver(OverlayView(shot: shot, windows: [], reticle: r, pickScreen: {}, finish: { _ in }), size: size)
+                let p = CGPoint(x: size.width * 0.55, y: size.height * 0.45)
+                d.press(CGPoint(x: size.width * 0.25, y: size.height * 0.8), dragTo: p)
+                let ctx = canvas()
+                d.view.layer?.render(in: ctx)
+                r.draw(at: p, in: ctx) // le pointeur, que le système dessine à part
+                try #require(NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("capture-\(style.rawValue).png"))
+            }
+        }
         model.shortcuts.record(.tool(.text))
         try await shoot("raccourcis", CaptureOptions(model: model, keys: model.shortcuts, page: .shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 540))
         model.shortcuts.stopRecording()

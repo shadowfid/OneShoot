@@ -36,7 +36,8 @@ final class SelectionOverlay {
     private var continuation: CheckedContinuation<Selection?, Never>?
     private var shots: [ScreenShot] = []
 
-    func run(shots: [ScreenShot], windows: [WindowInfo]) async -> Selection? {
+    /// `changed` est appelé quand la mire change pendant la capture, avec la touche M.
+    func run(shots: [ScreenShot], windows: [WindowInfo], reticle: Reticle, changed: @escaping (Reticle) -> Void) async -> Selection? {
         self.shots = shots
         return await withCheckedContinuation { c in
             continuation = c
@@ -50,8 +51,12 @@ final class SelectionOverlay {
                 panel.animationBehavior = .none
                 panel.acceptsMouseMovedEvents = true
                 panel.isReleasedWhenClosed = false
-                let view = OverlayView(shot: shot, windows: windows, pickScreen: { self.finishWithScreenUnderPointer() },
+                let view = OverlayView(shot: shot, windows: windows, reticle: reticle, pickScreen: { self.finishWithScreenUnderPointer() },
                                        finish: { self.finish($0) })
+                view.changeReticle = { [weak self] r in
+                    self?.panels.forEach { ($0.contentView as? OverlayView)?.reticle = r }
+                    changed(r)
+                }
                 panel.contentView = view
                 panel.setFrame(shot.screen.frame, display: true)
                 panel.orderFrontRegardless()
@@ -91,14 +96,23 @@ final class OverlayView: NSView {
     private let pickScreen: () -> Void
     private let dim = CAShapeLayer(), border = CAShapeLayer()
     private let badge = CALayer(), badgeText = CATextLayer()
-    private let loupe = CALayer(), loupeImage = CALayer(), loupeCenter = CALayer()
+    private let loupe = CALayer(), loupeImage = CALayer(), loupeCross = CAShapeLayer(), loupeRing = CAShapeLayer()
+    private let lineHalo = CAShapeLayer(), line = CAShapeLayer()
+    var reticle: Reticle { didSet { if reticle != oldValue { styleReticle(); refresh(); window?.invalidateCursorRects(for: self) } } }
+    var changeReticle: (Reticle) -> Void = { _ in }
+    /// Déplace le vrai pointeur, en coordonnées globales de Quartz.
+    var warp: (CGPoint) -> Void = { p in
+        CGWarpMouseCursorPosition(p)
+        CGAssociateMouseAndMouseCursorPosition(1) // sinon la souris reste sans effet un court instant
+    }
     private var pointer: CGPoint?
     private var dragStart: CGPoint?
     private var region: CGRect?
     private var hovered: (info: WindowInfo, rect: CGRect)?
 
-    init(shot: ScreenShot, windows: [WindowInfo], pickScreen: @escaping () -> Void, finish: @escaping (Selection?) -> Void) {
+    init(shot: ScreenShot, windows: [WindowInfo], reticle: Reticle = Reticle(), pickScreen: @escaping () -> Void, finish: @escaping (Selection?) -> Void) {
         self.shot = shot
+        self.reticle = reticle
         self.pickScreen = pickScreen
         self.finish = finish
         let size = shot.screen.frame.size
@@ -127,8 +141,10 @@ final class OverlayView: NSView {
         badgeText.contentsScale = shot.screen.backingScaleFactor
         badge.addSublayer(badgeText)
         layer?.addSublayer(badge)
+        for l in [lineHalo, line] { l.fillColor = nil; layer?.addSublayer(l) }
         addHint()
         addLoupe()
+        styleReticle()
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self))
         refresh()
@@ -138,7 +154,7 @@ final class OverlayView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: reticle.cursor) }
 
     private static func text(_ s: String) -> NSAttributedString {
         NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
@@ -146,7 +162,7 @@ final class OverlayView: NSView {
     }
 
     private func addHint() {
-        let s = Self.text("Glisser : zone   ·   Cliquer : fenêtre   ·   Espace : plein écran   ·   Échap : annuler")
+        let s = Self.text("Glisser : zone   ·   Cliquer : fenêtre   ·   Espace : plein écran   ·   Flèches : ajuster   ·   M : autre mire   ·   Échap : annuler")
         let size = s.size()
         let box = CALayer()
         box.backgroundColor = Theme.navyNS.cgColor
@@ -162,32 +178,57 @@ final class OverlayView: NSView {
 
     // MARK: Loupe
 
-    /// Côté de la loupe en pixels de l'image (impair : un pixel est au centre), et taille d'un pixel à l'écran.
-    static let loupePixels = 17, loupeZoom: CGFloat = 8
+    /// Côté de la loupe en pixels de l'image. Impair : un pixel est au centre.
+    static let loupePixels = 17
 
     private func addLoupe() {
-        let side = CGFloat(Self.loupePixels) * Self.loupeZoom
-        loupe.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         loupe.anchorPoint = .zero
         loupe.backgroundColor = Theme.navyNS.cgColor
-        loupe.borderColor = Theme.redNS.cgColor // visible sur fond clair comme sur fond sombre
-        loupe.borderWidth = 2
-        loupe.cornerRadius = 8
         loupe.masksToBounds = true
         loupeImage.magnificationFilter = .nearest
         loupeImage.zPosition = -1
         loupe.addSublayer(loupeImage)
-        loupeCenter.frame = CGRect(x: (side - Self.loupeZoom) / 2, y: (side - Self.loupeZoom) / 2, width: Self.loupeZoom, height: Self.loupeZoom)
-            .insetBy(dx: -1.5, dy: -1.5)
-        loupeCenter.borderColor = Theme.redNS.cgColor
-        loupeCenter.borderWidth = 1.5
-        loupe.addSublayer(loupeCenter)
+        for l in [loupeCross, loupeRing] { l.fillColor = nil; loupe.addSublayer(l) }
         layer?.addSublayer(loupe)
     }
 
+    /// Couleurs et tailles, à la création puis à chaque changement de mire.
+    private func styleReticle() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let z = reticle.size.loupeZoom, side = CGFloat(Self.loupePixels) * z, all = CGRect(x: 0, y: 0, width: side, height: side)
+        loupe.bounds = all
+        loupe.cornerRadius = side / 2
+        loupe.borderWidth = 4
+        loupe.borderColor = reticle.tint.color
+        loupeRing.path = CGPath(ellipseIn: all.insetBy(dx: 4.5, dy: 4.5), transform: nil)
+        loupeRing.strokeColor = CGColor(gray: 1, alpha: 0.9)
+        loupeRing.lineWidth = 1.5
+        // Une croix qui s'arrête autour du pixel visé, encadré au centre.
+        let pixel = CGRect(x: (side - z) / 2, y: (side - z) / 2, width: z, height: z).insetBy(dx: -1.5, dy: -1.5)
+        let cross = CGMutablePath(), m = side / 2
+        cross.addRect(pixel)
+        for (a, b) in [(CGPoint(x: 0, y: m), CGPoint(x: pixel.minX, y: m)), (CGPoint(x: pixel.maxX, y: m), CGPoint(x: side, y: m)),
+                       (CGPoint(x: m, y: 0), CGPoint(x: m, y: pixel.minY)), (CGPoint(x: m, y: pixel.maxY), CGPoint(x: m, y: side))] {
+            cross.move(to: a); cross.addLine(to: b)
+        }
+        loupeCross.path = cross
+        loupeCross.strokeColor = reticle.tint.color
+        loupeCross.lineWidth = 1.5
+        lineHalo.strokeColor = CGColor(gray: reticle.tint == .white ? 0 : 1, alpha: 0.6)
+        lineHalo.lineWidth = 3.5
+        line.strokeColor = reticle.tint.color
+        line.lineWidth = 1.5
+        border.strokeColor = reticle.tint.color
+    }
+
     private func refreshLoupe() {
-        guard let p = pointer else { loupe.isHidden = true; return }
-        let n = CGFloat(Self.loupePixels), side = n * Self.loupeZoom, half = (n - 1) / 2
+        let lines = pointer.flatMap { reticle.lines(at: $0, in: bounds) }
+        lineHalo.path = lines
+        line.path = lines
+        guard let p = pointer, reticle.loupe else { loupe.isHidden = true; return }
+        let n = CGFloat(Self.loupePixels), z = reticle.size.loupeZoom, side = n * z, half = (n - 1) / 2
         let image = CGRect(x: 0, y: 0, width: shot.image.width, height: shot.image.height)
         // Pixel sous le pointeur, compté depuis le haut comme dans l'image.
         let x = min(image.width - 1, max(0, floor(p.x * shot.scale)))
@@ -195,10 +236,10 @@ final class OverlayView: NSView {
         let wanted = CGRect(x: x - half, y: y - half, width: n, height: n)
         let part = wanted.intersection(image) // plus petit au bord de l'écran
         loupeImage.contents = shot.image.cropping(to: part)
-        loupeImage.frame = CGRect(x: (part.minX - wanted.minX) * Self.loupeZoom, y: (wanted.maxY - part.maxY) * Self.loupeZoom,
-                                  width: part.width * Self.loupeZoom, height: part.height * Self.loupeZoom)
+        loupeImage.frame = CGRect(x: (part.minX - wanted.minX) * z, y: (wanted.maxY - part.maxY) * z,
+                                  width: part.width * z, height: part.height * z)
         // En bas à droite du pointeur, de l'autre côté quand la place manque.
-        let gap: CGFloat = 22
+        let gap = reticle.reach + 10
         loupe.position = CGPoint(x: p.x + gap + side <= bounds.width ? p.x + gap : p.x - gap - side,
                                  y: p.y - gap - side >= 0 ? p.y - gap - side : p.y + gap)
         loupe.isHidden = false
@@ -249,8 +290,12 @@ final class OverlayView: NSView {
     override func mouseDown(with e: NSEvent) { dragStart = convert(e.locationInWindow, from: nil) }
 
     override func mouseDragged(with e: NSEvent) {
+        dragged(to: convert(e.locationInWindow, from: nil))
+    }
+
+    private func dragged(to point: CGPoint) {
         guard let s = dragStart else { return }
-        var p = convert(e.locationInWindow, from: nil)
+        var p = point
         p.x = max(0, min(bounds.width, p.x)); p.y = max(0, min(bounds.height, p.y))
         pointer = p
         guard region != nil || hypot(p.x - s.x, p.y - s.y) > 4 else { return }
@@ -270,12 +315,28 @@ final class OverlayView: NSView {
         }
     }
 
+    /// Un point par appui, dix avec Maj. Marche aussi pendant qu'on trace la zone.
+    private func nudge(_ dx: CGFloat, _ dy: CGFloat, _ e: NSEvent) {
+        guard let from = pointer else { return }
+        let k: CGFloat = e.modifierFlags.contains(.shift) ? 10 : 1
+        let p = CGPoint(x: max(0, min(bounds.width - 1, from.x + dx * k)), y: max(1, min(bounds.height, from.y + dy * k)))
+        warp(CGPoint(x: shot.bounds.minX + p.x, y: shot.bounds.minY + bounds.height - p.y))
+        if dragStart == nil { pointerMoved(to: p) } else { dragged(to: p) }
+    }
+
     override func rightMouseDown(with e: NSEvent) { finish(nil) }
 
     override func keyDown(with e: NSEvent) {
         switch e.keyCode {
         case 53: finish(nil)
         case 49: pickScreen()
+        case 123: nudge(-1, 0, e)
+        case 124: nudge(1, 0, e)
+        case 125: nudge(0, -1, e)
+        case 126: nudge(0, 1, e)
+        case _ where e.charactersIgnoringModifiers?.lowercased() == "m":
+            reticle = reticle.next
+            changeReticle(reticle)
         default: break
         }
     }

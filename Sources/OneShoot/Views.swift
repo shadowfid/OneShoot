@@ -60,7 +60,7 @@ private struct Header: View {
                 Button { capture(.fullScreen) } label: { Label("Plein écran", systemImage: "display") }
                     .buttonStyle(BoxButton()).help(keys.hint("Écran entier", .captureScreen))
                 Button { showOptions.toggle() } label: { Label("Options", systemImage: "slider.horizontal.3") }
-                    .buttonStyle(BoxButton()).help("Minuteur et raccourcis clavier")
+                    .buttonStyle(BoxButton()).help("Minuteur, mire et raccourcis clavier")
                     .popover(isPresented: $showOptions, arrowEdge: .bottom) {
                         CaptureOptions(model: model, keys: keys) { showOptions = false; capture($0) }
                     }
@@ -88,7 +88,7 @@ private struct Header: View {
 
 /// Réglages choisis avant la capture, gardés d'une fois à l'autre.
 struct CaptureOptions: View {
-    enum Page { case capture, shortcuts }
+    enum Page { case capture, reticle, shortcuts }
     @ObservedObject var model: AppModel
     @ObservedObject var keys: Shortcuts
     @ViewState var page = Page.capture
@@ -99,10 +99,15 @@ struct CaptureOptions: View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Options", selection: $page) {
                 Text("Capture").tag(Page.capture)
+                Text("Mire").tag(Page.reticle)
                 Text("Raccourcis").tag(Page.shortcuts)
             }
             .pickerStyle(.segmented).labelsHidden()
-            if page == .capture { timer } else { ShortcutList(keys: keys) }
+            switch page {
+            case .capture: timer
+            case .reticle: ReticleOptions(model: model) { capture(.interactive) }
+            case .shortcuts: ShortcutList(keys: keys)
+            }
         }
         .padding(16).frame(width: 320, alignment: .leading)
         .foregroundStyle(Theme.navy).tint(Theme.deepRed)
@@ -134,6 +139,76 @@ struct CaptureOptions: View {
                     .buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction)
                 Button("Même zone") { capture(.sameRegion) }.buttonStyle(BoxButton()).help(keys.hint("Reprendre la dernière zone", .captureAgain))
             }
+    }
+}
+
+/// Choix de la mire. Chaque aperçu est dessiné par le même code que la vraie mire.
+private struct ReticleOptions: View {
+    @ObservedObject var model: AppModel
+    let tryIt: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: [GridItem(.fixed(139), spacing: 10), GridItem(.fixed(139))], spacing: 10) {
+                ForEach(Reticle.Style.allCases, id: \.self) { s in
+                    let on = model.reticle.style == s
+                    Button { model.reticle.style = s } label: {
+                        VStack(spacing: 4) {
+                            Image(nsImage: Self.sample(s, model.reticle)).clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.deepRed : Theme.line, lineWidth: on ? 3 : 1))
+                            Text(s.label).font(.system(size: 12, weight: on ? .bold : .regular))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(s.label).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Taille").font(.system(size: 12)).foregroundStyle(Theme.slate)
+                Picker("Taille", selection: $model.reticle.size) { ForEach(Reticle.Size.allCases, id: \.self) { Text($0.label).tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Couleur").font(.system(size: 12)).foregroundStyle(Theme.slate)
+                HStack(spacing: 6) {
+                    ForEach(Reticle.Tint.allCases, id: \.self) { t in
+                        let on = model.reticle.tint == t
+                        Button { model.reticle.tint = t } label: {
+                            Circle().fill(Color(cgColor: t.color)).frame(width: 22, height: 22).overlay(Circle().strokeBorder(Theme.line))
+                                .padding(3).overlay(Circle().strokeBorder(on ? Theme.navy : .clear, lineWidth: 2))
+                        }
+                        .buttonStyle(.plain).help(t.label).accessibilityLabel(t.label).accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            Toggle("Loupe à côté de la mire", isOn: $model.reticle.loupe).toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
+            Divider()
+            HStack(spacing: 10) {
+                Button(action: tryIt) { Label("Essayer", systemImage: "viewfinder") }.buttonStyle(BoxButton(filled: true))
+                Text("Pendant la capture, M change de mire et les flèches ajustent.").font(.system(size: 12)).foregroundStyle(Theme.slate)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Moitié claire, moitié sombre : on voit que la mire ressort sur les deux.
+    static func sample(_ s: Reticle.Style, _ r: Reticle) -> NSImage {
+        var r = r
+        r.style = s
+        let shown = r
+        return NSImage(size: NSSize(width: 139, height: 116), flipped: false) { box in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.setFillColor(CGColor(srgbRed: 0.93, green: 0.945, blue: 0.953, alpha: 1)); ctx.fill(box)
+            ctx.setFillColor(Theme.navyNS.cgColor); ctx.fill(CGRect(x: box.midX, y: 0, width: box.width / 2, height: box.height))
+            let c = CGPoint(x: box.midX, y: box.midY)
+            if let lines = shown.lines(at: c, in: box) {
+                for (w, color) in [(CGFloat(3.5), CGColor(gray: shown.tint == .white ? 0 : 1, alpha: 0.6)), (1.5, shown.tint.color)] {
+                    ctx.addPath(lines); ctx.setLineWidth(w); ctx.setStrokeColor(color); ctx.strokePath()
+                }
+            }
+            shown.draw(at: c, in: ctx)
+            return true
+        }
     }
 }
 

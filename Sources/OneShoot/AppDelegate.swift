@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else {
                     let windows = ScreenCapture.windows()
                     NSApp.activate(ignoringOtherApps: true) // sinon le curseur en croix ne s'affiche pas
-                    choice = await SelectionOverlay().run(shots: shots, windows: windows)
+                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle) { self.model.reticle = $0 }
                 }
                 let mine = previous?.processIdentifier == getpid()
                 guard var choice else {

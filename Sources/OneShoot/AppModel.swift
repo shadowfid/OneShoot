@@ -100,6 +100,8 @@ final class AppModel: ObservableObject {
     @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
     /// Copie l'image dès qu'elle est prise.
     @Published var autoCopy: Bool { didSet { defaults.set(autoCopy, forKey: "copieAuto") } }
+    /// Mire affichée pendant le choix d'une zone.
+    @Published var reticle: Reticle { didSet { reticle.save(defaults) } }
     let shortcuts: Shortcuts
     /// Outil survolé dans la barre : son infobulle s'affiche.
     @Published var hinted: Tool?
@@ -120,6 +122,7 @@ final class AppModel: ObservableObject {
         self.defaults = defaults
         shortcuts = Shortcuts(defaults: defaults)
         timer = CaptureTimer.saved(defaults)
+        reticle = Reticle.saved(defaults)
         autoCopy = defaults.bool(forKey: "copieAuto")
         myStyles = defaults.data(forKey: Self.stylesKey).flatMap { try? JSONDecoder().decode([String: [Style]].self, from: $0) } ?? [:]
         captures = store.load()
