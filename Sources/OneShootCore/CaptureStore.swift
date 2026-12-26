@@ -66,8 +66,11 @@ public struct CaptureStore: Sendable {
     }
 
     /// Met la capture à la corbeille : elle reste récupérable.
-    public func trash(_ id: UUID) throws {
-        try FileManager.default.trashItem(at: folder(id), resultingItemURL: nil)
+    /// Renvoie l'emplacement dans la corbeille.
+    @discardableResult public func trash(_ id: UUID) throws -> URL? {
+        var url: NSURL?
+        try FileManager.default.trashItem(at: folder(id), resultingItemURL: &url)
+        return url as URL?
     }
 
     public func original(_ id: UUID) -> CGImage? {

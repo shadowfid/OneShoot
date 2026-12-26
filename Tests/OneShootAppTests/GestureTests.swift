@@ -1,5 +1,6 @@
 import AppKit
 import OneShootCore
+import SwiftUI
 import Testing
 @testable import OneShoot
 
@@ -183,6 +184,39 @@ struct GestureTests {
         #expect(e.model.state.annotations.first?.text == "Ici")
     }
 
+    @Test func newAnnotationsTakeTheChosenStyle() throws {
+        let e = try Editor()
+        e.model.pick(.callout)
+        var s = e.model.style; s.callout = .thought; e.model.setStyle(s)
+        e.driver.drag(CGPoint(x: 60, y: 220), CGPoint(x: 200, y: 100))
+        try field(e).insertText("Une remarque assez longue pour passer à la ligne", replacementRange: NSRange(location: NSNotFound, length: 0))
+        e.step { e.model.endTextEditing() }
+        let a = try #require(e.model.state.annotations.first)
+        #expect(a.callout == .thought)
+        // Tirer le bord droit change la largeur, sans bouger la pointe ni le bord gauche.
+        e.step { e.driver.drag(CGPoint(x: a.frame.maxX, y: a.frame.midY), CGPoint(x: a.frame.maxX - 60, y: a.frame.midY)) }
+        let b = try #require(e.model.state.annotations.first)
+        #expect(abs(b.frame.width - (a.frame.width - 60)) < 0.01 && abs(b.frame.minX - a.frame.minX) < 0.01 && b.end == a.end)
+
+        e.model.pick(.pixelate)
+        s = e.model.style; s.blur = .soft; s.outside = true; e.model.setStyle(s)
+        e.step { e.driver.drag(CGPoint(x: 10, y: 10), CGPoint(x: 90, y: 60)) }
+        let blur = try #require(e.model.state.annotations.last)
+        #expect(blur.blur == .soft && blur.outside && e.model.store.load().first?.state == e.model.state)
+    }
+
+    @Test func timerIsRemembered() throws {
+        let name = "oneshoot-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let e = try Editor()
+        let m = AppModel(store: e.model.store, defaults: defaults)
+        #expect(m.timer == CaptureTimer(on: false, seconds: 5))
+        m.timer.on = true
+        m.timer.seconds = 10
+        #expect(AppModel(store: e.model.store, defaults: defaults).timer == CaptureTimer(on: true, seconds: 10))
+    }
+
     @Test func calloutFromASimpleClick() throws {
         let e = try Editor()
         e.model.pick(.callout)
@@ -336,20 +370,40 @@ struct SelectionTests {
 
     @Test func clickCancelsTheCountdown() async throws {
         var cancelled = false
-        let view = CountdownView(frame: CGRect(x: 0, y: 0, width: 290, height: 40)) { cancelled = true }
+        let view = CountdownView(frame: CGRect(origin: .zero, size: Countdown.size)) { cancelled = true }
         let d = Driver(view, size: view.frame.size)
         view.show(5)
-        let label = try #require(view.subviews.first as? NSTextField)
-        #expect(label.stringValue.hasPrefix("Capture dans 5 s"))
-        #expect(label.intrinsicContentSize.width <= label.frame.width) // le texte n'est pas coupé
+        for label in [view.number, view.hint] { #expect(label.intrinsicContentSize.width <= label.frame.width) }
+        view.show(10)
+        #expect(view.number.stringValue == "10" && view.number.intrinsicContentSize.width <= view.number.frame.width)
         d.click(CGPoint(x: 100, y: 20))
         #expect(cancelled)
+    }
+
+    @Test func countdownSitsBesideTheRegion() throws {
+        let area = CGRect(x: 100, y: 50, width: 1000, height: 700)
+        for r in [CGRect(x: 300, y: 300, width: 200, height: 100), CGRect(x: 300, y: 600, width: 200, height: 150), CGRect(x: 1050, y: 60, width: 50, height: 50),
+                  CGRect(x: 100, y: 50, width: 600, height: 700), CGRect(x: 500, y: 50, width: 600, height: 700)] {
+            let badge = CGRect(origin: Countdown.place(beside: r, in: area), size: Countdown.size)
+            #expect(area.contains(badge) && !badge.intersects(r), "\(r)")
+        }
+        // Zone qui remplit l'écran : le décompte va dedans, mais reste visible.
+        #expect(area.contains(CGRect(origin: Countdown.place(beside: area, in: area), size: Countdown.size)))
+
+        // Zone en haut à gauche de l'écran : même endroit une fois convertie.
+        let screen = try #require(NSScreen.screens.first)
+        let shot = ScreenShot(screen: screen, image: blank(20, 20), scale: 2, bounds: CGRect(origin: CGPoint(x: 1000, y: 200), size: screen.frame.size))
+        let expected = CGRect(x: screen.frame.minX + 10, y: screen.frame.maxY - 20 - 40, width: 30, height: 40)
+        #expect(Selection.region(shot, CGRect(x: 10, y: 20, width: 30, height: 40)).area == expected)
+        let w = WindowInfo(id: 1, app: "", title: "", frame: CGRect(x: 1010, y: 220, width: 30, height: 40))
+        #expect(Selection.window(shot, w).area == expected)
+        #expect(Selection.screen(shot).area == nil)
     }
 
     /// Aperçu à regarder : ONESHOOT_APERCU=image.png:sortie.png
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_APERCU"] != nil)) func writeOverlayPreview() async throws {
         let began = Date()
-        #expect(await Countdown().run(seconds: 1))
+        #expect(await Countdown().run(seconds: 1, around: CGRect(x: 300, y: 300, width: 300, height: 200), on: try #require(NSScreen.screens.first)))
         #expect(abs(Date().timeIntervalSince(began) - 1) < 0.3)
         let paths = try #require(ProcessInfo.processInfo.environment["ONESHOOT_APERCU"]).split(separator: ":").map(String.init)
         let screen = try #require(NSScreen.screens.first)
@@ -363,5 +417,36 @@ struct SelectionTests {
         d.press(CGPoint(x: size.width * 0.3, y: size.height * 0.75), dragTo: CGPoint(x: size.width * 0.484, y: size.height * 0.459))
         d.view.layer!.render(in: ctx)
         try #require(Renderer.pngData(ctx.makeImage()!, scale: 1)).write(to: URL(fileURLWithPath: paths[1]))
+    }
+
+    /// Écrans de l'app à regarder : ONESHOOT_VUES=bibliothèque:dossier
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_VUES"] != nil)) func writeScreens() async throws {
+        let paths = try #require(ProcessInfo.processInfo.environment["ONESHOOT_VUES"]).split(separator: ":").map(String.init)
+        let defaults = try #require(UserDefaults(suiteName: "oneshoot-vues"))
+        defer { defaults.removePersistentDomain(forName: "oneshoot-vues") }
+        let model = AppModel(store: try CaptureStore(root: URL(fileURLWithPath: paths[0])), defaults: defaults)
+        func shoot(_ name: String, _ view: some View, _ size: CGSize) async throws {
+            let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: .aqua)
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.frame = CGRect(origin: .zero, size: size)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(500)) // vignettes
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try #require(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("\(name).png"))
+        }
+        let size = CGSize(width: 1240, height: 820)
+        try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
+        model.timer.on = true
+        try await shoot("options", CaptureOptions(model: model) { _ in }.background(Color.white), CGSize(width: 290, height: 270))
+        for rec in model.captures {
+            model.open(rec.id)
+            model.pick(rec.title == "Zone" ? .callout : .pixelate)
+            try await shoot("editeur-\(rec.title)", RootView(model: model) { _ in }, rec.title == "Plein écran" ? CGSize(width: 990, height: 600) : size)
+        }
     }
 }

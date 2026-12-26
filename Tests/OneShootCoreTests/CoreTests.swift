@@ -131,3 +131,67 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
         }
     }
 }
+
+@Test(arguments: CalloutStyle.allCases) func everyCalloutShowsItsTarget(style: CalloutStyle) throws {
+    var a = Annotation(kind: .callout, start: CGPoint(x: 50, y: 25), end: CGPoint(x: 50, y: 85), text: "Ici", fontSize: 12)
+    a.callout = style
+    let out = try #require(Renderer.render(image: image(400, 200), scale: 2, state: EditState(annotations: [a])))
+    // Au bout, à quelques points près selon le dessin, on trouve la couleur de la bulle.
+    #expect((156...170).contains { isRed(pixel(out, 100, $0)) }, "\(style)")
+    #expect(!isRed(pixel(out, 100, 190)))
+    #expect(a.contains(a.start, tolerance: 0))
+    #expect(!a.contains(CGPoint(x: 90, y: 80), tolerance: 0))
+}
+
+@Test func longCalloutsWrapAndCanBeWidened() {
+    let text = "Une remarque assez longue pour tenir sur plusieurs lignes dans la bulle"
+    let a = Annotation(kind: .callout, start: CGPoint(x: 300, y: 200), end: .zero, text: text, fontSize: 16)
+    let one = Annotation(kind: .callout, start: CGPoint(x: 300, y: 200), end: .zero, text: "Ici", fontSize: 16)
+    #expect(a.frame.width <= 16 * 16 + 2 * a.padding.width && a.frame.height > one.frame.height)
+    let wide = a.widened(Grip(1, 0), to: CGPoint(x: a.frame.maxX + 200, y: 0))
+    #expect(abs(wide.frame.minX - a.frame.minX) < 0.01 && abs(wide.frame.minY - a.frame.minY) < 0.01)
+    #expect(abs(wide.frame.maxX - (a.frame.maxX + 200)) < 0.01 && wide.frame.height < a.frame.height)
+    // On ne peut pas la réduire à rien.
+    #expect(a.widened(Grip(-1, 0), to: CGPoint(x: 5000, y: 0)).frame.width >= 48)
+}
+
+@Test(arguments: BlurMode.allCases) func blurCoversInsideOrAround(mode: BlurMode) throws {
+    // Rayures verticales d'un pixel : le moindre détail conservé se voit.
+    let w = 200, h = 200
+    var px = [UInt32](repeating: 0xFFFF_FFFF, count: w * h)
+    for i in 0..<(w * h) where (i % w) % 2 == 0 { px[i] = 0xFF00_0000 }
+    let stripes = px.withUnsafeMutableBytes {
+        CGContext(data: $0.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+    }
+    func detail(_ i: CGImage, _ x: Int, _ y: Int) -> Int { abs(Int(pixel(i, x, y)[0]) - Int(pixel(i, x + 1, y)[0])) }
+    var a = Annotation(kind: .pixelate, start: CGPoint(x: 50, y: 50), end: CGPoint(x: 150, y: 150), color: .black)
+    a.blur = mode; a.strength = 0
+    let inside = try #require(Renderer.render(image: stripes, scale: 1, state: EditState(annotations: [a])))
+    #expect(detail(inside, 100, 100) < 40 && detail(inside, 20, 20) > 200)
+    a.outside = true
+    let around = try #require(Renderer.render(image: stripes, scale: 1, state: EditState(annotations: [a])))
+    #expect(detail(around, 100, 100) > 200 && detail(around, 20, 20) < 40)
+    a.outside = false; a.oval = true
+    let oval = try #require(Renderer.render(image: stripes, scale: 1, state: EditState(annotations: [a])))
+    #expect(detail(oval, 100, 100) < 40 && detail(oval, 53, 53) > 200) // le coin reste net
+    // Deux zones « autour » : chacune reste nette.
+    var b = a, c = a
+    b.oval = false; b.outside = true; b.end = CGPoint(x: 90, y: 90)
+    c.oval = false; c.outside = true; c.start = CGPoint(x: 110, y: 110)
+    let two = try #require(Renderer.render(image: stripes, scale: 1, state: EditState(annotations: [b, c])))
+    #expect(detail(two, 70, 70) > 200 && detail(two, 130, 130) > 200 && detail(two, 100, 100) < 40)
+}
+
+@Test func trashedCapturesLeaveTheLibrary() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CaptureStore(root: root)
+    let keep = try store.add(image: image(20, 20), scale: 1, title: "À garder")
+    let gone = try store.add(image: image(20, 20), scale: 1, title: "À jeter")
+    let url = try #require(try store.trash(gone.id))
+    // Récupérable dans la corbeille ; on y efface seulement ce que ce test vient d'y mettre.
+    #expect(FileManager.default.fileExists(atPath: url.path))
+    try FileManager.default.removeItem(at: url)
+    #expect(store.load() == [keep])
+}

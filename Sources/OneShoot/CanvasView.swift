@@ -61,9 +61,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .create(let a), .place(let a), .callout(let a): shown.append(a)
         default: break
         }
-        // Pendant la saisie, le champ couvre le corps de la bulle ; la pointe reste visible.
-        if let a = written, a.kind == .callout { shown.append(a) }
         Renderer.draw(image: image, size: model.fullRect.size, annotations: shown, in: ctx)
+        // Pendant la saisie, le champ transparent est posé sur la bulle dessinée sans son texte.
+        if let a = written, a.kind == .callout { Renderer.drawCallout(a, ctx) }
 
         if model.tool == .crop, let c = model.pendingCrop {
             ctx.setFillColor(CGColor(gray: 0, alpha: 0.5))
@@ -97,7 +97,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch a.kind {
         case .arrow: return [(.start, a.start), (.end, a.end)]
         case .text, .number: return []
-        case .callout: return [(.end, a.end)]
+        case .callout: return [(.end, a.end)] + [Grip(-1, 0), Grip(1, 0)].map { (.edge($0), $0.point(in: a.frame)) }
         default: return Grip.all.map { (.edge($0), $0.point(in: a.frame)) }
         }
     }
@@ -142,8 +142,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case .text:
             if let a = hit(p), a.kind == .text { beginTextEditing(a); return }
             model.selection = nil
-            let s = model.style(for: .text)
-            beginTextEditing(Annotation(kind: .text, start: p, end: p, color: s.color, fontSize: s.fontSize))
+            beginTextEditing(fresh(.text, at: p))
         case .callout:
             // On part de ce qu'on veut montrer et on glisse jusqu'à l'endroit de la bulle.
             if let a = hit(p), a.kind == .callout {
@@ -152,22 +151,23 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 return
             }
             model.selection = nil
-            let s = model.style(for: .callout), q = clamp(p)
-            drag = .callout(Annotation(kind: .callout, start: q, end: q, color: s.color, text: "Texte", fontSize: s.fontSize))
+            drag = .callout(fresh(.callout, at: clamp(p), text: "Texte"))
         case .number:
             // Sur une pastille existante, on la déplace ; ailleurs, on pose la suivante.
             if let a = hit(p), a.kind == .number { model.selection = a.id; drag = .move(a, from: p); return }
             model.selection = nil
-            let s = model.style(for: .number), q = clamp(p)
-            drag = .place(Annotation(kind: .number, start: q, end: q, color: s.color,
-                                     text: String(Annotation.nextNumber(in: model.state.annotations)), fontSize: s.fontSize))
+            drag = .place(fresh(.number, at: clamp(p), text: String(Annotation.nextNumber(in: model.state.annotations))))
             needsDisplay = true
         default:
             guard let kind = model.toolKind else { return }
             model.selection = nil
-            let s = model.style(for: kind), q = clamp(p)
-            drag = .create(Annotation(kind: kind, start: q, end: q, color: s.color, lineWidth: s.lineWidth, filled: s.filled))
+            drag = .create(fresh(kind, at: clamp(p)))
         }
+    }
+
+    /// Nouvelle annotation, avec les derniers réglages de son outil.
+    private func fresh(_ kind: AnnotationKind, at p: CGPoint, text: String = "") -> Annotation {
+        model.style(for: kind).applied(to: Annotation(kind: kind, start: p, end: p, text: text))
     }
 
     override func mouseDragged(with e: NSEvent) {
@@ -189,6 +189,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             switch h {
             case .start: a.start = shift ? constrained(p, from: a.end, arrow: true) : p
             case .end: a.end = shift ? constrained(p, from: a.start, arrow: true) : p
+            case .edge(let edge) where a.kind == .callout: a = a.widened(edge, to: p)
             case .edge(let edge):
                 let r = edge.resize(a.frame, to: p)
                 a.start = r.origin; a.end = CGPoint(x: r.maxX, y: r.maxY)
@@ -271,13 +272,14 @@ final class CanvasView: NSView, NSTextViewDelegate {
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.delegate = self
         tv.font = a.font
-        tv.textColor = a.color.readableInk.nsColor
-        tv.insertionPointColor = a.color.readableInk.nsColor
-        tv.backgroundColor = a.color.nsColor
+        tv.textColor = a.ink.nsColor
+        tv.insertionPointColor = a.ink.nsColor
+        tv.backgroundColor = a.paper.nsColor
+        tv.drawsBackground = a.kind != .callout
         tv.textContainerInset = NSSize(width: a.padding.width, height: a.padding.height)
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = false
-        tv.textContainer?.size = NSSize(width: 10_000, height: 10_000)
+        tv.textContainer?.size = NSSize(width: min(10_000, a.textLimit), height: 10_000)
         tv.string = a.text
         addSubview(tv)
         editor = tv

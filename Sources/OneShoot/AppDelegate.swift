@@ -3,13 +3,6 @@ import Carbon.HIToolbox
 import OneShootCore
 import SwiftUI
 
-enum CaptureMode: Equatable {
-    case interactive, fullScreen, sameRegion
-    /// Attend ce nombre de secondes, fige l'écran, puis laisse choisir.
-    case delayed(Int)
-    static let delays = [3, 5, 10]
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var model: AppModel!
@@ -56,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func showWindow() {
+        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -67,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         m.addItem(item("Zone ou fenêtre  (⌃⇧4)", #selector(captureInteractive)))
         m.addItem(item("Plein écran  (⌃⇧3)", #selector(captureFullScreen)))
         m.addItem(item("Même zone  (⌃⇧5)", #selector(captureSameRegion)))
-        m.addItem(delayMenu())
+        m.addItem(item("Minuteur", #selector(toggleTimer)))
         m.addItem(.separator())
         m.addItem(item("Ouvrir OneShoot", #selector(showWindow)))
         m.addItem(NSMenuItem(title: "Quitter OneShoot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
@@ -79,29 +73,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func captureInteractive() { capture(.interactive) }
     @objc private func captureFullScreen() { capture(.fullScreen) }
     @objc private func captureSameRegion() { capture(.sameRegion) }
-    @objc private func captureDelayed(_ i: NSMenuItem) { capture(.delayed(i.tag)) }
-
-    private func delayMenu() -> NSMenuItem {
-        let holder = NSMenuItem(title: "Avec un délai", action: nil, keyEquivalent: ""), m = NSMenu()
-        for s in CaptureMode.delays {
-            let i = item("\(s) secondes", #selector(captureDelayed))
-            i.tag = s
-            m.addItem(i)
-        }
-        holder.submenu = m
-        return holder
-    }
+    @objc private func toggleTimer() { model.timer.on.toggle() }
 
     private func capture(_ mode: CaptureMode) {
         guard !capturing else { return }
         capturing = true
         model.endTextEditing()
         let previous = NSWorkspace.shared.frontmostApplication
+        let timer = model.timer
         Task {
             defer { capturing = false }
             do {
                 try ScreenCapture.ensureAllowed()
-                if case .delayed(let s) = mode, await !Countdown().run(seconds: s) { return }
                 let shots = try await ScreenCapture.grabScreens()
                 let choice: Selection?
                 if mode == .fullScreen {
@@ -114,9 +97,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     NSApp.activate(ignoringOtherApps: true) // sinon le curseur en croix ne s'affiche pas
                     choice = await SelectionOverlay().run(shots: shots, windows: windows)
                 }
-                guard let choice else {
-                    if let previous, previous.processIdentifier != getpid() { previous.activate() }
+                let mine = previous?.processIdentifier == getpid()
+                guard var choice else {
+                    if !mine { previous?.activate() }
                     return
+                }
+                if timer.on {
+                    // La fenêtre de OneShoot s'efface et l'app de départ reprend la main.
+                    NSApp.hide(nil)
+                    if !mine { previous?.activate() }
+                    guard await Countdown().run(seconds: timer.seconds, around: choice.area, on: choice.shot.screen) else {
+                        if mine { showWindow() } else { NSApp.unhideWithoutActivation() }
+                        return
+                    }
+                    choice = try await fresh(choice)
                 }
                 try await store(choice)
                 showWindow()
@@ -127,6 +121,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 showWindow()
                 model.error = "La capture a échoué. \(error.localizedDescription)"
             }
+        }
+    }
+
+    /// Même choix, sur l'écran tel qu'il est après le décompte.
+    private func fresh(_ choice: Selection) async throws -> Selection {
+        let old = choice.shot
+        guard let now = try await ScreenCapture.grabScreens().first(where: { $0.display == old.display }) else { throw CaptureError.noScreen }
+        switch choice {
+        case .screen: return .screen(now)
+        case .region(_, let r): return .region(now, r)
+        // Prise sur l'écran, et non la fenêtre seule : un menu ouvert par-dessus doit être dans l'image.
+        case .window(_, let w), .framed(_, let w): return .framed(now, ScreenCapture.windows().first { $0.id == w.id } ?? w)
         }
     }
 
@@ -142,9 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // La fenêtre a pu se fermer entre-temps : on se rabat sur l'image figée.
             if let (img, scale) = try? await ScreenCapture.grabWindow(w.id) {
                 model.add(image: img, scale: scale, title: w.label)
-            } else if let img = crop(s, w.frame.offsetBy(dx: -s.bounds.minX, dy: -s.bounds.minY)) {
-                model.add(image: img, scale: s.scale, title: w.label)
-            }
+            } else { try await store(.framed(s, w)) }
+        case .framed(let s, let w):
+            guard let img = crop(s, w.frame.offsetBy(dx: -s.bounds.minX, dy: -s.bounds.minY)) else { return }
+            model.add(image: img, scale: s.scale, title: w.label)
         }
     }
 
@@ -180,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                           free("Quitter OneShoot", #selector(NSApplication.terminate(_:)), "q")])
         menu("Capture", [item("Zone ou fenêtre  (⌃⇧4)", #selector(captureInteractive)),
                          item("Plein écran  (⌃⇧3)", #selector(captureFullScreen)),
-                         item("Même zone  (⌃⇧5)", #selector(captureSameRegion)), delayMenu(), .separator(),
+                         item("Même zone  (⌃⇧5)", #selector(captureSameRegion)), item("Minuteur", #selector(toggleTimer)), .separator(),
                          item("Exporter…", #selector(exportCurrent), "e"),
                          item("Mettre la capture à la corbeille", #selector(trashCurrent), "\u{8}"), .separator(),
                          free("Fermer la fenêtre", #selector(NSWindow.performClose(_:)), "w")])
@@ -211,6 +218,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switch i.action {
         case #selector(copy(_:)), #selector(exportCurrent): return model.current != nil
         case #selector(captureSameRegion): return LastRegion.load() != nil
+        case #selector(toggleTimer):
+            i.title = "Minuteur (\(model.timer.seconds) s)"
+            i.state = model.timer.on ? .on : .off
+            return true
         case #selector(trashCurrent), #selector(zoomFit), #selector(zoomActual), #selector(zoomIn), #selector(zoomOut):
             return model.current != nil && model.tab == .editor
         default: return true

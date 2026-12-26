@@ -1,42 +1,71 @@
 import AppKit
 
-/// Compte à rebours en haut de l'écran : le temps d'ouvrir un menu avant que l'image soit figée.
+/// Entoure la zone choisie et affiche le décompte juste à côté, le temps de préparer l'écran.
+/// Ces fenêtres n'apparaissent pas dans l'image : la capture exclut tout ce qui vient de OneShoot.
 @MainActor
 final class Countdown {
     private var cancelled = false
+    static let size = CGSize(width: 206, height: 52)
 
-    /// Renvoie `false` si l'utilisateur a cliqué pour annuler.
-    func run(seconds: Int) async -> Bool {
-        let p = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) ?? NSScreen.main else { return true }
-        let size = NSSize(width: 290, height: 40)
+    /// `rect` : zone en coordonnées AppKit globales, ou `nil` pour l'écran entier. Renvoie `false` si on a cliqué pour annuler.
+    func run(seconds: Int, around rect: CGRect?, on screen: NSScreen) async -> Bool {
         let area = screen.visibleFrame
-        // Sans activation : le menu ou la fenêtre de l'autre app garde le clavier.
-        let panel = NSPanel(contentRect: CGRect(x: area.midX - size.width / 2, y: area.maxY - size.height - 12, width: size.width, height: size.height),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .screenSaver
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        let view = CountdownView(frame: CGRect(origin: .zero, size: size)) { [weak self] in self?.cancelled = true }
-        panel.contentView = view
-        defer { panel.orderOut(nil) }
+        let place = rect.map { Self.place(beside: $0, in: area) } ?? CGPoint(x: area.midX - Self.size.width / 2, y: area.maxY - Self.size.height - 12)
+        let badge = Self.panel(CGRect(origin: place, size: Self.size))
+        let view = CountdownView(frame: CGRect(origin: .zero, size: Self.size)) { [weak self] in self?.cancelled = true }
+        badge.contentView = view
+        var panels = [badge]
+        if let rect {
+            let outline = Self.panel(rect.insetBy(dx: -3, dy: -3))
+            outline.ignoresMouseEvents = true // on peut cliquer dans la zone, par exemple pour ouvrir un menu
+            let v = NSView()
+            v.wantsLayer = true
+            v.layer?.borderColor = Theme.redNS.cgColor
+            v.layer?.borderWidth = 3
+            outline.contentView = v
+            panels.insert(outline, at: 0)
+        }
+        defer { panels.forEach { $0.orderOut(nil) } }
         let end = Date().addingTimeInterval(Double(seconds))
         while !cancelled {
             let left = end.timeIntervalSinceNow
             guard left > 0 else { return true }
             view.show(Int(left.rounded(.up)))
-            panel.orderFrontRegardless()
+            panels.forEach { $0.orderFrontRegardless() }
             try? await Task.sleep(for: .seconds(min(0.1, left)))
         }
         return false
     }
+
+    /// Au-dessus de la zone, sinon dessous, sinon à droite, à gauche, et en dernier recours dedans.
+    static func place(beside r: CGRect, in area: CGRect) -> CGPoint {
+        let gap: CGFloat = 10
+        let x = max(area.minX + 4, min(r.minX, area.maxX - size.width - 4))
+        let y = max(area.minY + 4, min(r.maxY - size.height, area.maxY - size.height - 4))
+        if r.maxY + gap + size.height <= area.maxY { return CGPoint(x: x, y: r.maxY + gap) }
+        if r.minY - gap - size.height >= area.minY { return CGPoint(x: x, y: r.minY - gap - size.height) }
+        if r.maxX + gap + size.width <= area.maxX { return CGPoint(x: r.maxX + gap, y: y) }
+        if r.minX - gap - size.width >= area.minX { return CGPoint(x: r.minX - gap - size.width, y: y) }
+        return CGPoint(x: x + gap, y: y - gap)
+    }
+
+    /// Sans activation : l'app que l'on prépare garde le clavier et ses menus ouverts.
+    private static func panel(_ frame: CGRect) -> NSPanel {
+        let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .screenSaver
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.canHide = false // reste visible quand la fenêtre de OneShoot s'efface
+        p.isReleasedWhenClosed = false
+        return p
+    }
 }
 
 final class CountdownView: NSView {
-    private let label = NSTextField(labelWithString: "")
+    let number = NSTextField(labelWithString: ""), hint = NSTextField(labelWithString: "Cliquer pour annuler")
     private let cancel: () -> Void
 
     init(frame: CGRect, cancel: @escaping () -> Void) {
@@ -44,17 +73,24 @@ final class CountdownView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Theme.navyNS.cgColor
-        layer?.cornerRadius = 8
-        label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-        label.textColor = .white
-        label.alignment = .center
-        label.frame = CGRect(x: 8, y: 11, width: frame.width - 16, height: 18)
-        addSubview(label)
+        layer?.cornerRadius = 10
+        number.font = .monospacedDigitSystemFont(ofSize: 30, weight: .bold)
+        number.textColor = .white
+        number.alignment = .center
+        number.frame = CGRect(x: 8, y: 7, width: 46, height: 38)
+        hint.font = .systemFont(ofSize: 13, weight: .medium)
+        hint.textColor = .white
+        hint.frame = CGRect(x: 60, y: 17, width: 142, height: 18)
+        addSubview(number)
+        addSubview(hint)
     }
 
     required init?(coder: NSCoder) { fatalError("non utilisé") }
 
-    func show(_ seconds: Int) { label.stringValue = "Capture dans \(seconds) s   ·   Cliquer pour annuler" }
+    func show(_ seconds: Int) {
+        number.stringValue = "\(seconds)"
+        number.setAccessibilityLabel("Capture dans \(seconds) secondes")
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func mouseDown(with e: NSEvent) { cancel() }

@@ -4,9 +4,9 @@ Capture d'écran et annotation pour macOS, dans l'esprit de Snagit. App native S
 
 ## Fonctions
 
-- **Capture** : une zone (glisser), une fenêtre détectée sous le curseur (cliquer) ou l'écran entier (Espace). Une loupe montre le pixel exact sous le pointeur. On peut reprendre la dernière zone, ou capturer après un délai pour montrer un menu ouvert.
-- **Bibliothèque** : toutes les captures, classées par jour, avec recherche par titre ou application.
-- **Éditeur** : formes en contour ou pleines (rectangle, ellipse, triangle), flèche, texte, bulles avec une pointe à orienter, pastilles numérotées, surligneur, floutage, recadrage, avec annulation sur 200 étapes.
+- **Capture** : une zone (glisser), une fenêtre détectée sous le curseur (cliquer) ou l'écran entier (Espace). Une loupe montre le pixel exact sous le pointeur. On peut reprendre la dernière zone. Avec le minuteur (bouton Options), un décompte s'affiche à côté de la zone choisie avant la prise : le temps d'ouvrir un menu.
+- **Bibliothèque** : toutes les captures, classées par jour, avec recherche par titre ou application. La corbeille au survol, ou « Sélectionner » pour plusieurs images, les met à la corbeille du Mac.
+- **Éditeur** : formes en contour ou pleines (rectangle, ellipse, triangle), flèche, texte, quatre types de bulles (pleine, contour, trait, pensée) avec une pointe à orienter, pastilles numérotées, surligneur, floutage (pavés, flou ou cache, dans la zone ou autour), recadrage, avec annulation sur 200 étapes.
 - **Sortie** : copier, exporter en PNG, ou glisser une vignette vers une autre app.
 
 Les annotations restent modifiables : l'image d'origine n'est jamais changée.

@@ -5,9 +5,11 @@ cd "${0:A:h}/.."
 
 swift build -c release --product OneShoot
 BIN="$(swift build -c release --show-bin-path)/OneShoot"
-APP="dist/OneShoot.app"
+FINAL="dist/OneShoot.app"
+# Assemblée à part puis mise en place d'un coup : une version déjà ouverte continue de tourner.
+APP="dist/.nouvelle/OneShoot.app"
 
-rm -rf "$APP"
+rm -rf "${APP:h}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/OneShoot"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
@@ -22,4 +24,7 @@ cp Resources/olorun-logo.png "$APP/Contents/Resources/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$APP"
-echo "OK : $PWD/$APP"
+rm -rf "$FINAL"
+mv "$APP" "$FINAL"
+rmdir "${APP:h}"
+echo "OK : $PWD/$FINAL"

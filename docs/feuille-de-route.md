@@ -4,10 +4,11 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 ## Fait : version 0.1
 
-Capture d'une zone, d'une fenêtre ou de l'écran, bibliothèque, éditeur simple, copie et export. Pastilles numérotées, bulles, et formes en contour ou pleines. Loupe, reprise de la dernière zone et délai avant la capture.
+Capture d'une zone, d'une fenêtre ou de l'écran, bibliothèque, éditeur simple, copie et export. Pastilles numérotées, bulles, et formes en contour ou pleines. Loupe, reprise de la dernière zone et minuteur. Quatre types de bulles, trois modes de floutage, suppression dans la bibliothèque.
 
 ## 1. Annoter plus vite
 
+- Floutage au pinceau, à main levée
 - Dupliquer une annotation, la passer devant ou derrière
 - Styles rapides à soi, enregistrés
 

@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -8,7 +9,7 @@ public enum Renderer {
     public static func draw(image: CGImage, size: CGSize, annotations: [Annotation], in ctx: CGContext) {
         drawImage(image, in: CGRect(origin: .zero, size: size), ctx: ctx)
         // Les floutages d'abord : ils masquent l'image, pas les autres annotations.
-        for a in annotations where a.kind == .pixelate { drawPixelate(a, image: image, size: size, ctx: ctx) }
+        drawBlurs(annotations.filter { $0.kind == .pixelate }, image: image, size: size, ctx: ctx)
         for a in annotations where a.kind != .pixelate { draw(a, in: ctx) }
     }
 
@@ -53,7 +54,7 @@ public enum Renderer {
         ctx.restoreGState()
     }
 
-    static func draw(_ a: Annotation, in ctx: CGContext) {
+    public static func draw(_ a: Annotation, in ctx: CGContext) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         switch a.kind {
@@ -100,11 +101,12 @@ public enum Renderer {
             ctx.closePath(); ctx.fillPath()
 
         case .text, .callout:
-            let f = a.frame, radius = min(a.kind == .callout ? 10 : 5, f.width / 2, f.height / 2)
-            ctx.setFillColor(a.color.cgColor())
-            if a.kind == .callout { ctx.addPath(a.tailPath); ctx.fillPath() }
-            ctx.addPath(CGPath(roundedRect: f, cornerWidth: radius, cornerHeight: radius, transform: nil))
-            ctx.fillPath()
+            let f = a.frame
+            if a.kind == .callout { drawCallout(a, ctx) } else {
+                ctx.setFillColor(a.color.cgColor())
+                ctx.addPath(CGPath(roundedRect: f, cornerWidth: 5, cornerHeight: 5, transform: nil))
+                ctx.fillPath()
+            }
             drawText(a, at: CGPoint(x: f.minX + a.padding.width, y: f.minY + a.padding.height), ctx)
 
         case .pixelate:
@@ -115,31 +117,106 @@ public enum Renderer {
     private static func drawText(_ a: Annotation, at p: CGPoint, _ ctx: CGContext) {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        a.attributedText.draw(at: p)
+        a.attributedText.draw(with: CGRect(origin: p, size: CGSize(width: a.kind == .callout ? a.textSize.width : 100_000, height: 100_000)),
+                              options: [.usesLineFragmentOrigin])
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// Côté d'un pavé : assez gros pour rendre un texte illisible, même un titre.
-    static func blockSize(for rect: CGRect) -> CGFloat { max(12, min(28, min(rect.width, rect.height) / 3)) }
+    // MARK: Bulles
 
-    static func drawPixelate(_ a: Annotation, image: CGImage, size: CGSize, ctx: CGContext) {
-        let rect = a.frame.intersection(CGRect(origin: .zero, size: size))
-        guard !rect.isNull, rect.width >= 1, rect.height >= 1 else { return }
+    /// Le corps et la pointe, sans le texte : l'éditeur s'en sert pendant la saisie.
+    public static func drawCallout(_ a: Annotation, _ ctx: CGContext) {
+        let color = a.color.cgColor()
+        ctx.saveGState()
+        // L'ombre se règle en pixels du support : on la met à l'échelle du dessin.
+        let m = ctx.ctm, zoom = sqrt(abs(m.a * m.d - m.b * m.c))
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.5 * zoom), blur: 5 * zoom, color: CGColor(gray: 0, alpha: 0.35))
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil) // une seule ombre pour tout le dessin
+        ctx.setFillColor(color)
+        ctx.setStrokeColor(color)
+        ctx.setLineJoin(.round)
+        ctx.setLineCap(.round)
+        switch a.callout {
+        case .bubble:
+            ctx.addPath(a.tailPath); ctx.fillPath()
+            ctx.addPath(a.bodyPath); ctx.fillPath()
+        case .outline:
+            let shape = a.tailPath.isEmpty ? a.bodyPath : a.bodyPath.union(a.tailPath)
+            ctx.addPath(shape); ctx.setFillColor(a.paper.cgColor()); ctx.fillPath()
+            ctx.addPath(shape); ctx.setLineWidth(max(2, a.fontSize * 0.14)); ctx.strokePath()
+        case .leader:
+            if !a.frame.contains(a.end) {
+                let r = max(4, a.fontSize * 0.3)
+                ctx.setLineWidth(max(2, a.fontSize * 0.14))
+                ctx.move(to: a.tailBase); ctx.addLine(to: a.end); ctx.strokePath()
+                ctx.setFillColor(.white)
+                ctx.fillEllipse(in: CGRect(x: a.end.x - r - 1.5, y: a.end.y - r - 1.5, width: 2 * r + 3, height: 2 * r + 3))
+                ctx.setFillColor(color)
+                ctx.fillEllipse(in: CGRect(x: a.end.x - r, y: a.end.y - r, width: 2 * r, height: 2 * r))
+            }
+            ctx.addPath(a.bodyPath); ctx.fillPath()
+        case .thought:
+            for r in a.cloudPuffs + a.thoughtDots { ctx.fillEllipse(in: r) }
+            ctx.addPath(CGPath(rect: a.frame.insetBy(dx: a.fontSize * 0.55, dy: a.fontSize * 0.55), transform: nil)); ctx.fillPath()
+        }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
+
+    // MARK: Floutage
+
+    /// Côté d'un pavé, en points. Jamais moins de 12 : un texte courant doit rester illisible.
+    static func blockSize(_ strength: CGFloat) -> CGFloat { 12 + max(0, min(1, strength)) * 28 }
+
+    static func drawBlurs(_ list: [Annotation], image: CGImage, size: CGSize, ctx: CGContext) {
+        let full = CGRect(origin: .zero, size: size)
+        // Plusieurs flous « autour » : chaque zone reste nette, et le dernier réglage s'applique au reste.
+        let around = list.filter(\.outside)
+        if let last = around.last {
+            let holes = around.dropFirst().reduce(around[0].blurArea) { $0.union($1.blurArea) }
+            cover(last, rect: full, clip: CGPath(rect: full, transform: nil).subtracting(holes), image: image, size: size, ctx: ctx)
+        }
+        for a in list where !a.outside {
+            cover(a, rect: a.frame.intersection(full), clip: a.blurArea, image: image, size: size, ctx: ctx)
+        }
+    }
+
+    private static func cover(_ a: Annotation, rect: CGRect, clip: CGPath, image: CGImage, size: CGSize, ctx: CGContext) {
+        guard !rect.isNull, rect.width >= 1, rect.height >= 1, !clip.isEmpty else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.addPath(clip)
+        ctx.clip()
+        if a.blur == .solid {
+            ctx.setFillColor(a.color.cgColor())
+            ctx.fill(rect)
+            return
+        }
+        // Les deux modes repartent d'une image réduite : le détail est perdu, pas seulement voilé.
+        let soft = a.blur == .soft, cell = blockSize(a.strength) / (soft ? 2 : 1)
+        guard var small = reduced(image, rect: rect, size: size, cell: cell) else { return }
+        if soft { small = blurred(small) ?? small }
+        ctx.interpolationQuality = soft ? .high : .none
+        drawImage(small, in: rect, ctx: ctx)
+    }
+
+    private static func reduced(_ image: CGImage, rect: CGRect, size: CGSize, cell: CGFloat) -> CGImage? {
         let sx = CGFloat(image.width) / size.width, sy = CGFloat(image.height) / size.height
         let px = CGRect(x: rect.minX * sx, y: rect.minY * sy, width: rect.width * sx, height: rect.height * sy).integral
-        let block = blockSize(for: rect)
-        let w = max(1, Int((rect.width / block).rounded())), h = max(1, Int((rect.height / block).rounded()))
+        let w = max(1, Int((rect.width / cell).rounded())), h = max(1, Int((rect.height / cell).rounded()))
         guard let part = image.cropping(to: px),
-              let small = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+              let small = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         small.interpolationQuality = .high
         small.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let mosaic = small.makeImage() else { return }
-        ctx.saveGState()
-        ctx.interpolationQuality = .none
-        ctx.setShouldAntialias(false)
-        drawImage(mosaic, in: rect, ctx: ctx)
-        ctx.restoreGState()
+        return small.makeImage()
+    }
+
+    private static let filters = CIContext(options: [.cacheIntermediates: false])
+
+    private static func blurred(_ image: CGImage) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        let out = input.clampedToExtent().applyingGaussianBlur(sigma: 1.2)
+        return filters.createCGImage(out, from: input.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
     }
 }

@@ -18,7 +18,7 @@ struct RootView: View {
         .background(Color.white)
         .foregroundStyle(Theme.navy)
         .tint(Theme.deepRed)
-        .frame(minWidth: 940, minHeight: 600)
+        .frame(minWidth: 990, minHeight: 600)
         .alert("Un problème est survenu", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") {}
         } message: { Text(model.error ?? "") }
@@ -38,22 +38,22 @@ struct RootView: View {
 private struct Header: View {
     @ObservedObject var model: AppModel
     let capture: (CaptureMode) -> Void
+    @ViewState private var showOptions = false
 
     var body: some View {
         HStack(spacing: 8) {
             Group {
-                Button { capture(.interactive) } label: { Label("Capturer", systemImage: "viewfinder") }
+                Button { capture(.interactive) } label: {
+                    Label(model.timer.on ? "Capturer · \(model.timer.seconds) s" : "Capturer", systemImage: model.timer.on ? "timer" : "viewfinder")
+                }
                     .buttonStyle(BoxButton(filled: true)).help("Zone ou fenêtre (⌃⇧4)")
                 Button { capture(.fullScreen) } label: { Label("Plein écran", systemImage: "display") }
                     .buttonStyle(BoxButton()).help("Écran entier (⌃⇧3)")
-                Menu {
-                    Button("Même zone que la dernière fois  (⌃⇧5)") { capture(.sameRegion) }
-                    Section("Avec un délai, pour ouvrir un menu") {
-                        ForEach(CaptureMode.delays, id: \.self) { s in Button("Dans \(s) secondes") { capture(.delayed(s)) } }
+                Button { showOptions.toggle() } label: { Label("Options", systemImage: "slider.horizontal.3") }
+                    .buttonStyle(BoxButton()).help("Minuteur et reprise de la dernière zone")
+                    .popover(isPresented: $showOptions, arrowEdge: .bottom) {
+                        CaptureOptions(model: model) { showOptions = false; capture($0) }
                     }
-                } label: { Label("Autres captures", systemImage: "timer").labelStyle(.iconOnly) }
-                    .menuStyle(.button).buttonStyle(BoxButton()).menuIndicator(.hidden).fixedSize()
-                    .help("Même zone, ou avec un délai")
                 TabButton(title: "Bibliothèque", active: model.tab == .library) { model.endTextEditing(); model.tab = .library }
                     .padding(.leading, 8)
                 TabButton(title: "Éditeur", active: model.tab == .editor) {
@@ -73,6 +73,36 @@ private struct Header: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 54)
+    }
+}
+
+/// Réglages choisis avant la capture, gardés d'une fois à l'autre.
+struct CaptureOptions: View {
+    @ObservedObject var model: AppModel
+    let capture: (CaptureMode) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Options de capture").font(.system(size: 14, weight: .bold))
+            Toggle("Minuteur", isOn: $model.timer.on).toggleStyle(.switch).font(.system(size: 13, weight: .semibold))
+            Picker("Durée", selection: $model.timer.seconds) {
+                ForEach(CaptureTimer.choices, id: \.self) { Text("\($0) s").tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().disabled(!model.timer.on)
+            Text(model.timer.on
+                 ? "Choisissez d’abord la zone. Le décompte s’affiche à côté : vous avez \(model.timer.seconds) secondes pour ouvrir un menu ou préparer la fenêtre, puis l’image est prise."
+                 : "Sans minuteur, l’image est prise dès que vous avez choisi la zone.")
+                .font(.system(size: 12)).foregroundStyle(Theme.slate)
+                .fixedSize(horizontal: false, vertical: true).frame(height: 62, alignment: .topLeading)
+            Divider()
+            HStack(spacing: 8) {
+                Button { capture(.interactive) } label: { Label("Capturer", systemImage: "viewfinder") }
+                    .buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction)
+                Button("Même zone") { capture(.sameRegion) }.buttonStyle(BoxButton()).help("Reprendre la dernière zone (⌃⇧5)")
+            }
+        }
+        .padding(16).frame(width: 290, alignment: .leading)
+        .foregroundStyle(Theme.navy).tint(Theme.deepRed)
     }
 }
 
@@ -165,13 +195,18 @@ private struct Properties: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(title).font(.system(size: 14, weight: .bold))
-            if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
-                Text("Cliquez sur une annotation pour la modifier, ou choisissez un outil.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
+                        Text("Cliquez sur une annotation pour la modifier, ou choisissez un outil.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+                    }
+                    if model.selected != nil {
+                        Button { model.deleteSelection() } label: { Label("Supprimer", systemImage: "trash") }.buttonStyle(BoxButton())
+                    }
+                }
+                .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
             }
-            if model.selected != nil {
-                Button { model.deleteSelection() } label: { Label("Supprimer", systemImage: "trash") }.buttonStyle(BoxButton())
-            }
-            Spacer()
+            .scrollBounceBehavior(.basedOnSize).padding(.horizontal, -4)
             if let r = model.record {
                 let c = model.state.crop ?? model.fullRect
                 VStack(alignment: .leading, spacing: 3) {
@@ -204,8 +239,21 @@ private struct Properties: View {
 
     @ViewBuilder private func controls(_ kind: AnnotationKind) -> some View {
         if kind == .pixelate {
-            Text("La zone est remplacée par de gros pavés dans l’image copiée ou exportée. L’original reste dans la bibliothèque.")
-                .font(.system(size: 13)).foregroundStyle(Theme.slate)
+            section("Mode") {
+                choice("Mode", \.blur, [(.mosaic, "Pavés"), (.soft, "Flou"), (.solid, "Cache")])
+            }
+            section("Forme") { choice("Forme", \.oval, [(false, "Rectangle"), (true, "Ovale")]) }
+            section("Zone à cacher") { choice("Zone à cacher", \.outside, [(false, "Dedans"), (true, "Autour")]) }
+            if model.style.blur == .solid { colors } else {
+                section("Force : \(Int((model.style.strength * 100).rounded())) %") {
+                    Slider(value: Binding(get: { model.style.strength }, set: { var s = model.style; s.strength = $0; model.setStyle(s, final: false) }),
+                           in: 0...1) { if !$0 { model.commit("Modifier le style") } }
+                        .accessibilityLabel("Force")
+                }
+            }
+            Text(model.style.blur == .solid ? "Rien ne reste de la zone dans l’image copiée ou exportée. L’original reste dans la bibliothèque."
+                 : "Pour un mot de passe ou un numéro, préférez « Cache » : lui ne laisse rien deviner.")
+                .font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
         } else {
             if kind.isShape {
                 section("Forme") {
@@ -245,19 +293,14 @@ private struct Properties: View {
                     }
                 }
             }
-            section("Couleur") {
-                HStack(spacing: 7) {
-                    ForEach(Self.colors, id: \.1) { c, name in
-                        Button { var s = model.style; s.color = c; model.setStyle(s) } label: {
-                            Circle().fill(Color(nsColor: c.nsColor)).overlay(Circle().strokeBorder(Theme.line))
-                                .frame(width: 20, height: 20)
-                                .overlay(Circle().strokeBorder(Theme.navy, lineWidth: 2).padding(-3).opacity(model.style.color == c ? 1 : 0))
-                        }
-                        .buttonStyle(.plain).help(name).accessibilityLabel(name)
-                        .accessibilityAddTraits(model.style.color == c ? .isSelected : [])
+            if kind == .callout {
+                section("Type de bulle") {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                        ForEach(CalloutStyle.allCases, id: \.self) { c in calloutButton(c) }
                     }
                 }
             }
+            colors
             if kind == .arrow || (kind.isShape && !model.style.filled) {
                 section("Épaisseur : \(Int(model.style.lineWidth)) pt") {
                     Slider(value: Binding(get: { model.style.lineWidth }, set: { var s = model.style; s.lineWidth = $0.rounded(); model.setStyle(s, final: false) }),
@@ -267,7 +310,7 @@ private struct Properties: View {
             }
             if kind == .callout {
                 Text(model.selected == nil ? "Appuyez sur ce que vous voulez montrer, glissez jusqu’à l’endroit de la bulle, puis écrivez."
-                     : "Glissez la bulle ou le bout de sa pointe. Double-clic pour changer le texte.")
+                     : "Glissez la bulle ou le bout de sa pointe. Tirez un côté pour changer la largeur. Double-clic pour changer le texte.")
                     .font(.system(size: 13)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
             }
             if kind.isWritten || kind == .number {
@@ -278,6 +321,52 @@ private struct Properties: View {
                 }
             }
         }
+    }
+
+    private var colors: some View {
+        section("Couleur") {
+            HStack(spacing: 7) {
+                ForEach(Self.colors, id: \.1) { c, name in
+                    Button { var s = model.style; s.color = c; model.setStyle(s) } label: {
+                        Circle().fill(Color(nsColor: c.nsColor)).overlay(Circle().strokeBorder(Theme.line))
+                            .frame(width: 20, height: 20)
+                            .overlay(Circle().strokeBorder(Theme.navy, lineWidth: 2).padding(-3).opacity(model.style.color == c ? 1 : 0))
+                    }
+                    .buttonStyle(.plain).help(name).accessibilityLabel(name)
+                    .accessibilityAddTraits(model.style.color == c ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func choice<V: Hashable>(_ name: String, _ key: WritableKeyPath<Style, V>, _ items: [(V, String)]) -> some View {
+        Picker(name, selection: Binding(get: { model.style[keyPath: key] }, set: { var s = model.style; s[keyPath: key] = $0; model.setStyle(s) })) {
+            ForEach(items, id: \.0) { Text($0.1).tag($0.0) }
+        }
+        .pickerStyle(.segmented).labelsHidden()
+    }
+
+    private func calloutButton(_ c: CalloutStyle) -> some View {
+        let active = model.style.callout == c
+        let name = switch c { case .bubble: "Pleine"; case .outline: "Contour"; case .leader: "Trait"; case .thought: "Pensée" }
+        var sample = Annotation(kind: .callout, start: CGPoint(x: 50, y: 17), end: CGPoint(x: 16, y: 45), color: model.style.color, text: "Abc", fontSize: 11)
+        sample.callout = c
+        // Dessiné par le même code que l'image : l'aperçu ne peut pas mentir.
+        let image = NSImage(size: NSSize(width: 88, height: 50), flipped: true) { _ in
+            if let ctx = NSGraphicsContext.current?.cgContext { Renderer.draw(sample, in: ctx) }
+            return true
+        }
+        return Button { var s = model.style; s.callout = c; model.setStyle(s) } label: {
+            VStack(spacing: 2) {
+                Image(nsImage: image)
+                Text(name).font(.system(size: 11, weight: active ? .bold : .regular))
+            }
+            .padding(.vertical, 5).frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(active ? Theme.navy : Theme.line, lineWidth: active ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
@@ -311,6 +400,8 @@ private struct LibraryView: View {
     @ObservedObject var model: AppModel
     let capture: (CaptureMode) -> Void
     @ViewState private var search = ""
+    /// Captures cochées, ou `nil` hors du mode sélection.
+    @ViewState private var picked: Set<UUID>?
 
     private var days: [(Date, [CaptureRecord])] {
         let q = search.trimmingCharacters(in: .whitespaces)
@@ -330,13 +421,29 @@ private struct LibraryView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    TextField("Rechercher par titre ou application", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 340)
+                    HStack(spacing: 8) {
+                        TextField("Rechercher par titre ou application", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 340)
+                        Spacer()
+                        if let ids = picked {
+                            Text(ids.isEmpty ? "Cliquez sur les images à supprimer" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
+                                .font(.system(size: 13)).foregroundStyle(Theme.slate)
+                            Button { model.delete(ids); picked = nil } label: { Label("Mettre à la corbeille", systemImage: "trash") }
+                                .buttonStyle(BoxButton(filled: true)).disabled(ids.isEmpty)
+                            Button("Annuler") { picked = nil }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
+                        } else {
+                            Button { picked = [] } label: { Label("Sélectionner", systemImage: "checkmark.circle") }.buttonStyle(BoxButton())
+                        }
+                    }
                     if days.isEmpty { Text("Aucune capture ne correspond à « \(search) ».").foregroundStyle(Theme.slate) }
                     ForEach(days, id: \.0) { day, items in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(Self.name(day)).font(.system(size: 15, weight: .bold))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16)], alignment: .leading, spacing: 18) {
-                                ForEach(items) { Cell(model: model, rec: $0, width: 210, height: 130) }
+                                ForEach(items) { rec in
+                                    Cell(model: model, rec: rec, width: 210, height: 130, inLibrary: true, picked: picked.map { $0.contains(rec.id) }) {
+                                        if picked?.remove(rec.id) == nil { picked?.insert(rec.id) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -361,6 +468,11 @@ private struct Cell: View {
     @ObservedObject var model: AppModel
     let rec: CaptureRecord
     let width: CGFloat, height: CGFloat
+    var inLibrary = false
+    /// Cochée ou non en mode sélection, `nil` sinon.
+    var picked: Bool?
+    var toggle: () -> Void = {}
+    @ViewState private var hovering = false
     @ViewState private var renaming = false
     @ViewState private var name = ""
 
@@ -371,7 +483,7 @@ private struct Cell: View {
     }()
 
     var body: some View {
-        Button { model.open(rec.id) } label: {
+        Button { if picked == nil { model.open(rec.id) } else { toggle() } } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Thumb(store: model.store, rec: rec)
                     .frame(width: width, height: height)
@@ -387,6 +499,21 @@ private struct Cell: View {
         }
         .buttonStyle(.plain)
         .help(rec.title)
+        .accessibilityAddTraits(picked == true ? .isSelected : [])
+        .overlay(alignment: .topTrailing) {
+            if let picked {
+                Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(picked ? Theme.deepRed : Theme.slate).background(Circle().fill(.white)).padding(8).allowsHitTesting(false)
+            } else if inLibrary, hovering {
+                Button { model.delete(rec.id) } label: {
+                    Image(systemName: "trash").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.navy).frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(.white))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).padding(6).help("Mettre à la corbeille").accessibilityLabel("Mettre à la corbeille")
+            }
+        }
+        .onHover { hovering = $0 }
         .onDrag { model.dragItem(rec) }
         .contextMenu {
             Button("Ouvrir dans l’éditeur") { model.open(rec.id) }

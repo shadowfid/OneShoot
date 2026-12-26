@@ -5,6 +5,24 @@ enum Selection {
     case region(ScreenShot, CGRect)
     case window(ScreenShot, WindowInfo)
     case screen(ScreenShot)
+    /// Emplacement d'une fenêtre, découpé dans l'écran.
+    case framed(ScreenShot, WindowInfo)
+
+    var shot: ScreenShot {
+        switch self { case .region(let s, _), .window(let s, _), .screen(let s), .framed(let s, _): return s }
+    }
+
+    /// Zone choisie en coordonnées AppKit globales (origine en bas à gauche), ou `nil` pour l'écran entier.
+    var area: CGRect? {
+        let r: CGRect
+        switch self {
+        case .screen: return nil
+        case .region(_, let rect): r = rect
+        case .window(let s, let w), .framed(let s, let w): r = w.frame.offsetBy(dx: -s.bounds.minX, dy: -s.bounds.minY)
+        }
+        let f = shot.screen.frame
+        return CGRect(x: f.minX + r.minX, y: f.maxY - r.maxY, width: r.width, height: r.height)
+    }
 }
 
 private final class OverlayPanel: NSPanel {

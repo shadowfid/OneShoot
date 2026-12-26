@@ -31,6 +31,12 @@ public enum AnnotationKind: String, Codable, Sendable {
     public var isWritten: Bool { self == .text || self == .callout }
 }
 
+/// Allure d'une bulle.
+public enum CalloutStyle: String, Codable, CaseIterable, Sendable { case bubble, outline, leader, thought }
+
+/// Façon de cacher une zone.
+public enum BlurMode: String, Codable, CaseIterable, Sendable { case mosaic, soft, solid }
+
 /// Une annotation posée sur une capture. Les coordonnées sont en points,
 /// origine en haut à gauche de l'image d'origine (jamais de la version recadrée).
 public struct Annotation: Codable, Identifiable, Equatable, Sendable {
@@ -44,6 +50,13 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     public var fontSize: CGFloat
     /// Forme pleine ; sinon seul le contour est dessiné et le milieu reste transparent.
     public var filled: Bool
+    public var callout = CalloutStyle.bubble
+    /// Largeur du texte d'une bulle, si elle a été réglée à la main.
+    public var textWidth: CGFloat?
+    public var blur = BlurMode.mosaic
+    /// Floutage : zone ovale, tout sauf la zone, et force de 0 à 1.
+    public var oval = false, outside = false
+    public var strength: CGFloat = 0.4
 
     public init(kind: AnnotationKind, start: CGPoint, end: CGPoint, color: RGBA = .red,
                 lineWidth: CGFloat = 4, text: String = "", fontSize: CGFloat = 20, filled: Bool = false) {
@@ -63,19 +76,40 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         fontSize = try c.decode(CGFloat.self, forKey: .fontSize)
         // Absent des captures faites avec la version 0.1.
         filled = try c.decodeIfPresent(Bool.self, forKey: .filled) ?? false
+        callout = try c.decodeIfPresent(CalloutStyle.self, forKey: .callout) ?? .bubble
+        textWidth = try c.decodeIfPresent(CGFloat.self, forKey: .textWidth)
+        blur = try c.decodeIfPresent(BlurMode.self, forKey: .blur) ?? .mosaic
+        oval = try c.decodeIfPresent(Bool.self, forKey: .oval) ?? false
+        outside = try c.decodeIfPresent(Bool.self, forKey: .outside) ?? false
+        strength = try c.decodeIfPresent(CGFloat.self, forKey: .strength) ?? 0.4
     }
 
-    public var padding: CGSize { kind == .callout ? CGSize(width: 12, height: 7) : CGSize(width: 8, height: 4) }
+    public var padding: CGSize {
+        guard kind == .callout else { return CGSize(width: 8, height: 4) }
+        return callout == .thought ? CGSize(width: ceil(fontSize * 1.1), height: ceil(fontSize * 0.8))
+            : CGSize(width: ceil(fontSize * 0.75), height: ceil(fontSize * 0.5))
+    }
+    /// Fond et encre d'un texte. Une bulle « contour » est blanche, bordée de sa couleur.
+    public var paper: RGBA { kind == .callout && callout == .outline ? .white : color }
+    public var ink: RGBA { paper.readableInk }
+    /// Au-delà, le texte passe à la ligne.
+    public var textLimit: CGFloat {
+        kind == .callout ? textWidth ?? ceil(fontSize * 16) : .greatestFiniteMagnitude
+    }
+    public var textSize: CGSize {
+        let r = attributedText.boundingRect(with: CGSize(width: textLimit, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin])
+        return CGSize(width: kind == .callout ? textWidth ?? min(textLimit, ceil(r.width)) : ceil(r.width), height: ceil(r.height))
+    }
     public var font: NSFont { .systemFont(ofSize: fontSize, weight: .semibold) }
     public var attributedText: NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color.readableInk.nsColor])
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink.nsColor])
     }
 
     /// Rectangle englobant de l'annotation.
     public var frame: CGRect {
         if kind.isWritten {
-            let s = attributedText.size()
-            let w = ceil(s.width) + padding.width * 2, h = ceil(s.height) + padding.height * 2
+            let s = textSize
+            let w = s.width + padding.width * 2, h = s.height + padding.height * 2
             // Une bulle est centrée sur `start` ; `end` est le bout de sa pointe, hors du cadre.
             return kind == .text ? CGRect(x: start.x, y: start.y, width: w, height: h)
                 : CGRect(x: start.x - w / 2, y: start.y - h / 2, width: w, height: h)
@@ -115,13 +149,64 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Bulle élargie ou rétrécie en tirant son bord gauche ou droit ; le bord opposé et le haut restent en place.
+    public func widened(_ grip: Grip, to p: CGPoint) -> Annotation {
+        var a = self
+        let f = frame
+        let w = max(fontSize * 3, (grip.dx > 0 ? p.x - f.minX : f.maxX - p.x) - padding.width * 2)
+        a.textWidth = w
+        let full = w + padding.width * 2
+        a.start.x = grip.dx > 0 ? f.minX + full / 2 : f.maxX - full / 2
+        a.start.y = f.minY + a.frame.height / 2
+        return a
+    }
+
+    /// Point du corps d'où part la pointe : le plus proche de ce qui est montré.
+    var tailBase: CGPoint {
+        let f = frame, inset = min(f.width, f.height, fontSize * 2) / 2
+        return CGPoint(x: max(f.minX + inset, min(f.maxX - inset, end.x)), y: max(f.minY + inset, min(f.maxY - inset, end.y)))
+    }
+
+    var bodyPath: CGPath {
+        let f = frame
+        let r = min(callout == .thought ? f.height / 2 : fontSize * 0.6, f.width / 2, f.height / 2)
+        return CGPath(roundedRect: f, cornerWidth: r, cornerHeight: r, transform: nil)
+    }
+
+    /// Bosses du nuage d'une pensée, réparties sur le contour.
+    var cloudPuffs: [CGRect] {
+        let r = max(6, fontSize * 0.95), f = frame.insetBy(dx: r * 0.9, dy: r * 0.9)
+        let nx = max(2, Int((f.width / (r * 1.5)).rounded())), ny = max(1, Int((f.height / (r * 1.5)).rounded()))
+        var c: [CGPoint] = []
+        for i in 0...nx { let x = f.minX + f.width * CGFloat(i) / CGFloat(nx); c += [CGPoint(x: x, y: f.minY), CGPoint(x: x, y: f.maxY)] }
+        for i in 0...ny { let y = f.minY + f.height * CGFloat(i) / CGFloat(ny); c += [CGPoint(x: f.minX, y: y), CGPoint(x: f.maxX, y: y)] }
+        return c.map { CGRect(x: $0.x - r, y: $0.y - r, width: 2 * r, height: 2 * r) }
+    }
+
+    /// Petits ronds qui mènent d'une pensée à ce qu'elle montre.
+    var thoughtDots: [CGRect] {
+        let f = frame, b = tailBase
+        guard !f.contains(end) else { return [] }
+        let dx = end.x - b.x, dy = end.y - b.y
+        // Sortie du corps le long du trajet.
+        let tx = dx == 0 ? CGFloat.infinity : ((dx > 0 ? f.maxX : f.minX) - b.x) / dx
+        let ty = dy == 0 ? CGFloat.infinity : ((dy > 0 ? f.maxY : f.minY) - b.y) / dy
+        let t = min(tx, ty, 1), out = CGPoint(x: b.x + dx * t, y: b.y + dy * t)
+        let len = hypot(end.x - out.x, end.y - out.y)
+        return [(0.3, 0.42), (0.66, 0.29), (1, 0.18)].map { at, size in
+            let r = max(1.5, min(fontSize * size, len * size * 0.5))
+            // Le dernier rond touche le point montré sans le dépasser.
+            let d = max(0, len * at - (at == 1 ? r : 0)) / max(len, 0.01)
+            return CGRect(x: out.x + (end.x - out.x) * d - r, y: out.y + (end.y - out.y) * d - r, width: 2 * r, height: 2 * r)
+        }
+    }
+
     /// Pointe d'une bulle, du corps jusqu'à `end`. Vide si le bout est sous la bulle.
     var tailPath: CGPath {
         let p = CGMutablePath(), f = frame
         guard !f.contains(end) else { return p }
-        let inset = min(f.width, f.height, fontSize * 2) / 2
-        let base = CGPoint(x: max(f.minX + inset, min(f.maxX - inset, end.x)), y: max(f.minY + inset, min(f.maxY - inset, end.y)))
-        let len = hypot(end.x - base.x, end.y - base.y), half = min(inset, fontSize * 0.6)
+        let base = tailBase
+        let len = hypot(end.x - base.x, end.y - base.y), half = min(f.width, f.height, fontSize * 1.4) / 2
         let nx = -(end.y - base.y) / len * half, ny = (end.x - base.x) / len * half
         p.move(to: end)
         p.addLine(to: CGPoint(x: base.x + nx, y: base.y + ny))
@@ -155,6 +240,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
         return a
     }
 
+    var blurArea: CGPath { oval ? CGPath(ellipseIn: frame, transform: nil) : CGPath(rect: frame, transform: nil) }
+
     /// Numéro à donner à la prochaine pastille.
     public static func nextNumber(in list: [Annotation]) -> Int {
         (list.filter { $0.kind == .number }.compactMap { Int($0.text) }.max() ?? 0) + 1
@@ -170,8 +257,18 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
             let edge = path.copy(strokingWithWidth: (filled ? 0 : lineWidth) + 2 * tolerance + 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1)
             return edge.contains(p) || (filled && path.contains(p))
         case .callout:
-            return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) || tailPath.contains(p)
-        case .text, .number, .highlight, .pixelate:
+            if frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) { return true }
+            switch callout {
+            case .bubble, .outline: return tailPath.contains(p)
+            case .leader: return Self.distance(from: p, toSegment: tailBase, end) <= lineWidth + tolerance
+            case .thought: return thoughtDots.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(p) }
+            }
+        case .pixelate:
+            let area = blurArea
+            // Un flou « autour » se saisit par le bord : ce qui reste net doit rester cliquable.
+            if outside { return area.copy(strokingWithWidth: 2 * tolerance + 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(p) }
+            return area.contains(p) || frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p) && !oval
+        case .text, .number, .highlight:
             return frame.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
         }
     }

@@ -45,6 +45,24 @@ struct Style: Equatable {
     var lineWidth: CGFloat = 4
     var fontSize: CGFloat = 20
     var filled = false
+    var callout = CalloutStyle.bubble
+    var blur = BlurMode.mosaic
+    var oval = false, outside = false
+    var strength: CGFloat = 0.4
+}
+
+extension Style {
+    init(_ a: Annotation) {
+        self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
+                  callout: a.callout, blur: a.blur, oval: a.oval, outside: a.outside, strength: a.strength)
+    }
+
+    func applied(to a: Annotation) -> Annotation {
+        var a = a
+        a.color = color; a.lineWidth = lineWidth; a.fontSize = fontSize; a.filled = filled
+        a.callout = callout; a.blur = blur; a.oval = oval; a.outside = outside; a.strength = strength
+        return a
+    }
 }
 
 @MainActor
@@ -63,9 +81,12 @@ final class AppModel: ObservableObject {
     @Published var pendingCrop: CGRect?
     @Published private(set) var tool = Tool.shape
     @Published private(set) var shape = AnnotationKind.rectangle
-    @Published private var styles: [AnnotationKind: Style] = [.highlight: Style(color: .yellow)]
+    @Published private var styles: [AnnotationKind: Style] = [
+        .highlight: Style(color: .yellow), .callout: Style(fontSize: 16), .pixelate: Style(color: .black)]
     @Published var error: String?
     @Published var needsPermission = false
+    @Published var timer: CaptureTimer { didSet { timer.save(defaults) } }
+    private let defaults: UserDefaults
 
     private var committed = EditState()
     /// Renseignés par le canevas.
@@ -73,8 +94,10 @@ final class AppModel: ObservableObject {
     var zoom: (ZoomAction) -> Void = { _ in }
     enum ZoomAction { case fit, actual, zoomIn, zoomOut }
 
-    init(store: CaptureStore) {
+    init(store: CaptureStore, defaults: UserDefaults = .standard) {
         self.store = store
+        self.defaults = defaults
+        timer = CaptureTimer.saved(defaults)
         captures = store.load()
         undo.levelsOfUndo = 200
     }
@@ -124,6 +147,8 @@ final class AppModel: ObservableObject {
         state = EditState(); committed = state
         if let next = captures.first, tab == .editor { open(next.id) } else { tab = .library }
     }
+
+    func delete(_ ids: Set<UUID>) { ids.forEach { delete($0) } }
 
     func rename(_ id: UUID, to title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -211,7 +236,7 @@ final class AppModel: ObservableObject {
     func style(for kind: AnnotationKind) -> Style { styles[kind.styleKey] ?? Style() }
 
     var style: Style {
-        if let a = selected { return Style(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled) }
+        if let a = selected { return Style(a) }
         return styledKind.map(style(for:)) ?? Style()
     }
 
@@ -220,9 +245,8 @@ final class AppModel: ObservableObject {
         endTextEditing()
         guard let kind = styledKind else { return }
         styles[kind.styleKey] = s
-        if var a = selected {
-            a.color = s.color; a.lineWidth = s.lineWidth; a.fontSize = s.fontSize; a.filled = s.filled
-            update(a)
+        if let a = selected {
+            update(s.applied(to: a))
             if final { commit("Modifier le style") }
         }
     }
