@@ -36,6 +36,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     /// Bulle réglée à la souris pendant la saisie : elle reste où l'utilisateur l'a mise.
     private var placedByHand = false
     private let textUndo = UndoManager()
+    /// Endroit visé par la pipette, sous sa loupe.
+    var lens: CGPoint?
     /// Espace enfoncé : la souris déplace la vue au lieu de dessiner.
     private var handHeld = false { didSet { if handHeld != oldValue { updateCursor() } } }
     private var panFrom: CGPoint?
@@ -80,7 +82,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     func cursor(at p: CGPoint) -> NSCursor {
         if handHeld { return panFrom == nil ? .openHand : .closedHand }
         func of(_ h: Handle) -> NSCursor { if case .edge(let g) = h { return EditCursor.resize(g) } else { return EditCursor.anywhere } }
-        if model.cutting { return .crosshair }
+        if model.picking || model.cutting { return .crosshair }
         if model.tool == .crop, let c = model.pendingCrop {
             if let g = Grip.all.first(where: { near($0.point(in: c), p) }) { return EditCursor.resize(g) }
             return c.contains(p) && !c.contains(model.fullRect) ? .openHand : .crosshair
@@ -113,6 +115,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
         guard let w = window, w.isKeyWindow, model.image != nil else { return }
         let q = convert(w.mouseLocationOutsideOfEventStream, from: nil)
         guard visibleRect.contains(q) else { return }
+        if model.picking {
+            lens = CGPoint(x: q.x + visible.minX, y: q.y + visible.minY)
+            needsDisplay = true
+        }
         switch drag {
         case .move, .moveCrop: NSCursor.closedHand.set()
         case nil: cursor(at: CGPoint(x: q.x + visible.minX, y: q.y + visible.minY)).set()
@@ -128,7 +134,39 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func mouseMoved(with e: NSEvent) { updateCursor() }
     override func mouseEntered(with e: NSEvent) { updateCursor() }
     override func cursorUpdate(with e: NSEvent) { updateCursor() }
-    override func mouseExited(with e: NSEvent) { if drag == nil { NSCursor.arrow.set() } }
+    override func mouseExited(with e: NSEvent) {
+        if lens != nil { lens = nil; needsDisplay = true }
+        if drag == nil { NSCursor.arrow.set() }
+    }
+
+    /// Loupe de la pipette : les pixels agrandis, celui du centre encadré, et le code de sa couleur.
+    private func drawLens(at p: CGPoint, _ ctx: CGContext) {
+        let side = 11, d = 110 / mag, gap = 18 / mag
+        guard let s = model.sample(at: p, side: side) else { return }
+        // À droite et au-dessus du pointeur ; de l'autre côté près d'un bord.
+        let seen = visibleRect.offsetBy(dx: visible.minX, dy: visible.minY)
+        let r = CGRect(x: p.x + gap + d > seen.maxX ? p.x - gap - d : p.x + gap, y: p.y - gap - d < seen.minY ? p.y + gap : p.y - gap - d, width: d, height: d)
+        ctx.saveGState()
+        ctx.saveGState()
+        ctx.addEllipse(in: r); ctx.clip()
+        ctx.setFillColor(CGColor(gray: 0.9, alpha: 1)); ctx.fill(r)
+        ctx.interpolationQuality = .none
+        ctx.translateBy(x: r.minX, y: r.maxY); ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(s.image, in: CGRect(origin: .zero, size: r.size))
+        ctx.restoreGState()
+        for (c, w) in [(NSColor.white, 5.0), (Theme.navyNS, 2.0)] { ctx.setStrokeColor(c.cgColor); ctx.setLineWidth(w / mag); ctx.strokeEllipse(in: r) }
+        let cell = d / CGFloat(side), centre = CGRect(x: r.midX - cell / 2, y: r.midY - cell / 2, width: cell, height: cell)
+        for (c, w) in [(NSColor.white, 3.0), (Theme.navyNS, 1.0)] { ctx.setStrokeColor(c.cgColor); ctx.setLineWidth(w / mag); ctx.stroke(centre) }
+        if let c = s.color {
+            let label = NSAttributedString(string: c.hex, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12 / mag, weight: .semibold), .foregroundColor: c.readableInk.nsColor])
+            let size = label.size(), box = CGRect(x: r.midX - size.width / 2 - 8 / mag, y: r.maxY - size.height - 10 / mag, width: size.width + 16 / mag, height: size.height + 6 / mag)
+            ctx.addPath(CGPath(roundedRect: box, cornerWidth: box.height / 2, cornerHeight: box.height / 2, transform: nil))
+            ctx.setFillColor(c.cgColor()); ctx.setStrokeColor(.white); ctx.setLineWidth(1.5 / mag)
+            ctx.drawPath(using: .fillStroke)
+            label.draw(at: CGPoint(x: box.minX + 8 / mag, y: box.minY + 3 / mag))
+        }
+        ctx.restoreGState()
+    }
 
     // MARK: Dessin
 
@@ -190,6 +228,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             for a in model.picked { ctx.stroke(a.frame.insetBy(dx: -3 / mag, dy: -3 / mag)) }
             ctx.setLineDash(phase: 0, lengths: [])
         }
+        if model.picking, let lens { drawLens(at: lens, ctx) }
         if case .write(let a, let b) = drag {
             ctx.setStrokeColor(Theme.navyNS.cgColor); ctx.setLineWidth(1.5 / mag); ctx.setLineDash(phase: 0, lengths: [4 / mag, 3 / mag])
             ctx.stroke(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
@@ -273,6 +312,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     /// Le champ de saisie couvre la bulle : ses poignées passent avant lui.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let q = superview.map { convert(point, from: $0) } ?? point
+        if model.picking, super.hitTest(point) != nil { return self }
         if editing != nil, writingHandle(at: CGPoint(x: q.x + visible.minX, y: q.y + visible.minY)) != nil { return self }
         return super.hitTest(point)
     }
@@ -296,6 +336,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func mouseDown(with e: NSEvent) {
         if handHeld { panFrom = e.locationInWindow; return }
         let p = point(e)
+        if model.picking {
+            model.pickColor(at: p)
+            lens = nil
+            needsDisplay = true
+            return
+        }
         if editing != nil {
             if let (a, h) = writingHandle(at: p) { drag = .resizeWriting(a, h) } else { endTextEditing() }
             return
@@ -548,7 +594,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case 49: handHeld = true
         case 51, 117: model.deleteSelection()
         case 36, 76: if model.tool == .crop { model.applyCrop() }
-        case 53: if model.cutting { model.stopCut() } else if model.tool == .crop { model.cancelCrop() } else { model.selection = nil }
+        case 53: if model.picking { model.stopPicking() } else if model.cutting { model.stopCut() } else if model.tool == .crop { model.cancelCrop() } else { model.selection = nil }
         case 123: nudge(-step, 0)
         case 124: nudge(step, 0)
         case 125: nudge(0, step)
@@ -652,6 +698,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
         // Entrée valide un numéro ; dans un texte, elle passe à la ligne.
+        if model.picking, sel == #selector(cancelOperation(_:)) { model.stopPicking(); return true }
         guard sel == #selector(cancelOperation(_:)) || (editing?.kind == .number && sel == #selector(insertNewline(_:))) else { return false }
         endTextEditing()
         return true

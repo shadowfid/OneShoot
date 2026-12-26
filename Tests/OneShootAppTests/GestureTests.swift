@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Carbon.HIToolbox
 import OneShootCore
 import SwiftUI
@@ -805,6 +806,59 @@ struct GestureTests {
         #expect(m.state.annotations.map(\.opacity) == [0.4, 1] && m.groupOpacity == 0.4)
     }
 
+    @Test func eyedropperColoursWhatIsChosen() throws {
+        let e = try Editor(), m = e.model
+        let a = Annotation(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80), color: .green, filled: true)
+        let b = Annotation(kind: .rectangle, start: CGPoint(x: 120, y: 20), end: CGPoint(x: 180, y: 80), color: .red, filled: true)
+        e.step { m.state.annotations = [a, b]; m.commit("Essai"); m.pick(.select); m.selection = b.id }
+        #expect(m.perform(.pickColor) && m.picking && m.selection == b.id)
+        e.step { e.driver.click(CGPoint(x: 50, y: 50)) }
+        #expect(!m.picking && m.pickedColor?.hex == RGBA.green.hex && m.state.annotations[1].color.hex == RGBA.green.hex && m.selection == b.id)
+        m.undo.undo()
+        #expect(m.state.annotations[1].color == .red)
+        // Échap range la pipette ; changer d'outil aussi.
+        m.togglePicking(); e.driver.key(53)
+        #expect(!m.picking)
+        m.togglePicking()
+        e.step { m.pick(.arrow) }
+        #expect(!m.picking)
+        // Sans élément choisi, l'outil prend la couleur.
+        m.togglePicking()
+        e.step { e.driver.click(CGPoint(x: 50, y: 50)) }
+        #expect(m.style.color.hex == RGBA.green.hex && m.state.annotations.count == 2)
+    }
+
+    @Test func eyedropperKeepsTheWriting() throws {
+        let e = try Editor(), m = e.model
+        e.step { m.state.annotations = [Annotation(kind: .rectangle, start: CGPoint(x: 200, y: 200), end: CGPoint(x: 260, y: 260), color: .green, filled: true)]; m.commit("Essai"); m.pick(.text) }
+        e.driver.click(CGPoint(x: 40, y: 40))
+        let tv = try field(e)
+        tv.insertText("Bonjour", replacementRange: NSRange(location: NSNotFound, length: 0))
+        m.togglePicking()
+        e.driver.click(CGPoint(x: 230, y: 230))
+        #expect(try field(e) === tv && m.writing?.color.hex == RGBA.green.hex)
+        e.step { m.endTextEditing() }
+        #expect(m.state.annotations.last?.text == "Bonjour" && m.state.annotations.last?.color.hex == RGBA.green.hex)
+    }
+
+    @Test func codesAreShownForTheOpenCapture() async throws {
+        let e = try Editor(), m = e.model
+        let f = try #require(CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data("Table 4".utf8)]))
+        let code = try #require(f.outputImage).transformed(by: CGAffineTransform(scaleX: 8, y: 8)), page = CIImage(color: .white).cropped(to: code.extent.insetBy(dx: -60, dy: -60))
+        let first = m.current
+        m.add(image: try #require(CIContext().createCGImage(code.composited(over: page), from: page.extent)), scale: 2, title: "Code")
+        e.canvas.refresh()
+        m.pick(.arrow)
+        m.readCodes()
+        await m.finishCodes()
+        #expect(m.codes == [ReadCode("Table 4")] && m.tool == .select && m.notice == nil)
+        if let first { m.open(first) }
+        #expect(m.codes.isEmpty)
+        m.readCodes()
+        await m.finishCodes()
+        #expect(m.codes.isEmpty && m.notice != nil)
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []
@@ -951,6 +1005,20 @@ struct GestureTests {
         let rep = try #require(e.canvas.bitmapImageRepForCachingDisplay(in: e.canvas.bounds))
         e.canvas.cacheDisplay(in: e.canvas.bounds, to: rep)
         try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ONESHOOT_SAISIE"]!))
+    }
+
+    /// Image de la loupe de la pipette : ONESHOOT_LOUPE=image.png
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_LOUPE"] != nil))
+    func writeLens() throws {
+        let e = try Editor()
+        e.step { e.model.state.annotations = [
+            Annotation(kind: .ellipse, start: CGPoint(x: 60, y: 100), end: CGPoint(x: 220, y: 240), color: .orange, filled: true),
+            Annotation(kind: .text, start: CGPoint(x: 90, y: 150), end: .zero, color: .blue, text: "Bonjour", fontSize: 28)] }
+        e.model.togglePicking()
+        e.canvas.lens = CGPoint(x: 87, y: 151)
+        let rep = try #require(e.canvas.bitmapImageRepForCachingDisplay(in: e.canvas.bounds))
+        e.canvas.cacheDisplay(in: e.canvas.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ONESHOOT_LOUPE"]!))
     }
 
     @Test func brushFollowsTheMouse() throws {
@@ -1380,6 +1448,18 @@ struct SelectionTests {
             model.pick(.select); model.selection = zone.id
             try await shoot("texte", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1100))
             try await shoot("polices", FontList(current: Style(georgia)) { _, _ in }.background(Color.white), CGSize(width: 270, height: 380))
+            georgia.color = RGBA(0.45, 0.2, 0.75)
+            model.state.annotations[2] = georgia
+            model.selection = georgia.id
+            try await shoot("pipette", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1100))
+            let qr = try #require(CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data("https://exemple.test/menu?table=4".utf8)])?.outputImage).transformed(by: CGAffineTransform(scaleX: 14, y: 14))
+            let sheet = CIImage(color: .white).cropped(to: qr.extent.insetBy(dx: -300, dy: -160)), own = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: own) }
+            let reader = AppModel(store: try CaptureStore(root: own), defaults: defaults, pasteboard: testBoard)
+            reader.add(image: try #require(CIContext().createCGImage(qr.composited(over: sheet), from: sheet.extent)), scale: 2, title: "Carte du restaurant")
+            reader.readCodes()
+            await reader.finishCodes()
+            try await shoot("code", RootView(model: reader) { _ in }, CGSize(width: 1240, height: 1000))
             model.pick(.pixelate)
             try await shoot("floutage", RootView(model: model) { _ in }, CGSize(width: 1240, height: 1000))
             model.state.annotations = marked

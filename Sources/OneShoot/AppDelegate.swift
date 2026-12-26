@@ -285,13 +285,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                           free("Masquer OneShoot", #selector(NSApplication.hide(_:)), "h"),
                           free("Quitter OneShoot", #selector(NSApplication.terminate(_:)), "q")])
         menu("Capture", captureItems() + [.separator(),
-                         set(.export, #selector(exportCurrent)), set(.pin, #selector(pinCurrent)), set(.copyText, #selector(copyCurrentText)),
+                         set(.export, #selector(exportCurrent)), set(.pin, #selector(pinCurrent)), set(.copyText, #selector(copyCurrentText)), set(.readCodes, #selector(readCurrentCodes)),
                          item("Mettre la capture à la corbeille", #selector(trashCurrent), "\u{8}"), .separator(),
                          free("Fermer la fenêtre", #selector(NSWindow.performClose(_:)), "w")])
         menu("Édition", [free("Annuler", Selector(("undo:")), "z"), free("Rétablir", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                          free("Couper", #selector(NSText.cut(_:)), "x"), free("Copier", #selector(NSText.copy(_:)), "c"),
                          free("Coller", #selector(NSText.paste(_:)), "v"), free("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), .separator(),
-                         set(.duplicate, #selector(duplicateItem)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack))])
+                         set(.duplicate, #selector(duplicateItem)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack)), .separator(),
+                         set(.bold, #selector(toggleBold)), set(.italic, #selector(toggleItalic)), set(.underline, #selector(toggleUnderline)), .separator(),
+                         set(.pickColor, #selector(pickAColor))])
         menu("Outils", Tool.allCases.enumerated().map { i, t in
             let m = set(.tool(t), #selector(pickTool(_:)))
             m.tag = i
@@ -333,6 +335,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func trashCurrent() { if let id = model.current { model.delete(id) } }
     @objc private func pickTool(_ i: NSMenuItem) { model.pick(Tool.allCases[i.tag]) }
     @objc private func duplicateItem() { model.duplicateSelection() }
+    @objc private func readCurrentCodes() { model.readCodes() }
+    @objc private func pickAColor() { model.togglePicking() }
+    @objc private func toggleBold() { _ = model.perform(.bold) }
+    @objc private func toggleItalic() { _ = model.perform(.italic) }
+    @objc private func toggleUnderline() { _ = model.perform(.underline) }
     @objc private func bringToFront() { model.reorder(front: true) }
     @objc private func sendToBack() { model.reorder(front: false) }
     @objc private func zoomFit() { model.zoom(.fit) }
@@ -343,6 +350,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
         case #selector(copy(_:)), #selector(exportCurrent), #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil
+        case #selector(readCurrentCodes): return model.tab == .editor && model.current != nil && !model.reading
+        case #selector(pickAColor): return model.tab == .editor && model.current != nil && model.tool != .crop
+        case #selector(toggleBold), #selector(toggleItalic), #selector(toggleUnderline): return model.tab == .editor && model.styledKind?.isWritten == true
         case #selector(duplicateItem): return model.tab == .editor && !model.picked.isEmpty
         case #selector(bringToFront): return model.tab == .editor && model.canReorder(front: true)
         case #selector(sendToBack): return model.tab == .editor && model.canReorder(front: false)

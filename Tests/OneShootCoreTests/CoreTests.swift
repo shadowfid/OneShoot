@@ -701,3 +701,39 @@ private func text(_ s: String, _ size: CGFloat = 20) -> Annotation {
     hide.blur = .solid; hide.opacity = 0.2
     #expect(try shown(hide) == solid)
 }
+
+@Test func samplesTheColourUnderAPoint() throws {
+    // Image Retina : deux pixels par point.
+    let shape = Annotation(kind: .rectangle, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 30, y: 20), color: .blue, filled: true)
+    var state = EditState(annotations: [shape])
+    let image = plain(200, 100)
+    func color(_ x: CGFloat, _ y: CGFloat) -> RGBA? { Sample.around(CGPoint(x: x, y: y), side: 11, image: image, scale: 2, state: state)?.color }
+    let back = pixel(image, 0, 0)
+    #expect(color(20, 15)?.hex == RGBA.blue.hex)
+    #expect(color(20, 35)?.hex == String(format: "#%02X%02X%02X", back[0], back[1], back[2])) // pas de haut et bas inversés
+    #expect(color(300, 15) == nil)
+    state.crop = CGRect(x: 0, y: 0, width: 25, height: 50)
+    #expect(color(20, 15) != nil && color(28, 15) == nil)
+    #expect(RGBA(1, 0.5, 0).hex == "#FF8000" && RGBA(-1, 2, 0).hex == "#00FF00")
+}
+
+private func qr(_ s: String) throws -> CGImage {
+    let f = try #require(CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data(s.utf8)]))
+    let out = try #require(f.outputImage).transformed(by: CGAffineTransform(scaleX: 6, y: 6))
+    let page = CIImage(color: .white).cropped(to: out.extent.insetBy(dx: -40, dy: -40))
+    return try #require(CIContext().createCGImage(out.composited(over: page), from: page.extent))
+}
+
+@Test func readsQRCodes() throws {
+    let image = try qr("https://exemple.test/menu?table=4")
+    let found = try ReadCode.find(in: image)
+    #expect(found == [ReadCode("https://exemple.test/menu?table=4")] && found.first?.link != nil)
+    #expect(try ReadCode.find(in: plain(200, 200)).isEmpty)
+    // Un code caché ne se lit plus.
+    var hide = Annotation(kind: .pixelate, start: .zero, end: CGPoint(x: image.width, y: image.height), color: .black)
+    hide.blur = .solid
+    let hidden = try #require(Renderer.render(image: image, scale: 1, state: EditState(annotations: [hide])))
+    #expect(try ReadCode.find(in: hidden).isEmpty)
+    // Seules les adresses web s'ouvrent.
+    for t in ["file:///etc/hosts", "javascript:alert(1)", "WIFI:S:Bureau;;", "https://", "voir https://exemple.test", "tel:0612345678"] { #expect(ReadCode(t).link == nil, "\(t)") }
+}

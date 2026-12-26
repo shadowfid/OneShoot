@@ -400,6 +400,10 @@ private struct Properties: View {
                         Text("Cliquez sur une annotation pour la modifier. Tracez un cadre, ou cliquez avec Maj, pour en choisir plusieurs.").font(.system(size: 13)).foregroundStyle(Theme.slate)
                         Button(model.reading ? "Lecture de l’image…" : "Copier le texte") { model.copyText() }.buttonStyle(BoxButton()).disabled(model.reading)
                             .help(model.shortcuts.hint("Copier le texte lu dans l’image", .copyText))
+                        codes
+                        Button(model.picking ? "Cliquez sur une couleur…" : "Relever une couleur") { model.togglePicking() }.buttonStyle(BoxButton())
+                            .help(model.shortcuts.hint("Relever une couleur dans l’image", .pickColor))
+                        if let c = model.pickedColor { code(c) }
                         Button("Agrandir la feuille…") { model.pick(.crop) }.buttonStyle(BoxButton())
                             .help(model.shortcuts.hint("Ajouter de la place autour de l’image, ou la recadrer", .tool(.crop)))
                         backdrop
@@ -465,6 +469,7 @@ private struct Properties: View {
                     }
                     .buttonStyle(.plain).help(name).accessibilityLabel(name)
                 }
+                eyedropper
             }
         }
         opacity(model.groupOpacity) { model.setGroupOpacity($0) }
@@ -781,7 +786,48 @@ private struct Properties: View {
                     .buttonStyle(.plain).help(name).accessibilityLabel(name)
                     .accessibilityAddTraits(model.style.color == c ? .isSelected : [])
                 }
+                eyedropper
             }
+            if !Self.colors.contains(where: { $0.0 == model.style.color }) { code(model.style.color) }
+        }
+    }
+
+    private var eyedropper: some View {
+        Button { model.togglePicking() } label: {
+            Image(systemName: "eyedropper").font(.system(size: 13, weight: .semibold)).frame(width: 26, height: 26)
+                .foregroundStyle(model.picking ? .white : Theme.navy)
+                .background(RoundedRectangle(cornerRadius: 6).fill(model.picking ? Theme.navy : .clear)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(model.shortcuts.hint("Relever une couleur dans l’image", .pickColor))
+        .accessibilityLabel("Relever une couleur dans l’image").accessibilityAddTraits(model.picking ? .isSelected : [])
+    }
+
+    /// Couleur hors de la palette : son code, à copier.
+    private func code(_ c: RGBA) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(Color(nsColor: c.nsColor)).overlay(Circle().strokeBorder(Theme.line)).frame(width: 20, height: 20)
+            Text(c.hex).font(.system(size: 13, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+            Button("Copier") { model.copyText(c.hex) }.buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.red)
+                .accessibilityLabel("Copier le code \(c.hex)")
+        }
+    }
+
+    /// QR codes et codes-barres lus dans la capture.
+    @ViewBuilder private var codes: some View {
+        Button(model.reading ? "Lecture de l’image…" : "Lire un QR code") { model.readCodes() }.buttonStyle(BoxButton()).disabled(model.reading)
+            .help(model.shortcuts.hint("Lire les QR codes et codes-barres de l’image", .readCodes))
+        ForEach(model.codes) { c in
+            VStack(alignment: .leading, spacing: 8) {
+                Text(c.text).font(.system(size: 13)).lineLimit(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 14) {
+                    Button("Copier") { model.copyText(c.text) }
+                    // L'adresse complète est écrite au-dessus : on sait où l'on va avant de cliquer.
+                    if let u = c.link { Button("Ouvrir le site") { NSWorkspace.shared.open(u) } }
+                }
+                .buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.red)
+            }
+            .padding(10).frame(width: 214, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.canvas)).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.line))
         }
     }
 

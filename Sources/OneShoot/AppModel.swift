@@ -123,6 +123,12 @@ final class AppModel: ObservableObject {
     @Published var pendingCrop: CGRect?
     /// Choix d'une bande à retirer, dans l'outil Recadrer : hauteurs de début et de fin.
     @Published private(set) var cutting = false
+    /// Pipette en main : le prochain clic relève la couleur sous le pointeur.
+    @Published private(set) var picking = false
+    /// Dernière couleur relevée.
+    @Published private(set) var pickedColor: RGBA?
+    /// Codes lus dans la capture ouverte.
+    @Published private(set) var codes: [ReadCode] = []
     @Published var band: ClosedRange<CGFloat>?
     /// Espace montré pendant le réglage de la feuille : elle et de la place autour.
     @Published private(set) var workspace = CGRect.zero
@@ -259,10 +265,12 @@ final class AppModel: ObservableObject {
         stampSide = nil
         pendingCrop = nil
         stopCut()
+        stopPicking()
         current = id
         committed = rec.state
         state = rec.state
         image = img
+        codes = []
         if tool == .crop { tool = .select }
     }
 
@@ -275,6 +283,7 @@ final class AppModel: ObservableObject {
         texts[id] = nil
         guard id == current else { return }
         stopCut()
+        stopPicking()
         undo.removeAllActions()
         current = nil; image = nil; selection = nil; pendingCrop = nil
         state = EditState(); committed = state
@@ -319,6 +328,7 @@ final class AppModel: ObservableObject {
         return lines
     }
 
+    private var codeTask: Task<Void, Never>?
     /// Pour les tests : attend la fin de la lecture.
     func finishReading() async { await readingTask?.value }
 
@@ -408,6 +418,7 @@ final class AppModel: ObservableObject {
     func pick(_ t: Tool) {
         endTextEditing()
         stopCut()
+        stopPicking()
         if tool == .crop, t != .crop { keepSheet() } // changer d'outil garde la feuille réglée ; ⌘Z l'annule
         tool = t
         if t != .select { selection = nil }
@@ -423,6 +434,7 @@ final class AppModel: ObservableObject {
         case .export: guard current != nil else { return false }; export()
         case .copyText: guard current != nil else { return false }; copyText()
         case .pin: guard current != nil else { return false }; pin()
+        case .readCodes: guard editing else { return false }; readCodes()
         case _ where !editing: return false
         case .tool(let t): pick(t)
         case .duplicate: duplicateSelection()
@@ -433,6 +445,7 @@ final class AppModel: ObservableObject {
             var s = style
             switch c { case .bold: s.bold.toggle(); case .italic: s.italic.toggle(); default: s.underline.toggle() }
             setStyle(s)
+        case .pickColor: togglePicking()
         case .fit: zoom(.fit)
         case .actual: zoom(.actual)
         }
@@ -440,6 +453,55 @@ final class AppModel: ObservableObject {
     }
 
     func applyCrop() { pick(.select) }
+
+    /// La saisie en cours, la sélection et l'outil restent : la couleur leur est destinée.
+    func togglePicking() {
+        guard image != nil, tool != .crop else { return }
+        picking.toggle()
+    }
+    func stopPicking() { if picking { picking = false } }
+
+    func sample(at p: CGPoint, side: Int) -> Sample? {
+        guard let image, let rec = record else { return nil }
+        return Sample.around(p, side: side, image: image, scale: rec.scale, state: state)
+    }
+    /// Donne la couleur sous `p` à ce qui est choisi, ou à l'outil. Hors de la feuille, la pipette reste en main.
+    func pickColor(at p: CGPoint) {
+        guard let c = sample(at: p, side: 1)?.color else { return }
+        stopPicking()
+        pickedColor = c
+        if !group.isEmpty { colorGroup(c); return }
+        guard styledKind != nil else { return }
+        var s = style
+        s.color = c
+        setStyle(s)
+    }
+    func copyText(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    /// Lit les QR codes et codes-barres visibles : un code flouté ou hors de la feuille n'est pas lu.
+    func readCodes() {
+        endTextEditing()
+        guard !reading, let image, let rec = record else { return }
+        reading = true
+        codes = []
+        let state = state
+        codeTask = Task {
+            let found = await Task.detached(priority: .userInitiated) {
+                Renderer.render(image: image, scale: rec.scale, state: state).flatMap { try? ReadCode.find(in: $0) }
+            }.value
+            reading = false
+            guard rec.id == current else { return }
+            guard let found else { error = "Cette capture n’a pas pu être lue."; return }
+            if found.isEmpty { notice = "Aucun QR code ni code-barres n’a été trouvé dans cette capture." }
+            codes = found
+            if !found.isEmpty, tool != .select || selected != nil { pick(.select); selection = nil } // le résultat s'affiche là
+        }
+    }
+    /// Pour les tests : attend la fin de la lecture des codes.
+    func finishCodes() async { await codeTask?.value }
 
     func startCut() { guard tool == .crop else { return }; cutting = true; band = nil }
     func stopCut() { if cutting || band != nil { cutting = false; band = nil } }

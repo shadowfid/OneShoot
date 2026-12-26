@@ -30,9 +30,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.11** Zone d'écriture à tracer, toutes les polices du Mac, gras, italique, souligné et alignement. Opacité pour chaque élément. Miniatures pour les modes de floutage. Lancement plus sûr après une mise à jour.
 
+**0.12** Pipette de couleur avec sa loupe, et lecture des QR codes et codes-barres.
+
 ## Ensuite
 
-- Pipette de couleur et lecture de QR code (G)
 - Dossiers par client ou projet (G)
 - Nettoyage automatique des vieilles captures, en option (G)
 - Effacer définitivement l'original d'une capture floutée
