@@ -48,6 +48,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.20** Glisser des images du Finder ou des captures sur l'image ouverte. Titres sous les captures d'un plan de travail. Contour bleu sur le bouton du panneau de capture.
 
+## Ensuite
+
+- Déplacer le widget de capture dans l'écran : le faire glisser où l'on veut, et le retrouver à la même place
+
 ## Plus tard, dans une version avancée
 
 - Capture vidéo de l'écran : zone, fenêtre ou écran entier, avec le son
