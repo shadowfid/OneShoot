@@ -1121,6 +1121,102 @@ struct GestureTests {
         await m.finishReading()
     }
 
+    @Test func severalImagesArePickedLikeInTheFinder() {
+        let order = (0..<6).map { _ in UUID() }
+        var p = Picking()
+        #expect(!p.click(order[1], [], order: order) && p.ids == nil) // un simple clic ouvre l'image
+        #expect(p.click(order[1], .command, order: order) && p.ids == [order[1]])
+        #expect(p.click(order[4], .shift, order: order) && p.ids == Set(order[1...4]))
+        #expect(p.click(order[2], .command, order: order) && p.ids == [order[1], order[3], order[4]])
+        #expect(p.click(order[0], .shift, order: order) && p.ids == Set(order[0...4])) // dans l'autre sens
+        #expect(p.click(order[5], [], order: order) && p.ids?.count == 6) // en mode sélection, un clic suffit
+        // Une recherche ou un dossier qui cache des images les retire du choix.
+        p.keep([order[0], order[5]])
+        #expect(p.ids == [order[0], order[5]])
+        p.keep([order[0]])
+        #expect(p.click(order[3], .shift, order: order) && p.ids == [order[0], order[3]]) // plus de point de départ
+        p.stop()
+        #expect(p == Picking())
+    }
+
+    @Test func aBandPicksWhatItTouches() {
+        let a = UUID(), b = UUID(), c = UUID()
+        var p = Picking()
+        p.band([], done: false)
+        #expect(p.ids == nil)
+        p.band([a, b], done: false); p.band([a], done: false)
+        #expect(p.ids == [a]) // le cadre a rétréci
+        p.band([a], done: true); p.band([c], done: false); p.band([c], done: true)
+        #expect(p.ids == [a, c]) // un deuxième cadre s'ajoute au premier
+        var q = Picking()
+        q.band([a], done: false); q.band([], done: true)
+        #expect(q == Picking())
+    }
+
+    @Test func draggingInTheLibraryPicksSeveralImages() async throws {
+        let e = try Editor(), m = e.model
+        for n in 1...5 { m.add(image: blank(100, 80), scale: 1, title: "Image \(n)") }
+        m.tab = .library
+        let host = NSHostingView(rootView: LibraryView(model: m, capture: { _ in }))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 990, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host
+        #expect(window.windowNumber > 0 && !window.isVisible)
+        host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(300)); host.layoutSubtreeIfNeeded()
+        func find(_ v: NSView) -> BandArea.Area? { v as? BandArea.Area ?? v.subviews.lazy.compactMap(find).first }
+        let area = try #require(find(host)), order = m.captures.map(\.id)
+        func send(_ t: NSEvent.EventType, _ p: CGPoint) throws -> Bool {
+            area.handle(try #require(NSEvent.mouseEvent(with: t, location: area.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        func settle() async throws { try await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
+        let set = try #require(area.set), all = set.places.touched(by: area.bounds, layout: set.layout)
+        #expect(all == Set(order))
+        func middle(_ id: UUID) -> CGPoint {
+            var q = CGPoint.zero
+            for x in stride(from: 5.0, to: area.bounds.width, by: 10) { for y in stride(from: 5.0, to: area.bounds.height, by: 10) where set.places.under(CGPoint(x: x, y: y), layout: set.layout) == id { q = CGPoint(x: x, y: y) } }
+            return q
+        }
+        // Sur une image, hors du mode sélection, le geste reste à l'image : elle s'ouvre ou part vers une autre app.
+        #expect(try !send(.leftMouseDown, middle(order[0])))
+        #expect(area.set?.picked == nil)
+        // Depuis le bord, un cadre prend les images touchées, pas les autres.
+        let end = middle(order[1])
+        #expect(try send(.leftMouseDown, CGPoint(x: 3, y: 3)) && send(.leftMouseDragged, end) && send(.leftMouseUp, end))
+        try await settle()
+        #expect(area.set?.picked == Set(order.prefix(2)))
+        // En mode sélection, il part aussi d'une image, et un clic la choisit au lieu de l'ouvrir.
+        #expect(try send(.leftMouseDown, middle(order[0])) && send(.leftMouseUp, middle(order[0])))
+        try await settle()
+        #expect(m.tab == .library && area.set?.picked == [order[1]])
+        #expect(try send(.leftMouseDown, middle(order[1])) && send(.leftMouseDragged, middle(order[3])) && send(.leftMouseUp, middle(order[3])))
+        try await settle()
+        #expect(area.set?.picked == Set(order[1...3]))
+        // La barre du bas et le haut de la page gardent leurs clics.
+        for p in [CGPoint(x: 860, y: 26), CGPoint(x: 900, y: 667)] {
+            let e = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            #expect(!area.handle(e))
+        }
+        window.contentView = nil
+    }
+
+    @Test func severalImagesAreDeletedTogether() throws {
+        let e = try Editor(), m = e.model
+        for n in 1...4 { m.add(image: blank(100, 80), scale: 1, title: "Image \(n)") }
+        var gone: [UUID] = []
+        m.bin = { gone.append($0) }
+        m.tab = .library
+        let open = try #require(m.current), kept = m.captures.filter { $0.title == "Image 1" || $0.title == "Image 2" }.map(\.id)
+        let ids = Set(m.captures.map(\.id)).subtracting(kept)
+        #expect(ids.contains(open) && ids.count == 3)
+        m.delete(ids)
+        #expect(Set(gone) == ids && Set(m.captures.map(\.id)) == Set(kept) && m.current == nil && m.tab == .library && m.error == nil)
+        // Si l'une ne peut pas partir, elle reste dans la liste, et les autres partent.
+        struct Refused: Error {}
+        m.bin = { if $0 == kept[0] { throw Refused() } }
+        m.delete(Set(kept))
+        #expect(m.captures.map(\.id) == [kept[0]] && m.error != nil)
+        #expect(LibraryView.question(favorites: 2).contains("2 d’entre elles"))
+    }
+
     @Test func aboutNamesTheLicence() {
         let c = AppDelegate.credits
         var links: [String] = []

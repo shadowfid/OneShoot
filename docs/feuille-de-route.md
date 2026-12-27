@@ -52,6 +52,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.22** Bouton « Widget » dans la fenêtre de OneShoot, à côté de « Capturer ».
 
+**0.23** Bibliothèque : choisir plusieurs images en traçant un cadre à la souris, avec ⌘ ou ⇧, ou toutes d'un coup, et les supprimer ensemble.
+
 ## Plus tard, dans une version avancée
 
 - Capture vidéo de l'écran : zone, fenêtre ou écran entier, avec le son

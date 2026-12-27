@@ -1301,10 +1301,17 @@ struct LibraryView: View {
     let capture: (CaptureMode) -> Void
     @ViewState private var search = ""
     @ViewState private var onlyFavorites = false
+    @ViewState private var picking: Picking
     /// Captures cochées, ou `nil` hors du mode sélection.
-    @ViewState var picked: Set<UUID>?
+    private var picked: Set<UUID>? { picking.ids }
+    /// Captures dont on demande de confirmer la suppression.
+    @ViewState private var doomed: Set<UUID>?
+    @FocusState private var searching: Bool
+    /// Cadre en train d'être tracé.
+    @ViewState private var band: CGRect?
+    @ViewState private var places = CellPlaces()
     /// Dossier montré.
-    @ViewState var place = Place.all
+    @ViewState private var place: Place
     enum Place: Hashable { case all, loose, folder(String) }
     /// Captures à mettre dans un nouveau dossier, ou dossier à renommer, pendant qu'on demande le nom.
     @ViewState private var filing: Set<UUID>?
@@ -1312,6 +1319,16 @@ struct LibraryView: View {
     @ViewState private var folderName = ""
     @ViewState private var guide: GuideDraft?
     private struct GuideDraft: Identifiable { let id = UUID(), steps: [UUID] }
+
+    init(model: AppModel, capture: @escaping (CaptureMode) -> Void, picked: Set<UUID>? = nil, place: Place = .all) {
+        self.model = model; self.capture = capture
+        _picking = ViewState(initialValue: Picking(ids: picked)); _place = ViewState(initialValue: place)
+    }
+
+    private func delete(_ ids: Set<UUID>) { if ids.count == 1 { model.delete(ids); picking.stop() } else if !ids.isEmpty { doomed = ids } }
+    static func question(favorites: Int) -> String {
+        "Vous pourrez les retrouver dans la corbeille du Mac." + (favorites == 0 ? "" : favorites == 1 ? " L’une d’elles est un favori." : " \(favorites) d’entre elles sont des favoris.")
+    }
 
     /// Un dossier vidé n'existe plus : on montre alors tout.
     private var here: Place { if case .folder(let f) = place, !model.folders.contains(f) { .all } else if place == .loose, model.folders.isEmpty { .all } else { place } }
@@ -1342,8 +1359,7 @@ struct LibraryView: View {
     }
     private func chip(_ name: String, _ icon: String, _ p: Place, _ n: Int) -> some View {
         let on = here == p
-        // Une image cochée ne doit pas rester choisie sans se voir : « Corbeille » la prendrait aussi.
-        return Button { if here != p, picked != nil { picked = [] }; place = p } label: {
+        return Button { place = p } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 12, weight: .semibold))
                 Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -1363,7 +1379,32 @@ struct LibraryView: View {
         return Dictionary(grouping: found) { Calendar.current.startOfDay(for: $0.createdAt) }.sorted { $0.key > $1.key }
     }
 
+    /// Toujours visible en bas, même dans une longue bibliothèque.
+    private func pickBar(_ ids: Set<UUID>) -> some View {
+        HStack(spacing: 8) {
+            Text(ids.isEmpty ? "Cliquez sur les images, ou tracez un cadre autour" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
+                .font(.system(size: 13, weight: .semibold))
+            Spacer()
+            Menu {
+                FolderMenu(model: model, ids: ids, ask: ask) { picking.stop() }
+            } label: { Label("Dossier", systemImage: "folder") }
+                .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(ids.isEmpty).help("Ranger dans un dossier, par client ou par projet")
+            Button { guide = GuideDraft(steps: model.inOrder(ids)) } label: { Label("Guide PDF…", systemImage: "list.number") }
+                .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Un guide pas à pas, une étape par image")
+            Button { model.gather(ids); picking.stop() } label: { Label("Plan de travail", systemImage: "rectangle.3.group") }
+                .buttonStyle(BoxButton()).disabled(!(2...Montage.most).contains(ids.count)).help("Réunit de 2 à \(Montage.most) images sur une page")
+            Button { model.compare(ids); picking.stop() } label: { Label("Avant / après", systemImage: "rectangle.split.2x1") }
+                .buttonStyle(BoxButton()).disabled(ids.count != 2).help("Choisissez deux images : la plus ancienne devient « Avant »")
+            Button { delete(ids) } label: { Label(ids.count > 1 ? "Supprimer (\(ids.count))" : "Supprimer", systemImage: "trash") }
+                .buttonStyle(BoxButton(filled: true)).disabled(ids.isEmpty).help("Mettre à la corbeille du Mac (⌘⌫)")
+                .keyboardShortcut(searching ? nil : KeyboardShortcut(.delete))
+            Button("Annuler") { picking.stop() }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 18).frame(height: 52).background(Theme.canvas).overlay(alignment: .top) { Divider() }
+    }
+
     var body: some View {
+        let days = days, order = days.flatMap { $0.1.map(\.id) }
         if model.captures.isEmpty {
             VStack(spacing: 12) {
                 Text("Aucune capture pour l’instant").font(.system(size: 20, weight: .bold))
@@ -1373,61 +1414,72 @@ struct LibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
+            // La barre est à côté du défilement, pas dessus : un clic sur elle ne doit pas servir de départ à un cadre.
+            VStack(spacing: 0) {
+            GeometryReader { room in ScrollView {
+                let layout = [AnyHashable(order), AnyHashable(room.size.width)].hashValue
+                VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack(spacing: 8) {
-                        TextField("Rechercher un titre, une application ou un mot dans l’image", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 400)
+                        TextField("Rechercher un titre, une application ou un mot dans l’image", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 400).focused($searching)
                         Button { onlyFavorites.toggle() } label: { Label("Favoris", systemImage: onlyFavorites ? "star.fill" : "star") }
                             .buttonStyle(BoxButton()).accessibilityAddTraits(onlyFavorites ? .isSelected : [])
                         Spacer()
-                        if picked == nil {
-                            Button { picked = [] } label: { Label("Sélectionner", systemImage: "checkmark.circle") }.buttonStyle(BoxButton())
+                        if let ids = picked {
+                            let all = Set(order), full = !all.isEmpty && ids == all
+                            Button { picking.ids = full ? [] : all } label: { Label(full ? "Ne rien choisir" : "Tout choisir", systemImage: full ? "circle" : "checkmark.circle.fill") }
+                                .buttonStyle(BoxButton()).disabled(all.isEmpty).help("Les images montrées (⌘A)")
+                                .keyboardShortcut(searching ? nil : KeyboardShortcut("a")) // dans la recherche, ⌘A choisit le texte
+                        } else {
+                            Button { picking.ids = [] } label: { Label("Sélectionner", systemImage: "checkmark.circle") }.buttonStyle(BoxButton())
+                                .help("Choisir plusieurs images. Vous pouvez aussi tracer un cadre autour, depuis un espace vide.")
                         }
                     }
                     if !model.folders.isEmpty { folderBar }
-                    if let ids = picked {
-                        HStack(spacing: 8) {
-                            Text(ids.isEmpty ? "Cliquez sur les images à choisir" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
-                                .font(.system(size: 13, weight: .semibold))
-                            Spacer()
-                            Menu {
-                                FolderMenu(model: model, ids: ids, ask: ask) { picked = nil }
-                            } label: { Label("Dossier", systemImage: "folder") }
-                                .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(ids.isEmpty).help("Ranger dans un dossier, par client ou par projet")
-                            Button { guide = GuideDraft(steps: model.inOrder(ids)) } label: { Label("Guide PDF…", systemImage: "list.number") }
-                                .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Un guide pas à pas, une étape par image")
-                            Button { model.gather(ids); picked = nil } label: { Label("Plan de travail", systemImage: "rectangle.3.group") }
-                                .buttonStyle(BoxButton()).disabled(!(2...Montage.most).contains(ids.count)).help("Réunit de 2 à \(Montage.most) images sur une page")
-                            Button { model.compare(ids); picked = nil } label: { Label("Avant / après", systemImage: "rectangle.split.2x1") }
-                                .buttonStyle(BoxButton()).disabled(ids.count != 2).help("Choisissez deux images : la plus ancienne devient « Avant »")
-                            Button { model.delete(ids); picked = nil } label: { Label("Corbeille", systemImage: "trash") }
-                                .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Mettre à la corbeille")
-                            Button("Annuler") { picked = nil }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
-                        }
-                        .padding(10).background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
-                    }
                     if days.isEmpty {
                         Text(!search.isEmpty ? "Aucune capture ne correspond à « \(search) »." : here != .all ? "Aucun favori ici." : "Aucun favori. Survolez une capture et cliquez sur l’étoile.").foregroundStyle(Theme.slate)
                     }
+                }
+                .padding([.horizontal, .top], 18)
+                VStack(alignment: .leading, spacing: 20) {
                     ForEach(days, id: \.0) { day, items in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(Self.name(day)).font(.system(size: 15, weight: .bold))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16)], alignment: .leading, spacing: 18) {
                                 ForEach(items) { rec in
-                                    Cell(model: model, rec: rec, width: 210, height: 130, inLibrary: true, picked: picked.map { $0.contains(rec.id) }, ask: ask) {
-                                        if picked?.remove(rec.id) == nil { picked?.insert(rec.id) }
+                                    Cell(model: model, rec: rec, width: 210, height: 130, inLibrary: true, picked: picked.map { $0.contains(rec.id) }, many: picked ?? [], ask: ask, delete: delete) {
+                                        picking.click(rec.id, $0, order: order)
                                     }
+                                    .placed(rec.id, in: places, layout: layout)
                                 }
                             }
                         }
                     }
                 }
                 .padding(18)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(BandArea(places: places, layout: layout, picked: picked, band: { r, ids in band = r; picking.band(ids, done: r == nil) },
+                                     click: { _ = picking.click($0, $1, order: order) }))
+                .overlay(alignment: .topLeading) {
+                    if let b = band {
+                        Rectangle().fill(Theme.blue.opacity(0.15)).overlay(Rectangle().strokeBorder(Theme.blue, lineWidth: 1))
+                            .frame(width: b.width, height: b.height).offset(x: b.minX, y: b.minY).allowsHitTesting(false)
+                    }
+                }
+                .coordinateSpace(.named("grille"))
+                }
+                .frame(minHeight: room.size.height, alignment: .top)
+            } }
+            if let ids = picked { pickBar(ids) }
             }
+            .onChange(of: order) { _, shown in picking.keep(shown) }
+            .alert("Supprimer \(doomed?.count ?? 0) images ?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } })) {
+                Button("Supprimer", role: .destructive) { if let ids = doomed { model.delete(ids); picking.stop() } }
+                Button("Annuler", role: .cancel) {}
+            } message: { Text(Self.question(favorites: model.captures.filter { $0.isFavorite && doomed?.contains($0.id) == true }.count)) }
             .alert("Nouveau dossier", isPresented: Binding(get: { filing != nil }, set: { if !$0 { filing = nil } })) {
                 TextField("Nom du client ou du projet", text: $folderName)
-                Button("Créer") { if let ids = filing { model.file(ids, in: folderName); picked = nil } }
+                Button("Créer") { if let ids = filing { model.file(ids, in: folderName); picking.stop() } }
                 Button("Annuler", role: .cancel) {}
             }
             .alert("Renommer le dossier", isPresented: Binding(get: { renamed != nil }, set: { if !$0 { renamed = nil } })) {
@@ -1440,7 +1492,7 @@ struct LibraryView: View {
                 }
                 Button("Annuler", role: .cancel) {}
             }
-            .sheet(item: $guide) { d in GuideSheet(model: model, steps: d.steps) { guide = nil; picked = nil } }
+            .sheet(item: $guide) { d in GuideSheet(model: model, steps: d.steps) { guide = nil; picking.stop() } }
         }
     }
 
@@ -1479,9 +1531,13 @@ private struct Cell: View {
     var inLibrary = false
     /// Cochée ou non en mode sélection, `nil` sinon.
     var picked: Bool?
+    /// Toutes les images cochées.
+    var many: Set<UUID> = []
     /// Demande le nom d'un nouveau dossier.
     var ask: (Set<UUID>) -> Void = { _ in }
-    var toggle: () -> Void = {}
+    var delete: (Set<UUID>) -> Void = { _ in }
+    /// Clic avec ces touches ; `false` : l'image s'ouvre.
+    var click: (NSEvent.ModifierFlags) -> Bool = { _ in false }
     @ViewState private var hovering = false
     @ViewState private var renaming = false
     @ViewState private var name = ""
@@ -1492,8 +1548,17 @@ private struct Cell: View {
         return f
     }()
 
+    private func corner(_ icon: String, _ name: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.navy).frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.white))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(name).accessibilityLabel(name)
+    }
+
     var body: some View {
-        Button { if picked == nil { model.open(rec.id) } else { toggle() } } label: {
+        Button { if !click(NSEvent.modifierFlags) { model.open(rec.id) } } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Thumb(store: model.store, rec: rec)
                     .frame(width: width, height: height)
@@ -1515,12 +1580,11 @@ private struct Cell: View {
                 Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(picked ? Theme.deepRed : Theme.slate).background(Circle().fill(.white)).padding(8).allowsHitTesting(false)
             } else if inLibrary, hovering {
-                Button { model.delete(rec.id) } label: {
-                    Image(systemName: "trash").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.navy).frame(width: 28, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(.white))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    corner("checkmark.circle", "Choisir, pour en prendre plusieurs") { _ = click(.command) }
+                    corner("trash", "Mettre à la corbeille") { model.delete(rec.id) }
                 }
-                .buttonStyle(.plain).padding(6).help("Mettre à la corbeille").accessibilityLabel("Mettre à la corbeille")
+                .padding(6)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -1549,7 +1613,8 @@ private struct Cell: View {
             if inLibrary { Menu("Dossier") { FolderMenu(model: model, ids: [rec.id], ask: ask) } }
             Divider()
             if model.hides(rec) { Button("Effacer l’original…") { model.askErase(rec.id) } }
-            Button("Mettre à la corbeille", role: .destructive) { model.delete(rec.id) }
+            if picked == true, many.count > 1 { Button("Supprimer les \(many.count) images choisies", role: .destructive) { delete(many) } }
+            Button(many.count > 1 && picked == true ? "Mettre seulement celle-ci à la corbeille" : "Mettre à la corbeille", role: .destructive) { model.delete(rec.id) }
         }
         .alert("Renommer la capture", isPresented: $renaming) {
             TextField("Titre", text: $name)
