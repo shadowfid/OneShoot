@@ -92,6 +92,7 @@ private struct Transport: View {
             Button { videos.removePicked() } label: { Label("Supprimer", systemImage: "trash") }
                 .buttonStyle(BoxButton()).disabled(!videos.canRemovePicked).help("Ce qui est choisi dans la frise ou sur l’image (⌫)")
             AddMenu(videos: videos, record: record)
+            MarkerMenu(videos: videos, playback: playback)
             if videos.importing { ProgressView().controlSize(.small) }
             if videos.listening { Text("Écoute de la voix…").font(.system(size: 13)).foregroundStyle(Theme.slate).lineLimit(1) }
             Spacer(minLength: 0)
@@ -113,12 +114,11 @@ private struct Inspector: View {
     let playback: Playback
     @FocusState private var writing: Bool
     private static let speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 4]
-    private static let colors: [(RGBA, String)] = [(.red, "Rouge"), (.orange, "Orange"), (.yellow, "Jaune"), (.green, "Vert"), (.blue, "Bleu"), (.black, "Noir"), (.white, "Blanc")]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if let c = videos.pickedCaption { caption(c).id(c.id) } else if case .track(let id) = videos.pick { track(id) } else { tips }
+                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if let c = videos.pickedCaption { caption(c).id(c.id) } else if let m = videos.pickedMarker { marker(m).id(m.id) } else if case .markers(let id) = videos.pick { markers(id) } else if case .track(let id) = videos.pick { track(id) } else { tips }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -131,7 +131,7 @@ private struct Inspector: View {
     @ViewBuilder private var tips: some View {
         title("Montage")
         ForEach(["Couper : placez le trait rouge, puis « Couper ici ».", "Raccourcir : tirez le bord d’un passage dans la frise.", "Changer l’ordre : glissez un passage.",
-                 "Annoter : choisissez un outil à gauche, puis dessinez sur l’image.", "Ajouter une voix, une musique ou un sous-titre : « Ajouter ».", "Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer ».", "Vos fichiers d’origine ne changent jamais."], id: \.self) {
+                 "Annoter : choisissez un outil à gauche, puis dessinez sur l’image.", "Ajouter une voix, une musique ou un sous-titre : « Ajouter ».", "Poser un repère : touche M, même pendant la lecture. ↑ et ↓ vont de l’un à l’autre.", "Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer ».", "Vos fichiers d’origine ne changent jamais."], id: \.self) {
             Text($0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -184,6 +184,69 @@ private struct Inspector: View {
         }
         Button("Exporter le texte (SRT)…") { videos.exportCaptions() }.buttonStyle(BoxButton()).help("Fichier de sous-titres à part, pour YouTube ou un lecteur vidéo")
         Button("Supprimer") { videos.removePicked() }.buttonStyle(BoxButton())
+    }
+
+    @ViewBuilder private func marker(_ m: Marker) -> some View {
+        title("Repère")
+        TextField("Ex. : Début de la narration", text: Binding(get: { m.name }, set: { var n = m; n.name = $0; videos.update(n) }))
+            .textFieldStyle(.roundedBorder).focused($writing).onSubmit { videos.commit("Nommer le repère"); writing = false }
+            .onChange(of: writing) { _, on in if !on { videos.commit("Nommer le repère") } }
+            .onChange(of: videos.naming, initial: true) { _, id in if id == m.id { writing = true; videos.naming = nil } }
+        swatches(m.color) { var n = m; n.color = $0; videos.update(n); videos.commit("Changer la couleur") }
+        if videos.state.markerTracks.count > 1 {
+            VStack(alignment: .leading, spacing: 6) {
+                label("Piste")
+                Picker("Piste", selection: Binding(get: { m.track }, set: { var n = m; n.track = $0; videos.update(n); videos.commit("Déplacer le repère") })) { ForEach(videos.state.markerTracks) { Text($0.name).tag($0.id) } }.labelsHidden()
+            }
+        }
+        HStack(spacing: 6) {
+            Button("Précédent") { _ = videos.goToMarker(playback, forward: false) }.buttonStyle(BoxButton()).help("Repère précédent (↑)")
+            Button("Suivant") { _ = videos.goToMarker(playback, forward: true) }.buttonStyle(BoxButton()).help("Repère suivant (↓)")
+        }
+        Button("Supprimer") { videos.removePicked() }.buttonStyle(BoxButton())
+        Divider()
+        list(m.track, m.id)
+        label("Les repères ne se voient pas dans la vidéo exportée.").fixedSize(horizontal: false, vertical: true)
+    }
+    @ViewBuilder private func markers(_ id: UUID) -> some View {
+        title(videos.state.markerTracks.first { $0.id == id }?.name ?? "Repères")
+        list(id, nil)
+        Button("Poser un repère ici") { playback.pause(); videos.addMarker(at: playback.head.time, on: id) }.buttonStyle(BoxButton(filled: true)).help("À la tête de lecture (M)")
+        if !videos.state.spots(on: id).isEmpty {
+            Button("Copier la liste") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(videos.state.list(of: id), forType: .string) }.buttonStyle(BoxButton()).help("Le moment et l’étiquette de chaque repère, un par ligne")
+        }
+        label("Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer.").fixedSize(horizontal: false, vertical: true)
+        Button("Supprimer la piste") { videos.removePicked() }.buttonStyle(BoxButton())
+    }
+    @ViewBuilder private func list(_ track: UUID, _ now: UUID?) -> some View {
+        let spots = videos.state.spots(on: track)
+        if spots.isEmpty { label("Aucun repère sur cette piste.") } else {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(spots.enumerated()), id: \.offset) { _, s in
+                    Button { playback.pause(); playback.seek(s.at); videos.pick = .marker(s.marker.id) } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(Color(nsColor: s.marker.color.nsColor)).overlay(Circle().strokeBorder(Theme.line)).frame(width: 10, height: 10)
+                            Text(s.marker.label).font(.system(size: 13, weight: s.marker.id == now ? .bold : .regular)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(clock(s.at, tenths: true)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.slate)
+                        }
+                        .padding(.vertical, 3).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help("Aller à ce repère")
+                }
+            }
+        }
+    }
+    private func swatches(_ now: RGBA, _ set: @escaping (RGBA) -> Void) -> some View {
+        HStack(spacing: 5) {
+            ForEach(Theme.inks, id: \.1) { c, name in
+                Button { set(c) } label: {
+                    Circle().fill(Color(nsColor: c.nsColor)).frame(width: 20, height: 20).overlay(Circle().strokeBorder(Theme.line)).padding(2)
+                        .overlay(Circle().strokeBorder(now == c ? Theme.navy : .clear, lineWidth: 2))
+                }
+                .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(now == c ? .isSelected : [])
+            }
+        }
     }
 
     private func volume(_ v: Double, _ set: @escaping (Double) -> Void) -> some View {
@@ -281,15 +344,7 @@ private struct Inspector: View {
             if a.blur != .solid { slider("Force", a.strength, 0...1, n) { $0.strength = $1 } }
         }
         if a.kind != .pixelate || a.blur == .solid {
-            HStack(spacing: 5) {
-                ForEach(Self.colors, id: \.1) { c, name in
-                    Button { videos.restyle(n) { $0.color = c }; videos.commit("Changer la couleur") } label: {
-                        Circle().fill(Color(nsColor: c.nsColor)).frame(width: 20, height: 20).overlay(Circle().strokeBorder(Theme.line)).padding(2)
-                            .overlay(Circle().strokeBorder(a.color == c ? Theme.navy : .clear, lineWidth: 2))
-                    }
-                    .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(a.color == c ? .isSelected : [])
-                }
-            }
+            swatches(a.color) { c in videos.restyle(n) { $0.color = c }; videos.commit("Changer la couleur") }
         }
         if a.kind == .arrow || a.kind.isShape { slider("Épaisseur", a.lineWidth, 1...16, n) { $0.lineWidth = $1.rounded() } }
         if a.kind.isShape { Toggle("Forme pleine", isOn: Binding(get: { a.filled }, set: { f in videos.restyle(n) { $0.filled = f }; videos.commit("Remplir") })).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)) }

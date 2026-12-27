@@ -68,6 +68,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.30** Sous-titres écrits d'après la voix, sur le Mac (macOS 26 ou plus récent). Le son s'adoucit pendant une transition. Éditeur : copier ou couper des annotations et les coller dans une autre capture.
 
+**0.31** Studio : pistes de repères avec étiquettes. Le trait de chaque repère traverse toutes les pistes, et les morceaux s'y accrochent.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

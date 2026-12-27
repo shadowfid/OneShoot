@@ -1,7 +1,10 @@
+import OneShootCore
 import SwiftUI
 
 /// Couleurs de la charte Olorun.
 enum Theme {
+    /// Couleurs proposées dans le studio.
+    static let inks: [(RGBA, String)] = [(.red, "Rouge"), (.orange, "Orange"), (.yellow, "Jaune"), (.green, "Vert"), (.blue, "Bleu"), (.black, "Noir"), (.white, "Blanc")]
     static let navyNS = NSColor(srgbRed: 0x0E / 255, green: 0x22 / 255, blue: 0x30 / 255, alpha: 1)
     static let redNS = NSColor(srgbRed: 0xE6 / 255, green: 0x39 / 255, blue: 0x46 / 255, alpha: 1)
     static let canvasNS = NSColor(srgbRed: 0xEE / 255, green: 0xF1 / 255, blue: 0xF3 / 255, alpha: 1)

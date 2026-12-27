@@ -28,9 +28,11 @@ final class VideoModel: ObservableObject {
     @Published var state = VideoEdit()
     private var committed = VideoEdit()
     /// `track` peut être `VideoEdit.main` : le son de la vidéo principale.
-    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID), caption(UUID) }
+    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID), caption(UUID), marker(UUID), markers(UUID) }
     @Published var pick: Pick?
     @Published var tool = VideoTool.select
+    /// Repère dont on va écrire le nom.
+    @Published var naming: UUID?
     /// Pistes où ira le prochain enregistrement. Aucune : il fait une nouvelle vidéo.
     @Published private(set) var armed: Set<UUID> = []
     /// Lecture en cours dans le studio, s'il est ouvert.
@@ -155,6 +157,8 @@ final class VideoModel: ObservableObject {
         case .note(let id) where !state.notes.contains { $0.id == id }: pick = nil
         case .zoom(let id) where !state.zooms.contains { $0.id == id }: pick = nil
         case .caption(let id) where !state.captions.contains { $0.id == id }: pick = nil
+        case .marker(let id) where !state.markers.contains { $0.id == id }: pick = nil
+        case .markers(let id) where !state.markerTracks.contains { $0.id == id }: pick = nil
         case .piece(let id) where !state.pieces.contains { $0.id == id }: pick = nil
         case .track(let id) where id != VideoEdit.main && state.track(id) == nil: pick = nil
         default: break
@@ -170,6 +174,7 @@ final class VideoModel: ObservableObject {
 
     var pickedZoom: Zoom? { if case .zoom(let id) = pick { state.zooms.first { $0.id == id } } else { nil } }
     var pickedCaption: Caption? { if case .caption(let id) = pick { state.captions.first { $0.id == id } } else { nil } }
+    var pickedMarker: Marker? { if case .marker(let id) = pick { state.markers.first { $0.id == id } } else { nil } }
     var pickedPiece: Piece? { if case .piece(let id) = pick { state.pieces.first { $0.id == id } } else { nil } }
 
     /// Le morceau choisi s'il est sous la tête de lecture, sinon la vidéo principale.
@@ -189,6 +194,8 @@ final class VideoModel: ObservableObject {
         case .note(let id): state.notes.removeAll { $0.id == id }; commit("Supprimer")
         case .zoom(let id): state.zooms.removeAll { $0.id == id }; commit("Supprimer le zoom")
         case .caption(let id): state.captions.removeAll { $0.id == id }; commit("Supprimer le sous-titre")
+        case .marker(let id): state.markers.removeAll { $0.id == id }; commit("Supprimer le repère")
+        case .markers(let id): state.removeMarkerTrack(id); commit("Supprimer la piste de repères")
         case .piece(let id): state.pieces.removeAll { $0.id == id }; commit("Supprimer le morceau")
         case .track(let id): if id != VideoEdit.main { removeTrack(id) }
         case nil: break
@@ -198,6 +205,8 @@ final class VideoModel: ObservableObject {
         switch pick { case nil: false; case .clip: state.clips.count > 1; case .track(let id): id != VideoEdit.main; default: true }
     }
     func update(_ c: Caption) { if let i = state.captions.firstIndex(where: { $0.id == c.id }) { state.captions[i] = c } }
+    func update(_ m: Marker) { if let i = state.markers.firstIndex(where: { $0.id == m.id }) { state.markers[i] = m } }
+    func update(_ t: MarkerTrack) { if let i = state.markerTracks.firstIndex(where: { $0.id == t.id }) { state.markerTracks[i] = t } }
     func update(_ z: Zoom) { if let i = state.zooms.firstIndex(where: { $0.id == z.id }) { state.zooms[i] = z } }
     func update(_ p: Piece) { if let i = state.pieces.firstIndex(where: { $0.id == p.id }) { state.pieces[i] = p } }
     func update(_ t: Track) { if let i = state.tracks.firstIndex(where: { $0.id == t.id }) { state.tracks[i] = t } }
@@ -230,6 +239,24 @@ final class VideoModel: ObservableObject {
         state.zooms.append(z)
         pick = .zoom(z.id); tool = .select
         commit("Zoomer")
+    }
+
+    /// Pose un repère, sur la piste de repères choisie s'il y en a une. `name` : on écrit aussitôt son étiquette.
+    func addMarker(at t: Double, on track: UUID? = nil, name: Bool = true) {
+        commit("Modifier")
+        var home = track ?? pickedMarker?.track
+        if home == nil, case .markers(let id) = pick { home = id }
+        let id = state.addMarker(at: t, on: home)
+        pick = .marker(id); tool = .select
+        commit("Poser un repère")
+        if name { naming = id }
+    }
+    func addMarkerTrack() { commit("Modifier"); pick = .markers(state.addMarkerTrack()); commit("Ajouter une piste de repères") }
+    /// Va au repère suivant ou précédent. Renvoie faux s'il n'y en a pas.
+    func goToMarker(_ p: Playback, forward: Bool) -> Bool {
+        guard let s = state.spot(after: p.head.time, forward: forward) else { return false }
+        p.pause(); p.seek(s.at); pick = .marker(s.marker.id)
+        return true
     }
 
     /// Ajoute un sous-titre à ce moment, ou choisit celui qui s'y trouve.
@@ -317,7 +344,13 @@ final class VideoModel: ObservableObject {
                  return Note(media: m, start: n.start, end: n.end, annotation: a)
              }, zooms: other.edit.zooms.compactMap { z in ids[z.media].map { Zoom(media: $0, start: z.start, end: z.end, area: z.area) } },
                 captions: other.edit.captions.compactMap { c in ids[c.media].map { Caption(media: $0, start: c.start, end: c.end, text: c.text) } },
-                tracks: other.edit.tracks, pieces: other.edit.pieces.compactMap { p in
+                marks: track != nil ? [] : other.edit.markers.compactMap { m in
+                    guard let t = other.edit.markerTracks.first(where: { $0.id == m.track }) else { return nil }
+                    var n = m
+                    n.id = UUID()
+                    if let old = m.media { guard let new = ids[old] else { return nil }; n.media = new }
+                    return (t.name, n)
+                }, tracks: other.edit.tracks, pieces: other.edit.pieces.compactMap { p in
                  guard let m = ids[p.media] else { return nil }
                  var q = p
                  q.id = UUID(); q.media = m
@@ -339,7 +372,7 @@ final class VideoModel: ObservableObject {
             join([m], clips: [Clip(media: m.id, start: 0, end: m.duration)], notes: [], onto: track, home: home)
         } catch { fail("« \(url.lastPathComponent) » n’a pas pu être ajouté. \(error.localizedDescription)") }
     }
-    private func join(_ media: [Media], clips: [Clip], notes: [Note], zooms: [Zoom] = [], captions: [Caption] = [], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
+    private func join(_ media: [Media], clips: [Clip], notes: [Note], zooms: [Zoom] = [], captions: [Caption] = [], marks: [(String, Marker)] = [], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
         guard current == home, let i = records.firstIndex(where: { $0.id == home }), let first = clips.first else { return }
         records[i].media += media
         state.notes += notes
@@ -362,6 +395,13 @@ final class VideoModel: ObservableObject {
         } else {
             state.clips += clips
             pick = .clip(first.id)
+        }
+        // Ses repères vont sur la piste du même nom, s'il y en a une.
+        for (name, m) in marks {
+            var n = m
+            if let t = state.markerTracks.first(where: { $0.name == name }) { n.track = t.id } else { let t = MarkerTrack(name: name); state.markerTracks.append(t); n.track = t.id }
+            if n.media == nil { n.time += at }
+            state.markers.append(n)
         }
         // Les pistes de l'autre vidéo suivent, au même endroit.
         for t in tracks {

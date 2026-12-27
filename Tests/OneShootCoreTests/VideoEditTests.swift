@@ -195,3 +195,38 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     let long = (0..<60).map { Word(" mot\($0)", 6 + Double($0) * 0.2, 6.2 + Double($0) * 0.2) }, parts = e.captions(from: long)
     #expect(parts.count > 4 && parts.allSatisfy { $0.text.count <= 76 && $0.end - $0.start <= 5.1 })
 }
+
+@Test func markersFollowTheCuts() throws {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10), Clip(media: other, start: 0, end: 10, speed: 2)]) // 10 s, puis 5 s
+    let a = e.addMarker(at: 4), b = e.addMarker(at: 12), same = e.addMarker(at: 4.01)
+    #expect(same == a && e.markerTracks.count == 1 && e.spots().map(\.marker.id) == [a, b] && e.spots().map(\.at) == [4, 12])
+    // Le début coupé, tout avance ; le passage retiré emporte son repère, et le ramène s'il revient.
+    let whole = e.clips[0]
+    e.trim(whole.id, start: 2, limit: 10)
+    #expect(e.spots().map(\.at) == [2, 10])
+    e.trim(whole.id, start: 5, limit: 10)
+    #expect(e.spots().map(\.marker.id) == [b])
+    e.trim(whole.id, start: 0, limit: 10)
+    #expect(e.spots().count == 2)
+    // Couper juste sur un repère ne le double pas.
+    e.split(at: 4)
+    #expect(e.spots().map(\.at) == [4, 12])
+    // Suivant et précédent sautent les pistes éteintes.
+    let more = e.addMarkerTrack(), c = e.addMarker(at: 8, on: more)
+    #expect(e.markerTracks.map(\.name) == ["Repères", "Repères 2"] && e.spot(after: 4, forward: true)?.marker.id == c)
+    #expect(e.markers[0].color != e.markers[2].color)
+    e.markerTracks[1].on = false
+    #expect(e.spot(after: 4, forward: true)?.marker.id == b && e.spot(after: 4, forward: false) == nil)
+    // Tout au bout du montage, il reste visible.
+    let last = e.addMarker(at: e.length)
+    #expect(e.spots().last?.marker.id == last)
+    e.markers[0].name = " Le ticket "
+    #expect(e.list(of: e.markerTracks[0].id).hasPrefix("0:04 Le ticket\n0:12 Repère"))
+    // Relu tel quel, et un montage d'avant les repères aussi.
+    let data = try JSONEncoder().encode(e), back = try JSONDecoder().decode(VideoEdit.self, from: data)
+    #expect(back == e)
+    var old = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    old["markers"] = nil; old["markerTracks"] = nil
+    let plain = try JSONDecoder().decode(VideoEdit.self, from: JSONSerialization.data(withJSONObject: old))
+    #expect(plain.markers.isEmpty && plain.clips == e.clips)
+}

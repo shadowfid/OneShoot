@@ -14,6 +14,7 @@ struct TrackNames: View {
             Color.white
             ForEach(Array(lanes.rows.enumerated()), id: \.offset) { _, l in
                 switch l.row {
+                case .markers(let t): markers(t).frame(height: l.height).offset(y: l.y)
                 case .film: line("Vidéo", "film", VideoEdit.main, on: nil, arm: "Enregistrer à la suite").frame(height: l.height).offset(y: l.y)
                 case .sound: line("Son de la vidéo", "waveform", nil, on: videos.state.volume > 0, arm: nil).frame(height: l.height).offset(y: l.y)
                 case .track(let t):
@@ -31,12 +32,40 @@ struct TrackNames: View {
             TextField("Nom", text: $name)
             Button("Renommer") {
                 let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let id = renaming, var t = videos.state.track(id), !n.isEmpty { t.name = n; videos.update(t); videos.commit("Renommer la piste") }
+                guard let id = renaming, !n.isEmpty else { return }
+                if var t = videos.state.track(id) { t.name = n; videos.update(t) } else if var t = videos.state.markerTracks.first(where: { $0.id == id }) { t.name = n; videos.update(t) }
+                videos.commit("Renommer la piste")
             }
             Button("Annuler", role: .cancel) {}
         }
     }
     static func symbol(_ s: Track.Source) -> String { switch s { case .image: "rectangle.on.rectangle"; case .mic: "mic"; case .system: "speaker.wave.2" } }
+
+    private func markers(_ t: MarkerTrack) -> some View {
+        HStack(spacing: 4) {
+            Button { videos.pick = .markers(t.id) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "flag").font(.system(size: 12)).frame(width: 18)
+                    Text(t.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxHeight: .infinity).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("\(t.name) : voir la liste")
+            icon(t.on ? "eye" : "eye.slash", t.on ? "Cacher les traits de ces repères" : "Montrer les traits de ces repères") { var n = t; n.on.toggle(); videos.update(n); videos.commit("Montrer ou cacher les repères") }
+            icon("plus", "Poser un repère à la tête de lecture (M)") { videos.playback?.pause(); videos.addMarker(at: videos.playback?.head.time ?? 0, on: t.id) }
+        }
+        .padding(.leading, 8).padding(.trailing, 6).frame(width: Self.width)
+        .contextMenu {
+            Button("Renommer…") { name = t.name; renaming = t.id }
+            Divider()
+            Button("Supprimer la piste", role: .destructive) { videos.pick = .markers(t.id); videos.removePicked() }
+        }
+    }
+    private func icon(_ symbol: String, _ help: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.navy).frame(width: 24, height: 24).contentShape(Rectangle()) }
+            .buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
 
     /// `id` vide : le son de la vidéo principale, où l'on n'enregistre pas.
     private func line(_ title: String, _ symbol: String, _ id: UUID?, on: Bool?, arm: String?) -> some View {
@@ -86,6 +115,7 @@ struct AddMenu: View {
     var body: some View {
         Menu {
             Button("Un sous-titre ici", systemImage: "captions.bubble") { videos.playback?.pause(); videos.addCaption(at: videos.playback?.head.time ?? 0) }
+            Button("Un repère ici", systemImage: "flag") { videos.playback?.pause(); videos.addMarker(at: videos.playback?.head.time ?? 0) }
             if Listener.available {
                 Menu("Sous-titres d’après la voix", systemImage: "waveform.and.mic") {
                     ForEach(Listener.languages, id: \.0) { l in Button(l.1) { videos.playback?.pause(); Task { await videos.hearCaptions(l.0) } } }
@@ -97,6 +127,7 @@ struct AddMenu: View {
                 Button("Vidéo par-dessus", systemImage: "rectangle.on.rectangle") { videos.addTrack(.image) }
                 Button("Musique ou son du Mac…", systemImage: "music.note") { if let u = videos.chooseFile(sound: true) { Task { await videos.append(file: u, onto: videos.addTrack(.mic, named: "Musique")) } } }
             }
+            Button("Nouvelle piste de repères", systemImage: "flag") { videos.addMarkerTrack() }
             Section("À la suite") {
                 ForEach(others) { r in Button("\(r.title)  (\(clock(r.edit.length)))") { Task { await videos.append(r) } } }
                 Button("Un fichier vidéo…") { if let u = videos.chooseFile() { Task { await videos.append(file: u) } } }
@@ -111,7 +142,28 @@ struct AddMenu: View {
                 }
             }
         } label: { Label("Ajouter", systemImage: "plus") }
-            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help("Un sous-titre, une piste, un son, une image ou une autre vidéo")
+            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help("Un sous-titre, un repère, une piste, un son, une image ou une autre vidéo")
+    }
+}
+
+/// Les repères, à portée de main quel que soit ce qui est choisi.
+struct MarkerMenu: View {
+    @ObservedObject var videos: VideoModel
+    let playback: Playback
+    var body: some View {
+        Menu {
+            Button("Poser un repère ici (M)") { playback.pause(); videos.addMarker(at: playback.head.time) }
+            Button("Nouvelle piste de repères") { videos.addMarkerTrack() }
+            ForEach(videos.state.markerTracks) { t in
+                let spots = videos.state.spots(on: t.id)
+                if !spots.isEmpty {
+                    Section(t.name) {
+                        ForEach(Array(spots.enumerated()), id: \.offset) { _, s in Button("\(clock(s.at, tenths: true))   \(s.marker.label)") { playback.pause(); playback.seek(s.at); videos.pick = .marker(s.marker.id) } }
+                    }
+                }
+            }
+        } label: { Image(systemName: "flag") }
+            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().help("Repères : en poser un, ou aller à l’un d’eux (touches ↑ et ↓)").accessibilityLabel("Repères")
     }
 }
 

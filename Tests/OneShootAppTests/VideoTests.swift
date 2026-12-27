@@ -300,6 +300,70 @@ struct VideoTests {
         p.stop()
     }
 
+    @Test func markersHaveTheirOwnTracks() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.undo.groupsByEvent = false
+        func step(_ body: () -> Void) { v.undo.beginUndoGrouping(); body(); v.undo.endUndoGrouping() }
+        v.open(id)
+        let p = Playback()
+        p.show(try #require(v.record), v.store); await p.settled()
+        let t = TimelineStrip(v, p), w = hold(t, CGSize(width: 628, height: 220)), film = t.clipFrame(0).minY
+        func letter(_ s: String, _ code: UInt16) { t.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!) }
+        // M pose un repère : une piste apparaît au-dessus de la vidéo, et l'étiquette attend son nom.
+        p.seek(1)
+        step { letter("m", 41) }
+        let first = try #require(v.pickedMarker)
+        #expect(v.state.markerTracks.map(\.name) == ["Repères"] && v.naming == first.id && abs(first.time - 1) < 0.01)
+        #expect(t.clipFrame(0).minY == film + 28 && t.flags().count == 1 && t.flags()[0].frame.maxY < t.clipFrame(0).minY)
+        // Double-clic dans la piste : un second, là où l'on clique.
+        let row = t.flags()[0].frame.midY
+        step { t.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: t.convert(CGPoint(x: t.x(2), y: row), to: nil), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1)!); mouse(t, .leftMouseUp, CGPoint(x: t.x(2), y: row)) }
+        #expect(v.state.markers.count == 2 && abs(v.state.markers[1].time - 2) < 0.01)
+        // ↑ et ↓ passent de l'un à l'autre.
+        letter("", 126)
+        #expect(abs(p.head.time - 1) < 0.01 && v.pick == .marker(first.id))
+        letter("", 125)
+        #expect(abs(p.head.time - 2) < 0.01)
+        // Un clic ne déplace pas ; glisser, si, et ça s'annule.
+        let f = t.flags()[0].frame
+        drag(t, CGPoint(x: f.minX + 5, y: f.midY), CGPoint(x: f.minX + 6, y: f.midY))
+        #expect(v.state.markers[0] == first)
+        step { drag(t, CGPoint(x: f.minX + 5, y: f.midY), CGPoint(x: f.minX + 5 + t.pace / 2, y: f.midY)) }
+        #expect(abs(v.state.markers[0].time - 1.5) < 0.02 && abs(p.head.time - 1.5) < 0.02)
+        v.undo.undo()
+        #expect(v.state.markers[0] == first)
+        // Vers une seconde piste, sans changer de moment.
+        step { v.addMarkerTrack() }
+        let second = v.state.markerTracks[1].id, g = t.flags()[0].frame
+        step { drag(t, CGPoint(x: g.minX + 5, y: g.midY), CGPoint(x: g.minX + 5, y: g.midY + 28)) }
+        #expect(v.state.markers[0].track == second && v.state.markers[0].time == first.time)
+        // Clic droit : poser sur la vidéo, ou régler une étiquette.
+        func menu(_ at: CGPoint) -> [String] { t.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: t.convert(at, to: nil), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)?.items.map(\.title) ?? [] }
+        let onFilm = menu(CGPoint(x: t.x(0.5), y: t.clipFrame(0).midY)), onFlag = menu(CGPoint(x: t.flags()[0].frame.minX + 4, y: t.flags()[0].frame.midY))
+        #expect(onFilm == ["Poser un repère ici"] && onFlag.first == "Renommer" && onFlag.contains("Couleur"))
+        // Supprimer la piste emporte ses repères ; ⌘Z les ramène.
+        v.pick = .markers(second)
+        step { key(t, 51) }
+        #expect(v.state.markers.count == 1 && v.state.markerTracks.count == 1)
+        v.undo.undo()
+        #expect(v.state.markers.count == 2 && v.store.load()[0].edit == v.state)
+        p.stop()
+    }
+
+    @Test func addingAVideoBringsItsMarkers() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        await v.bring(v.store.url(try #require(v.records.first).media[0], of: id))
+        let other = try #require(v.records.first { $0.id != id })
+        v.open(other.id); v.addMarker(at: 1)
+        v.open(id); v.addMarker(at: 2)
+        let before = v.state.length
+        await v.append(try #require(v.records.first { $0.id == other.id }))
+        let at = v.state.spots().map(\.at)
+        #expect(v.state.markerTracks.count == 1 && at.count == 2 && abs(at[0] - 2) < 0.01 && abs(at[1] - before - 1) < 0.01)
+    }
+
     @Test func addingAVideoBringsItsBlurs() async throws {
         let (v, id, clean) = try await model()
         defer { clean() }
@@ -843,6 +907,12 @@ struct VideoTests {
         try await shoot("studio-soustitre", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
         m.videos.state.clips[1].blend = 0.5; m.videos.pick = .clip(m.videos.state.clips[1].id); m.videos.commit("Transition")
         try await shoot("studio-transition", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        for (t, text) in [(0.3, "Début de la narration"), (1.7, "Le ticket"), (2.0, "Refaire la voix ici"), (4.0, "Fin de la narration")] { m.videos.addMarker(at: t, name: false); if var k = m.videos.pickedMarker { k.name = text; m.videos.update(k); m.videos.commit("Nom") } }
+        m.videos.addMarkerTrack(); m.videos.addMarker(at: 3, name: false)
+        if var k = m.videos.pickedMarker { k.name = "Musique plus forte"; m.videos.update(k); m.videos.commit("Nom") }
+        try await shoot("studio-reperes", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        m.videos.pick = .markers(m.videos.state.markerTracks[0].id)
+        try await shoot("studio-liste", RootView(model: m) { _ in }, CGSize(width: 990, height: 700))
         m.videos.pick = .clip(m.videos.state.clips[0].id)
         try await shoot("studio-passage", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.pick = .track(voice)

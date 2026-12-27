@@ -66,6 +66,9 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     public var zooms: [Zoom] = []
     public var captions: [Caption] = []
     public var captionLook = CaptionLook()
+    /// Repères pour s'y retrouver ; jamais dans la vidéo exportée.
+    public var markerTracks: [MarkerTrack] = []
+    public var markers: [Marker] = []
     /// Volume de la piste de son de la vidéo principale.
     public var volume = 1.0
     /// Plus petit passage qu'on puisse garder.
@@ -83,6 +86,8 @@ public struct VideoEdit: Codable, Equatable, Sendable {
         zooms = try c.decodeIfPresent([Zoom].self, forKey: .zooms) ?? []
         captions = try c.decodeIfPresent([Caption].self, forKey: .captions) ?? []
         captionLook = try c.decodeIfPresent(CaptionLook.self, forKey: .captionLook) ?? CaptionLook()
+        markerTracks = try c.decodeIfPresent([MarkerTrack].self, forKey: .markerTracks) ?? []
+        markers = try c.decodeIfPresent([Marker].self, forKey: .markers) ?? []
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
     }
 

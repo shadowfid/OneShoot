@@ -7,6 +7,8 @@ import SwiftUI
 @MainActor
 func studioKey(_ e: NSEvent, _ v: VideoModel, _ p: Playback) -> Bool {
     guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
+    // D'après la lettre : la touche M n'est pas au même endroit sur tous les claviers.
+    if e.charactersIgnoringModifiers?.lowercased() == "m" { v.addMarker(at: p.head.time, name: !p.head.playing); return true }
     switch e.keyCode {
     case 49: v.play(p)
     case 51, 117: v.removePicked()
@@ -14,6 +16,7 @@ func studioKey(_ e: NSEvent, _ v: VideoModel, _ p: Playback) -> Bool {
     case 123, 124:
         p.pause()
         p.seek(p.head.time + (e.keyCode == 123 ? -1 : 1) * (e.modifierFlags.contains(.shift) ? 1 : 1 / 30))
+    case 125, 126: return v.goToMarker(p, forward: e.keyCode == 125)
     default: return false
     }
     return true
