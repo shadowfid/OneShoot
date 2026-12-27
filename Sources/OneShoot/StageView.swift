@@ -117,6 +117,8 @@ final class StageView: NSView {
 
     fileprivate func paint(_ ctx: CGContext) {
         paintNotes(ctx)
+        // Dessiné ici, pas dans la vidéo : on le voit changer pendant qu'on l'écrit.
+        if let c = videos.state.caption(at: playback.head.time) { videos.state.captionLook.draw(c.text, in: canvas, ctx) }
         if let z = videos.pickedZoom, let f = zoomFrame(z), let n = now { paintZoom(f, n.seen, knobs: true, ctx) }
         if videos.tool == .zoom, let draft, let n = now {
             let d = Zoom.tidy(area(CGRect(x: n.box.minX + draft.frame.minX * n.zoom, y: n.box.minY + draft.frame.minY * n.zoom, width: draft.frame.width * n.zoom, height: draft.frame.height * n.zoom), n.seen))

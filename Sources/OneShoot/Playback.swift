@@ -34,7 +34,9 @@ final class Playback: ObservableObject {
             pieces = e.pieces.map { var p = $0; p.box = .zero; return p }
             boxes = e.pieces.map(\.box)
             let over = Set(e.pieces.map(\.media))
-            baked = e.notes.filter { $0.hides || over.contains($0.media) }
+            // Une transition garde les annotations de l'image qui s'efface.
+            let blends = e.clips.indices.contains { e.blend($0) > 0 }
+            baked = e.notes.filter { blends || $0.hides || over.contains($0.media) }
         }
         func sameFilm(_ o: Loaded) -> Bool { clips == o.clips && tracks == o.tracks && pieces == o.pieces && volume == o.volume }
         func sameLook(_ o: Loaded) -> Bool { boxes == o.boxes && baked == o.baked && zooms == o.zooms }
@@ -68,7 +70,7 @@ final class Playback: ObservableObject {
         task?.cancel()
         task = Task { [weak self] in
             do {
-                let b = try await VideoBuilder.build(r, store) { _ in false }
+                let b = try await VideoBuilder.build(r, store, captions: false) { _ in false }
                 guard !Task.isCancelled, let self else { return }
                 if sameClips, let item = self.player.currentItem { item.videoComposition = b.video } else {
                     let item = AVPlayerItem(asset: b.asset)

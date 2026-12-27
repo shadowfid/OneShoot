@@ -28,6 +28,8 @@ public struct Clip: Codable, Identifiable, Equatable, Sendable {
     public var sounds: [Int]?
     /// Durée des fondus de l'image et du son, en secondes du montage.
     public var fadeIn: Double?, fadeOut: Double?
+    /// Durée du passage progressif de l'image d'avant à celle-ci. Le montage ne change pas de longueur.
+    public var blend: Double?
     public init(media: UUID, start: Double, end: Double, speed: Double = 1, volume: Double = 1, sounds: [Int]? = nil) {
         self.media = media; self.start = start; self.end = end; self.speed = speed; self.volume = volume; self.sounds = sounds
     }
@@ -62,6 +64,8 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     public var tracks: [Track] = []
     public var pieces: [Piece] = []
     public var zooms: [Zoom] = []
+    public var captions: [Caption] = []
+    public var captionLook = CaptionLook()
     /// Volume de la piste de son de la vidéo principale.
     public var volume = 1.0
     /// Plus petit passage qu'on puisse garder.
@@ -77,6 +81,8 @@ public struct VideoEdit: Codable, Equatable, Sendable {
         tracks = try c.decodeIfPresent([Track].self, forKey: .tracks) ?? []
         pieces = try c.decodeIfPresent([Piece].self, forKey: .pieces) ?? []
         zooms = try c.decodeIfPresent([Zoom].self, forKey: .zooms) ?? []
+        captions = try c.decodeIfPresent([Caption].self, forKey: .captions) ?? []
+        captionLook = try c.decodeIfPresent(CaptionLook.self, forKey: .captionLook) ?? CaptionLook()
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
     }
 
@@ -84,6 +90,8 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     public var filmLength: Double { clips.reduce(0) { $0 + $1.length } }
     /// Durée totale : un morceau peut dépasser la vidéo principale, sur fond noir.
     public var length: Double { max(filmLength, pieces.filter { p in track(p.track)?.on == true }.map(\.until).max() ?? 0) }
+    /// Durée de la transition au début d'un passage ; le premier n'en a pas.
+    public func blend(_ i: Int) -> Double { i > 0 && clips.indices.contains(i) ? min(max(0, clips[i].blend ?? 0), clips[i].length) : 0 }
     /// Moment du montage où commence un passage.
     public func offset(_ i: Int) -> Double { clips.prefix(i).reduce(0) { $0 + $1.length } }
 
@@ -105,7 +113,7 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     @discardableResult public mutating func split(at t: Double) -> Bool {
         guard canSplit(at: t), let (i, s) = locate(t) else { return false }
         var second = clips[i]
-        second.id = UUID(); second.start = s; second.fadeIn = nil
+        second.id = UUID(); second.start = s; second.fadeIn = nil; second.blend = nil
         clips[i].end = s; clips[i].fadeOut = nil
         clips.insert(second, at: i + 1)
         return true
@@ -134,6 +142,7 @@ public struct VideoEdit: Codable, Equatable, Sendable {
 
     /// Moments du montage où un élément se voit : plusieurs si son passage a été coupé ou sert deux fois.
     public func spans(_ n: Note) -> [ClosedRange<Double>] { spans(n.media, n.start, n.end) }
+    public func spans(_ c: Caption) -> [ClosedRange<Double>] { spans(c.media, c.start, c.end) }
     public func spans(_ z: Zoom) -> [ClosedRange<Double>] { spans(z.media, z.start, z.end) }
     private func spans(_ media: UUID, _ start: Double, _ end: Double) -> [ClosedRange<Double>] {
         var out: [ClosedRange<Double>] = [], at = 0.0

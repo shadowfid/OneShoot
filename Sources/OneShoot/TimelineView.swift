@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Rangées de la frise, de haut en bas. Partagé par la frise et les noms des pistes à sa gauche.
 struct Lanes {
-    enum Row { case film, sound, zoom(Int), track(Track), note(Int) }
+    enum Row { case film, sound, caption, zoom(Int), track(Track), note(Int) }
     static let ruler: CGFloat = 20, film: CGFloat = 54, sound: CGFloat = 34, video: CGFloat = 46, note: CGFloat = 24, gap: CGFloat = 4
     let rows: [(row: Row, y: CGFloat, height: CGFloat)]
     let height: CGFloat
@@ -14,6 +14,7 @@ struct Lanes {
         func add(_ r: Row, _ h: CGFloat) { out.append((r, y, h)); y += h + Self.gap }
         add(.film, Self.film); add(.sound, Self.sound)
         for t in e.tracks { add(.track(t), t.isVideo ? Self.video : Self.sound) }
+        if e.captions.contains(where: { !e.spans($0).isEmpty }) { add(.caption, Self.note) }
         for (i, z) in e.zooms.enumerated() where !e.spans(z).isEmpty { out.append((.zoom(i), y, Self.note - 4)); y += Self.note }
         for (i, n) in e.notes.enumerated() where !e.spans(n).isEmpty { out.append((.note(i), y, Self.note - 4)); y += Self.note }
         rows = out; height = y + 4
@@ -21,6 +22,7 @@ struct Lanes {
     func track(_ id: UUID) -> (y: CGFloat, height: CGFloat)? { rows.first { if case .track(let t) = $0.row { t.id == id } else { false } }.map { ($0.y, $0.height) } }
     func note(_ i: Int) -> (y: CGFloat, height: CGFloat)? { rows.first { if case .note(let k) = $0.row { k == i } else { false } }.map { ($0.y, $0.height) } }
     func zoom(_ i: Int) -> (y: CGFloat, height: CGFloat)? { rows.first { if case .zoom(let k) = $0.row { k == i } else { false } }.map { ($0.y, $0.height) } }
+    var caption: (y: CGFloat, height: CGFloat)? { rows.first { if case .caption = $0.row { true } else { false } }.map { ($0.y, $0.height) } }
     /// Piste sous cette hauteur ; `VideoEdit.main` pour le son de la vidéo.
     func track(at y: CGFloat) -> UUID? {
         guard let r = rows.first(where: { y >= $0.y && y < $0.y + $0.height + Self.gap }) else { return nil }
@@ -34,7 +36,7 @@ final class TimelineStrip: NSView {
     /// Agrandissement choisi ; à 1, tout le montage tient dans la largeur.
     var zoom = 1.0 { didSet { if zoom != oldValue { fit() } } }
     static let side: CGFloat = 14
-    private enum Drag { case head, trim(Clip, left: Bool, CGFloat), clip(UUID, CGFloat), note(Note, Part, CGFloat, speed: Double), piece(Piece, Part, CGFloat), zoom(Zoom, Part, CGFloat, speed: Double) }
+    private enum Drag { case head, trim(Clip, left: Bool, CGFloat), clip(UUID, CGFloat), note(Note, Part, CGFloat, speed: Double), piece(Piece, Part, CGFloat), zoom(Zoom, Part, CGFloat, speed: Double), caption(Caption, Part, CGFloat, speed: Double) }
     enum Part { case left, body, right }
     private var drag: Drag?
     /// Rang où tombera le passage déplacé.
@@ -89,6 +91,12 @@ final class TimelineStrip: NSView {
         return videos.state.spans(videos.state.zooms[i]).map { CGRect(x: x($0.lowerBound), y: l.y, width: max(6, CGFloat($0.upperBound - $0.lowerBound) * pace), height: l.height) }
     }
 
+    /// Tous les sous-titres sont sur la même rangée.
+    func captionBars(_ i: Int) -> [CGRect] {
+        guard let l = lanes.caption else { return [] }
+        return videos.state.spans(videos.state.captions[i]).map { CGRect(x: x($0.lowerBound), y: l.y, width: max(6, CGFloat($0.upperBound - $0.lowerBound) * pace), height: l.height) }
+    }
+
     // MARK: Dessin
 
     override func draw(_ dirty: NSRect) {
@@ -97,7 +105,7 @@ final class TimelineStrip: NSView {
         let s = videos.state, lanes = lanes
         for l in lanes.rows { // fond de chaque piste, pour voir où poser
             switch l.row {
-            case .sound, .track: Theme.navyNS.withAlphaComponent(videos.pick == pickOf(l.row) ? 0.12 : 0.05).setFill(); CGRect(x: 0, y: l.y, width: bounds.width, height: l.height).fill()
+            case .sound, .track, .caption: Theme.navyNS.withAlphaComponent(videos.pick == pickOf(l.row) ? 0.12 : 0.05).setFill(); CGRect(x: 0, y: l.y, width: bounds.width, height: l.height).fill()
             default: break
             }
         }
@@ -113,7 +121,7 @@ final class TimelineStrip: NSView {
             guard f.insetBy(dx: 0, dy: -60).intersects(dirty) else { continue }
             block(f, on: videos.pick == .clip(c.id), dirty, ctx) {
                 images(c.media, f, c.start, c.speed, dirty)
-                tag((c.speed == 1 ? [] : [Self.times(c.speed)]) + (c.volume == 0 ? ["muet"] : []), f)
+                tag((s.blend(i) > 0 ? ["transition"] : []) + (c.speed == 1 ? [] : [Self.times(c.speed)]) + (c.volume == 0 ? ["muet"] : []), f)
             }
             let w = CGRect(x: f.minX, y: Lanes.ruler + Lanes.film + Lanes.gap, width: f.width, height: Lanes.sound)
             wave(c.media, c.sounds, w, c.start, c.speed, c.volume * s.volume, dirty, ctx)
@@ -145,6 +153,16 @@ final class TimelineStrip: NSView {
                 (on ? Theme.redNS : Theme.blueNS).setStroke(); b.lineWidth = on ? 2.5 : 1; b.stroke()
                 ctx.saveGState(); b.addClip()
                 "Zoom \(Self.times(Double((10 / z.area.width).rounded() / 10)))".draw(at: CGPoint(x: r.minX + 7, y: r.minY + 3), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Theme.navyNS])
+                ctx.restoreGState()
+            }
+        }
+        for (i, c) in s.captions.enumerated() {
+            for r in captionBars(i).map({ $0.insetBy(dx: 0.5, dy: 0) }) where r.intersects(dirty) {
+                let b = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4), on = videos.pick == .caption(c.id)
+                Theme.navyNS.setFill(); b.fill()
+                if on { Theme.redNS.setStroke(); b.lineWidth = 2.5; b.stroke() }
+                ctx.saveGState(); b.addClip()
+                (c.text.isEmpty ? "…" : c.text.replacingOccurrences(of: "\n", with: " ")).draw(at: CGPoint(x: r.minX + 7, y: r.minY + 5), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
                 ctx.restoreGState()
             }
         }
@@ -213,7 +231,7 @@ final class TimelineStrip: NSView {
 
     override func keyDown(with e: NSEvent) { if !studioKey(e, videos, playback) { super.keyDown(with: e) } }
     override func resetCursorRects() {
-        let frames = videos.state.clips.indices.map(clipFrame) + videos.state.pieces.map(pieceFrame) + videos.state.notes.indices.flatMap(bars) + videos.state.zooms.indices.flatMap(zoomBars)
+        let frames = videos.state.clips.indices.map(clipFrame) + videos.state.pieces.map(pieceFrame) + videos.state.notes.indices.flatMap(bars) + videos.state.zooms.indices.flatMap(zoomBars) + videos.state.captions.indices.flatMap(captionBars)
         for f in frames where f.width > 16 { for e in [f.minX, f.maxX - 7] { addCursorRect(CGRect(x: e, y: f.minY, width: 7, height: f.height), cursor: .resizeLeftRight) } }
     }
     private func part(_ x: CGFloat, _ f: CGRect) -> Part {
@@ -251,6 +269,11 @@ final class TimelineStrip: NSView {
             videos.pick = .zoom(z.id)
             drag = .zoom(z, part(p.x, f), p.x, speed: s.locate(time(p.x)).map { s.clips[$0.index].speed } ?? 1)
             if !s.spans(z).contains(where: { $0.lowerBound <= playback.head.time && playback.head.time < $0.upperBound }) { playback.seek(max(0, time(f.minX)) + 0.02) }
+        } else if let i = s.captions.indices.first(where: { captionBars($0).contains { $0.contains(p) } }) {
+            let c = s.captions[i], f = captionBars(i).first { $0.contains(p) }!
+            videos.pick = .caption(c.id)
+            drag = .caption(c, part(p.x, f), p.x, speed: s.locate(time(p.x)).map { s.clips[$0.index].speed } ?? 1)
+            if s.caption(at: playback.head.time)?.id != c.id { playback.seek(max(0, time(f.minX)) + 0.02) }
         } else {
             if p.y >= Lanes.ruler { videos.pick = lanes.track(at: p.y).map { .track($0) } }
             drag = .head
@@ -301,6 +324,13 @@ final class TimelineStrip: NSView {
         case .zoom(var z, let part, let from, let speed):
             (z.start, z.end) = slid(z.start, z.end, part, Double((p.x - from) / pace) * speed, z.media)
             videos.update(z)
+        case .caption(var c, let part, let from, let speed):
+            // Entre ses voisins : deux sous-titres ne se recouvrent pas.
+            let others = videos.state.captions.filter { $0.id != c.id && $0.media == c.media }, long = c.end - c.start
+            let low = others.map(\.end).filter { $0 <= c.start + 0.01 }.max() ?? 0, high = others.map(\.start).filter { $0 >= c.end - 0.01 }.min() ?? .infinity
+            (c.start, c.end) = slid(c.start, c.end, part, Double((p.x - from) / pace) * speed, c.media)
+            if part == .body { c.start = max(low, min(high - long, c.start)); c.end = c.start + long } else { c.start = max(low, c.start); c.end = min(high, c.end) }
+            videos.update(c)
         case nil: break
         }
         if drag != nil { autoscroll(with: e) }
@@ -312,7 +342,7 @@ final class TimelineStrip: NSView {
         switch drag {
         case .trim: videos.commit("Raccourcir")
         case .piece(_, let part, _): videos.commit(part == .body ? "Déplacer le morceau" : "Raccourcir")
-        case .note, .zoom: videos.commit("Changer le moment")
+        case .note, .zoom, .caption: videos.commit("Changer le moment")
         case .clip(let id, _):
             guard let target, let i = videos.state.clips.firstIndex(where: { $0.id == id }) else { return }
             videos.state.moveClip(id, to: target > i ? target - 1 : target)

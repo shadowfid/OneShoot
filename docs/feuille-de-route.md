@@ -64,9 +64,11 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.28** Studio : zoom sur une zone, images fixes de la bibliothèque ou du Mac, fondus de l'image et du son. Les pistes suivent quand on coupe la vidéo principale. En 0.28.1, une image copiée se colle dans la capture ouverte, avec ⌘V ou le clic droit. En 0.28.2, l'outil Sélection garde la zone tracée, et « Copier » ne prend qu'elle.
 
+**0.29** Studio : sous-titres écrits dans l'image et exportables en SRT, transition en fondu d'un passage à l'autre. Éditeur : la zone tracée se déplace, se règle, se floute et s'encadre.
+
 ## Plus tard, dans une version avancée
 
-- Studio vidéo : fondu d'un passage à l'autre, sous-titres
+- Studio vidéo : sous-titres proposés automatiquement à partir de la voix
 
 ## Windows
 

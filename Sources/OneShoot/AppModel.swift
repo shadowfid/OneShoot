@@ -649,6 +649,17 @@ final class AppModel: ObservableObject {
         let r = r.map { $0.intersection(outer) }.flatMap { $0.width >= 4 && $0.height >= 4 ? $0 : nil }
         if zone != r { zone = r }
     }
+    /// Cache la zone, ou l'entoure, avec les derniers réglages de cet outil.
+    func markZone(_ kind: AnnotationKind) {
+        guard let z = zone else { return }
+        endTextEditing()
+        var a = style(for: kind).applied(to: Annotation(kind: kind, start: z.origin, end: CGPoint(x: z.maxX, y: z.maxY)))
+        if kind == .pixelate { a.oval = false; a.outside = false } // c'est cette zone-là qu'on cache, tout entière
+        zone = nil
+        state.annotations.append(a)
+        selection = a.id
+        commit(kind == .pixelate ? "Flouter la zone" : "Encadrer la zone")
+    }
     /// Ne garde de la capture que la zone tracée ; ⌘Z revient en arrière.
     func cropToZone() {
         guard let z = zone?.intersection(sheet).integral.intersection(sheet), z.width >= 4, z.height >= 4 else { return }

@@ -8,7 +8,7 @@ import Testing
 
 /// Vrais événements de souris et de clavier, envoyés à une vue dans une fenêtre jamais affichée.
 /// Presse-papiers à part : les essais ne touchent pas à celui de l'utilisateur.
-@MainActor private let testBoard = NSPasteboard(name: NSPasteboard.Name("oneshoot-essais"))
+@MainActor private let testBoard = NSPasteboard(name: NSPasteboard.Name("oneshoot-essais-\(ProcessInfo.processInfo.processIdentifier)"))
 
 @MainActor
 private struct Driver {
@@ -1211,6 +1211,28 @@ struct GestureTests {
         #expect(b.pixelsWide == 40 && b.pixelsHigh == 100)
         m.undo.undo()
         #expect(m.sheet == m.fullRect)
+    }
+
+    @Test func theZoneMovesResizesAndMarks() throws {
+        let e = try Editor(), m = e.model
+        m.pick(.select)
+        e.driver.drag(CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 160))
+        e.driver.drag(CGPoint(x: 150, y: 130), CGPoint(x: 180, y: 150))
+        #expect(m.zone == CGRect(x: 130, y: 120, width: 100, height: 60))
+        e.driver.drag(CGPoint(x: 230, y: 180), CGPoint(x: 250, y: 200)) // la poignée du coin
+        #expect(m.zone == CGRect(x: 130, y: 120, width: 120, height: 80))
+        e.driver.drag(CGPoint(x: 190, y: 160), CGPoint(x: 395, y: 160)) // arrêtée au bord de l'image
+        #expect(m.zone == CGRect(x: 280, y: 120, width: 120, height: 80))
+        e.driver.click(CGPoint(x: 340, y: 160))
+        #expect(m.zone == nil)
+        e.driver.drag(CGPoint(x: 40, y: 40), CGPoint(x: 140, y: 90))
+        e.step { m.markZone(.pixelate) }
+        #expect(m.zone == nil && m.selected?.kind == .pixelate && m.selected?.frame == CGRect(x: 40, y: 40, width: 100, height: 50) && m.selected?.outside == false)
+        m.undo.undo()
+        #expect(m.state.annotations.isEmpty)
+        m.setZone(CGRect(x: 40, y: 40, width: 100, height: 50))
+        e.step { m.markZone(.rectangle) }
+        #expect(m.selected?.kind == .rectangle && m.selected?.frame == CGRect(x: 40, y: 40, width: 100, height: 50))
     }
 
     @Test func boardTitlesCanBeChanged() async throws {

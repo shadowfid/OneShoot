@@ -669,12 +669,87 @@ struct VideoTests {
         #expect(v.state.pieces[0].at == 2)
     }
 
+    // MARK: Transitions et sous-titres
+
+    @Test func aBlendMixesTwoClipsWithoutChangingTheLength() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.state.split(at: 1); v.state.clips[1].blend = 0.6; v.state.clips[0].blend = 0.6 // le premier n'a rien avant lui
+        // Un floutage et une annotation du premier passage, seulement.
+        let media = v.record!.media[0].id
+        v.state.notes = [Note(media: media, start: 0, end: 0.99, annotation: Annotation(kind: .rectangle, start: CGPoint(x: 200, y: 110), end: CGPoint(x: 300, y: 170), color: .yellow, filled: true))]
+        v.commit("Transition")
+        let r = try #require(v.record)
+        #expect(abs(r.edit.length - 3) < 0.1 && r.edit.blend(0) == 0)
+        let start = try await image(r, v, 0.05), early = pixel(try await image(r, v, 1.03), 0.6, 0.9), mid = pixel(try await image(r, v, 1.3), 0.6, 0.9), late = pixel(try await image(r, v, 1.63), 0.6, 0.9)
+        #expect(shows(pixel(start, 0.6, 0.9), red))
+        #expect(early[0] > 190 && early[1] < 90, "\(early)")
+        #expect(mid[0] > 70 && mid[1] > 70, "\(mid)")
+        #expect(shows(late, green), "\(late)")
+        // L'annotation s'efface avec son image.
+        let mark = pixel(try await image(r, v, 1.05), 250 / 320, 140 / 180)
+        #expect(mark[0] > 200 && mark[1] > 150, "\(mark)")
+        // Couper dans un passage ne répète pas la transition.
+        v.state.split(at: 2)
+        #expect(v.state.clips[2].blend == nil && v.state.clips[1].blend == 0.6)
+    }
+
+    @Test func captionsAreWrittenFollowCutsAndExport() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let p = Playback()
+        v.playback = p
+        p.show(try #require(v.record), v.store); await p.settled()
+        v.addCaption(at: 1.2)
+        var c = try #require(v.pickedCaption)
+        #expect(abs(c.start - 1.2) < 0.01 && abs(c.end - v.state.length) < 0.01)
+        c.end = 1.8; c.text = "Bonjour à tous"; v.update(c); v.commit("Texte")
+        // Le même endroit choisit celui qui s'y trouve ; le suivant se met juste après.
+        v.pick = nil; v.addCaption(at: 1.5)
+        #expect(v.state.captions.count == 1 && v.pickedCaption?.id == c.id)
+        let after = v.nextCaption(after: c), next = try #require(after)
+        #expect(abs(next - 1.8) < 0.05 && v.state.captions.count == 2 && v.pickedCaption?.id != c.id)
+        var d = try #require(v.pickedCaption); d.text = "La suite"; v.update(d); v.commit("Texte")
+        let back = v.nextCaption(after: c), none = v.nextCaption(after: d)
+        #expect(back != nil && v.pickedCaption?.id == d.id && v.state.captions.count == 2 && none == nil) // retour au second, sans en créer
+        func white(_ t: Double, _ y: ClosedRange<Double>) async throws -> Int {
+            let i = try await image(try #require(v.record), v, t)
+            var n = 0
+            for x in 0..<40 { for k in 0..<12 {
+                let at = y.lowerBound + (y.upperBound - y.lowerBound) * Double(k) / 11, p = pixel(i, 0.3 + Double(x) * 0.01, at)
+                if p[0] > 200, p[1] > 200, p[2] > 200 { n += 1 }
+            } }
+            return n
+        }
+        let without = try await white(0.6, 0.86...0.94), with = try await white(1.5, 0.86...0.94)
+        #expect(without == 0 && with > 5, "\(without) \(with)")
+        v.state.captionLook = CaptionLook(size: .large, top: true); v.commit("En haut")
+        let moved = try await white(1.5, 0.86...0.94)
+        #expect(moved == 0)
+        // Retirer la première seconde avance les sous-titres avec leurs images.
+        v.state.split(at: 1); v.state.removeClip(v.state.clips[0].id); v.commit("Couper")
+        #expect(v.state.srt.hasPrefix("1\n00:00:00,200 --> 00:00:00,800\nBonjour à tous\n\n2\n00:00:00,80"))
+        #expect(v.state.srt.contains("\nLa suite\n") && v.store.load().first?.edit == v.state)
+        // Dans la frise : tirer le bord sans mordre sur le voisin, puis supprimer.
+        let t = TimelineStrip(v, p), w = hold(t, CGSize(width: 628, height: 300)), k = try #require(v.state.captions.firstIndex { $0.id == c.id }), bar = t.captionBars(k)[0]
+        #expect(w.contentView != nil)
+        drag(t, CGPoint(x: bar.maxX - 2, y: bar.midY), CGPoint(x: bar.maxX + 60, y: bar.midY))
+        #expect(v.pick == .caption(c.id) && abs(v.state.captions[k].end - 1.8) < 0.01)
+        drag(t, CGPoint(x: bar.maxX - 2, y: bar.midY), CGPoint(x: bar.maxX - 2 - t.pace * 0.3, y: bar.midY))
+        #expect(abs(v.state.captions[k].end - 1.5) < 0.03)
+        key(t, 51)
+        #expect(v.state.captions.count == 1)
+        p.stop()
+    }
+
     @Test func screens() async throws {
         guard let paths = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").map(String.init), paths.count == 2 else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
         let name = "oneshoot-vues-video", d = try #require(UserDefaults(suiteName: name))
         defer { try? FileManager.default.removeItem(at: root); d.removePersistentDomain(forName: name) }
-        let m = AppModel(store: try CaptureStore(root: root), defaults: d, pasteboard: NSPasteboard(name: NSPasteboard.Name("oneshoot-essais")))
+        let m = AppModel(store: try CaptureStore(root: root), defaults: d, pasteboard: NSPasteboard(name: NSPasteboard.Name("oneshoot-essais-\(ProcessInfo.processInfo.processIdentifier)")))
         for n in 0..<2 {
             let id = UUID()
             _ = try await movie(m.videos.store.prepare(id, file: "a.mov"), 1280, 720)
@@ -725,6 +800,11 @@ struct VideoTests {
         try await shoot("widget-image", CapturePanelView(model: m, keys: m.shortcuts, holder: panel, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
         m.videos.zoom(CGRect(x: 0.5, y: 0.45, width: 0.4, height: 0.4), at: 0)
         try await shoot("studio-zoom", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        for (t, text) in [(0.0, "Ouvrez la caisse, puis cliquez ici"), (1.6, "Le ticket s’imprime")] { m.videos.addCaption(at: t); if var c = m.videos.pickedCaption { c.end = min(c.end, c.start + 1.3); c.text = text; m.videos.update(c); m.videos.commit("Texte") } }
+        m.videos.pick = .caption(m.videos.state.captions[0].id)
+        try await shoot("studio-soustitre", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        m.videos.state.clips[1].blend = 0.5; m.videos.pick = .clip(m.videos.state.clips[1].id); m.videos.commit("Transition")
+        try await shoot("studio-transition", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
         m.videos.pick = .clip(m.videos.state.clips[0].id)
         try await shoot("studio-passage", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.pick = .track(voice)

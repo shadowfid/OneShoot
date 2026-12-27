@@ -20,6 +20,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         /// Cadre tracé dans le vide pour choisir ce qu'il touche, en plus de ce qui l'était déjà.
         case choose(from: CGPoint, to: CGPoint, with: Set<UUID>)
         case band(from: CGFloat)
+        case moveZone(CGRect, from: CGPoint), resizeZone(CGRect, Grip)
         /// Zone d'écriture qu'on trace ; un simple clic laisse le texte prendre la place qu'il lui faut.
         case write(from: CGPoint, to: CGPoint)
         case resize(Annotation, Handle)
@@ -120,6 +121,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
             if let (_, h) = writingHandle(at: p) { return of(h) }
             return a.frame.contains(p) ? .iBeam : .arrow
         }
+        if let z = model.zone {
+            if let g = zoneGrip(z, at: p) { return EditCursor.resize(g) }
+            if z.contains(p) { return .openHand }
+        }
         if let a = model.selected, let h = handle(of: a, at: p) { return of(h) }
         if movesSelection(at: p) { return .openHand }
         let blur = model.style(for: .pixelate)
@@ -136,6 +141,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         }
     }
 
+    private func zoneGrip(_ z: CGRect, at p: CGPoint) -> Grip? { Grip.all.first { near($0.point(in: z), p) } }
+
     /// Avec l'outil Formes ou Flèche, l'élément qu'on vient de tracer se déplace sans changer d'outil.
     private func movesSelection(at p: CGPoint) -> Bool {
         guard model.tool == .shape || model.tool == .arrow, let a = model.selected, a.kind.isShape || a.kind == .arrow else { return false }
@@ -151,7 +158,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             needsDisplay = true
         }
         switch drag {
-        case .move, .moveCrop: NSCursor.closedHand.set()
+        case .move, .moveCrop, .moveZone: NSCursor.closedHand.set()
         case nil: cursor(at: CGPoint(x: q.x + visible.minX, y: q.y + visible.minY)).set()
         default: break // pendant un tirage, le pointeur de départ reste
         }
@@ -271,7 +278,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         }
         if case .choose(let a, let b, _) = drag {
             drawZone(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)), ctx)
-        } else if let z = model.zone { drawZone(z, ctx) }
+        } else if let z = model.zone { drawZone(z, ctx); Grip.all.forEach { drawHandle(at: $0.point(in: z), ctx) } }
         if let snap {
             ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(1 / mag)
             for x in snap.xs { ctx.move(to: CGPoint(x: x, y: visible.minY)); ctx.addLine(to: CGPoint(x: x, y: visible.maxY)) }
@@ -406,6 +413,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
             else if c.contains(p), !c.contains(model.fullRect) { drag = .moveCrop(c, from: p) }
             else { drag = .newCrop(from: clamp(p)) }
             return
+        }
+        // La zone tracée se règle et se déplace ; un simple clic la retire. Un élément choisi qu'elle entoure se saisit à sa place.
+        if let z = model.zone, e.modifierFlags.isDisjoint(with: [.shift, .command]) {
+            if let g = zoneGrip(z, at: p) { drag = .resizeZone(z, g); return }
+            let inside = hit(p).map { a in !a.isFixed && z.contains(a.frame) && model.picked.contains { $0.id == a.id } } ?? false
+            if z.contains(p), !inside, e.clickCount == 1 { drag = .moveZone(z, from: p); updateCursor(); return }
         }
         // Les poignées de la sélection passent avant l'outil actif.
         if let a = model.selected, let h = handle(of: a, at: p) {
@@ -559,6 +572,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
             drag = .choose(from: from, to: q, with: with)
             // Une forme qui entoure tout le cadre n'est pas touchée par lui.
             model.choose(with.union(model.state.annotations.filter { $0.frame.intersects(box) && !$0.frame.contains(box) }.map(\.id)))
+        case .moveZone(let z, let from):
+            let o = model.outer
+            model.setZone(CGRect(x: max(o.minX, min(o.maxX - z.width, z.minX + p.x - from.x)), y: max(o.minY, min(o.maxY - z.height, z.minY + p.y - from.y)), width: z.width, height: z.height))
+        case .resizeZone(let z, let g):
+            let r = g.resize(z, to: p).intersection(model.outer)
+            if r.width >= 4, r.height >= 4 { model.setZone(r) }
         case .resize(let a, let h):
             model.update(resized(a, h, to: p, shift))
         case .resizeWriting(let a, let h):
@@ -640,6 +659,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
             if let a = model.selected, a.kind == .loupe { model.loupeSide = a.loupeSide }
             model.commit("Redimensionner")
         case .choose(let a, let b, _): model.setZone(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
+        case .moveZone(let z, let from):
+            guard hypot(point(e).x - from.x, point(e).y - from.y) * mag < 3 else { return }
+            if model.zone != z { model.setZone(z) }
+            model.setZone(nil); model.selection = hit(from)?.id
         case .newCrop, .moveCrop, .resizeCrop: if let c = model.pendingCrop { model.makeRoom(around: c) }
         case .resizeWriting: window?.makeFirstResponder(editor) // on continue d'écrire
         default: break
@@ -693,6 +716,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
             add("Copier la zone", #selector(copyImage), "c")
             add("Copier toute l’image", #selector(copyWhole))
             add("Recadrer à la zone", #selector(cropToZone))
+            add("Flouter la zone", #selector(blurZone))
+            add("Encadrer la zone", #selector(boxZone))
         } else { add("Copier l’image", #selector(copyImage), "c") }
         add("Coller l’image ici", #selector(pasteHere(_:)), "v", on: model.canPaste)
         if !model.picked.isEmpty {
@@ -708,6 +733,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
     @objc private func copyImage() { model.copy() }
     @objc private func copyWhole() { model.copy(model.current) }
+    @objc private func blurZone() { model.markZone(.pixelate); refresh() }
+    @objc private func boxZone() { model.markZone(.rectangle); refresh() }
     @objc private func cropToZone() { model.cropToZone(); refresh() }
     @objc private func pasteHere(_ i: NSMenuItem) { model.paste(at: (i.representedObject as? NSValue)?.pointValue); refresh() }
     @objc private func duplicatePicked() { model.duplicateSelection(); refresh() }

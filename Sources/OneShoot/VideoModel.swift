@@ -24,7 +24,7 @@ final class VideoModel: ObservableObject {
     @Published var state = VideoEdit()
     private var committed = VideoEdit()
     /// `track` peut être `VideoEdit.main` : le son de la vidéo principale.
-    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID) }
+    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID), caption(UUID) }
     @Published var pick: Pick?
     @Published var tool = VideoTool.select
     /// Pistes où ira le prochain enregistrement. Aucune : il fait une nouvelle vidéo.
@@ -150,6 +150,7 @@ final class VideoModel: ObservableObject {
         case .clip(let id) where !state.clips.contains { $0.id == id }: pick = nil
         case .note(let id) where !state.notes.contains { $0.id == id }: pick = nil
         case .zoom(let id) where !state.zooms.contains { $0.id == id }: pick = nil
+        case .caption(let id) where !state.captions.contains { $0.id == id }: pick = nil
         case .piece(let id) where !state.pieces.contains { $0.id == id }: pick = nil
         case .track(let id) where id != VideoEdit.main && state.track(id) == nil: pick = nil
         default: break
@@ -164,6 +165,7 @@ final class VideoModel: ObservableObject {
     var pickedNote: Note? { if case .note(let id) = pick { state.notes.first { $0.id == id } } else { nil } }
 
     var pickedZoom: Zoom? { if case .zoom(let id) = pick { state.zooms.first { $0.id == id } } else { nil } }
+    var pickedCaption: Caption? { if case .caption(let id) = pick { state.captions.first { $0.id == id } } else { nil } }
     var pickedPiece: Piece? { if case .piece(let id) = pick { state.pieces.first { $0.id == id } } else { nil } }
 
     /// Le morceau choisi s'il est sous la tête de lecture, sinon la vidéo principale.
@@ -182,6 +184,7 @@ final class VideoModel: ObservableObject {
         case .clip(let id): if state.removeClip(id) { commit("Supprimer le passage") }
         case .note(let id): state.notes.removeAll { $0.id == id }; commit("Supprimer")
         case .zoom(let id): state.zooms.removeAll { $0.id == id }; commit("Supprimer le zoom")
+        case .caption(let id): state.captions.removeAll { $0.id == id }; commit("Supprimer le sous-titre")
         case .piece(let id): state.pieces.removeAll { $0.id == id }; commit("Supprimer le morceau")
         case .track(let id): if id != VideoEdit.main { removeTrack(id) }
         case nil: break
@@ -190,6 +193,7 @@ final class VideoModel: ObservableObject {
     var canRemovePicked: Bool {
         switch pick { case nil: false; case .clip: state.clips.count > 1; case .track(let id): id != VideoEdit.main; default: true }
     }
+    func update(_ c: Caption) { if let i = state.captions.firstIndex(where: { $0.id == c.id }) { state.captions[i] = c } }
     func update(_ z: Zoom) { if let i = state.zooms.firstIndex(where: { $0.id == z.id }) { state.zooms[i] = z } }
     func update(_ p: Piece) { if let i = state.pieces.firstIndex(where: { $0.id == p.id }) { state.pieces[i] = p } }
     func update(_ t: Track) { if let i = state.tracks.firstIndex(where: { $0.id == t.id }) { state.tracks[i] = t } }
@@ -224,6 +228,33 @@ final class VideoModel: ObservableObject {
         commit("Zoomer")
     }
 
+    /// Ajoute un sous-titre à ce moment, ou choisit celui qui s'y trouve.
+    func addCaption(at t: Double) {
+        if let c = state.caption(at: t) { pick = .caption(c.id); return }
+        commit("Modifier le texte")
+        guard let id = state.addCaption(at: t) else { fail("Il n’y a pas la place pour un sous-titre à cet endroit. Avancez ou reculez le trait rouge."); return }
+        pick = .caption(id); tool = .select
+        commit("Ajouter un sous-titre")
+    }
+    /// Passe au sous-titre suivant, ou en ajoute un à la fin de celui-ci. Renvoie le moment à montrer.
+    func nextCaption(after c: Caption) -> Double? {
+        guard let end = state.lines.first(where: { $0.caption.id == c.id })?.to, end < state.filmLength - VideoEdit.least else { return nil }
+        // Un dixième plus loin : la fin de l'un n'est pas encore le début de l'autre.
+        let at = state.lines.first { $0.from >= end - 0.001 && $0.from < end + VideoEdit.least }?.from ?? end
+        addCaption(at: at + 0.001)
+        return at + 0.02
+    }
+    func exportCaptions() {
+        commit("Modifier le texte")
+        let text = state.srt
+        guard !text.isEmpty else { fail("Aucun sous-titre n’a de texte."); return }
+        let p = NSSavePanel()
+        p.allowedContentTypes = [UTType(filenameExtension: "srt") ?? .plainText]
+        p.nameFieldStringValue = "\((record?.title ?? "Vidéo").replacingOccurrences(of: "/", with: "-")).srt"
+        guard p.runModal() == .OK, let url = p.url else { return }
+        do { try Data(text.utf8).write(to: url, options: .atomic) } catch { fail("Les sous-titres n’ont pas pu être exportés. \(error.localizedDescription)") }
+    }
+
     /// Pose un élément sur l'image montrée au moment `t` du montage.
     func add(_ a: Annotation, at t: Double) {
         guard t < state.filmLength + 0.001, let (i, now) = state.locate(t) else { return }
@@ -254,13 +285,14 @@ final class VideoModel: ObservableObject {
                 new.append(copy)
             }
         } catch { fail("La vidéo n’a pas pu être ajoutée. \(error.localizedDescription)"); return }
-        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { Clip(media: $0, start: c.start, end: c.end, speed: c.speed, volume: c.volume * other.edit.volume, sounds: c.sounds).fading(c.fadeIn, c.fadeOut) } },
+        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { Clip(media: $0, start: c.start, end: c.end, speed: c.speed, volume: c.volume * other.edit.volume, sounds: c.sounds).fading(c.fadeIn, c.fadeOut, c.blend) } },
              notes: other.edit.notes.compactMap { n in
                  guard let m = ids[n.media] else { return nil }
                  var a = n.annotation
                  a.id = UUID()
                  return Note(media: m, start: n.start, end: n.end, annotation: a)
              }, zooms: other.edit.zooms.compactMap { z in ids[z.media].map { Zoom(media: $0, start: z.start, end: z.end, area: z.area) } },
+                captions: other.edit.captions.compactMap { c in ids[c.media].map { Caption(media: $0, start: c.start, end: c.end, text: c.text) } },
                 tracks: other.edit.tracks, pieces: other.edit.pieces.compactMap { p in
                  guard let m = ids[p.media] else { return nil }
                  var q = p
@@ -283,11 +315,12 @@ final class VideoModel: ObservableObject {
             join([m], clips: [Clip(media: m.id, start: 0, end: m.duration)], notes: [], onto: track, home: home)
         } catch { fail("« \(url.lastPathComponent) » n’a pas pu être ajouté. \(error.localizedDescription)") }
     }
-    private func join(_ media: [Media], clips: [Clip], notes: [Note], zooms: [Zoom] = [], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
+    private func join(_ media: [Media], clips: [Clip], notes: [Note], zooms: [Zoom] = [], captions: [Caption] = [], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
         guard current == home, let i = records.firstIndex(where: { $0.id == home }), let first = clips.first else { return }
         records[i].media += media
         state.notes += notes
         state.zooms += zooms
+        state.captions += captions
         var at = state.filmLength
         if track != nil || media.contains(where: { $0.id == first.media && !$0.hasImage }) {
             let onto = track.flatMap(state.track) ?? newTrack(.mic, "Son")
@@ -516,5 +549,5 @@ final class VideoModel: ObservableObject {
 }
 
 private extension Clip {
-    func fading(_ a: Double?, _ b: Double?) -> Clip { var c = self; c.fadeIn = a; c.fadeOut = b; return c }
+    func fading(_ a: Double?, _ b: Double?, _ d: Double?) -> Clip { var c = self; c.fadeIn = a; c.fadeOut = b; c.blend = d; return c }
 }

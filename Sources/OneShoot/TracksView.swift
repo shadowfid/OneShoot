@@ -19,6 +19,9 @@ struct TrackNames: View {
                 case .track(let t):
                     line(t.name, Self.symbol(t.source), t.id, on: t.on, arm: "Enregistrer sur cette piste").frame(height: l.height).offset(y: l.y)
                         .contextMenu { items(t) }
+                case .caption:
+                    Label("Sous-titres", systemImage: "captions.bubble").font(.system(size: 12, weight: .semibold)).labelStyle(.titleAndIcon)
+                        .padding(.leading, 8).frame(width: Self.width, height: l.height, alignment: .leading).offset(y: l.y)
                 case .note, .zoom: EmptyView()
                 }
             }
@@ -82,6 +85,7 @@ struct AddMenu: View {
     private var others: [VideoRecord] { videos.records.filter { $0.id != record.id } }
     var body: some View {
         Menu {
+            Button("Un sous-titre ici", systemImage: "captions.bubble") { videos.playback?.pause(); videos.addCaption(at: videos.playback?.head.time ?? 0) }
             Section("Nouvelle piste") {
                 Button("Voix (micro)", systemImage: "mic") { videos.addTrack(.mic) }
                 Button("Son du Mac", systemImage: "speaker.wave.2") { videos.addTrack(.system) }
@@ -102,7 +106,7 @@ struct AddMenu: View {
                 }
             }
         } label: { Label("Ajouter", systemImage: "plus") }
-            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help("Une piste, un son ou une autre vidéo")
+            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help("Un sous-titre, une piste, un son, une image ou une autre vidéo")
     }
 }
 

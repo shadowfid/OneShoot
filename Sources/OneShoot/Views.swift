@@ -461,6 +461,11 @@ private struct Properties: View {
                                 Button("Copier la zone") { model.copy() }.buttonStyle(BoxButton(filled: true)).help("Copier la zone (⌘C)")
                                 Button("Recadrer") { model.cropToZone() }.buttonStyle(BoxButton()).help("Ne garder que la zone")
                             }
+                            HStack(spacing: 6) {
+                                Button("Flouter") { model.markZone(.pixelate) }.buttonStyle(BoxButton()).help("Cacher la zone, avec vos réglages de floutage")
+                                Button("Encadrer") { model.markZone(.rectangle) }.buttonStyle(BoxButton()).help("Entourer la zone d’un cadre")
+                            }
+                            Text("Glissez la zone pour la déplacer, ou tirez une poignée.").font(.system(size: 12)).foregroundStyle(Theme.slate)
                         }
                     }
                     if !model.group.isEmpty { several } else if model.selected != nil {

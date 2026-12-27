@@ -164,3 +164,18 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     e.split(at: 5)
     #expect(e.clips[0].fadeIn == 1 && e.clips[0].fadeOut == nil && e.clips[1].fadeIn == nil && e.clips[1].fadeOut == 2)
 }
+
+@Test func captionsKeepTheirPlaceAndText() throws {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10), Clip(media: other, start: 0, end: 5, speed: 2)])
+    let first = e.addCaption(at: 2), second = e.addCaption(at: 10.5), a = try #require(first), b = try #require(second)
+    e.captions[0].text = "Un\n\n deux "; e.captions[1].text = "Trois"
+    #expect(e.captions[0].end == 5 && e.captions[1].media == other && e.captions[1].start == 1 && e.captions[1].end == 5)
+    let again = e.addCaption(at: 3), tight = e.addCaption(at: 1.95)
+    #expect(again == nil && tight == nil && e.caption(at: 3)?.id == a && e.caption(at: 11)?.id == b && e.caption(at: 6) == nil)
+    #expect(e.srt == "1\n00:00:02,000 --> 00:00:05,000\nUn\ndeux\n\n2\n00:00:10,500 --> 00:00:12,500\nTrois\n")
+    // Un montage d'avant se relit, sans sous-titre ni transition.
+    let old = try JSONDecoder().decode(VideoEdit.self, from: Data(#"{"clips":[]}"#.utf8))
+    #expect(old.captions.isEmpty && old.captionLook == CaptionLook())
+    let back = try JSONDecoder().decode(VideoEdit.self, from: JSONEncoder().encode(e))
+    #expect(back == e)
+}

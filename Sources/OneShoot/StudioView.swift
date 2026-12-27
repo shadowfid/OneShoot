@@ -117,7 +117,7 @@ private struct Inspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if case .track(let id) = videos.pick { track(id) } else { tips }
+                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if let c = videos.pickedCaption { caption(c).id(c.id) } else if case .track(let id) = videos.pick { track(id) } else { tips }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -130,7 +130,7 @@ private struct Inspector: View {
     @ViewBuilder private var tips: some View {
         title("Montage")
         ForEach(["Couper : placez le trait rouge, puis « Couper ici ».", "Raccourcir : tirez le bord d’un passage dans la frise.", "Changer l’ordre : glissez un passage.",
-                 "Annoter : choisissez un outil à gauche, puis dessinez sur l’image.", "Ajouter une voix ou une musique : « Ajouter », puis une nouvelle piste.", "Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer ».", "Vos fichiers d’origine ne changent jamais."], id: \.self) {
+                 "Annoter : choisissez un outil à gauche, puis dessinez sur l’image.", "Ajouter une voix, une musique ou un sous-titre : « Ajouter ».", "Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer ».", "Vos fichiers d’origine ne changent jamais."], id: \.self) {
             Text($0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -151,7 +151,38 @@ private struct Inspector: View {
             Button(c.volume == 0 ? "Remettre le son" : "Couper le son") { var n = c; n.volume = c.volume == 0 ? 1 : 0; videos.update(n); videos.commit("Changer le son") }.buttonStyle(BoxButton())
             if c.volume > 0, !(playback.waves[c.media] ?? []).isEmpty { Button("Détacher le son") { videos.detachSound(c.id) }.buttonStyle(BoxButton()).help("Le met sur une piste à lui, pour le couper ou le déplacer à part") }
         }
+        if videos.state.clips.first?.id != c.id {
+            VStack(alignment: .leading, spacing: 6) {
+                label("Transition avec le passage d’avant")
+                Picker("Transition", selection: Binding(get: { c.blend ?? 0 }, set: { var n = c; n.blend = $0 == 0 ? nil : $0; videos.update(n); videos.commit("Transition") })) {
+                    Text("Aucune").tag(0.0); Text("Fondu de 0,5 s").tag(0.5); Text("Fondu de 1 s").tag(1.0); Text("Fondu de 2 s").tag(2.0)
+                }
+                .labelsHidden()
+            }
+        }
         fades(c.fadeIn, c.fadeOut) { var n = c; n.fadeIn = $0; n.fadeOut = $1; videos.update(n); videos.commit("Fondu") }
+    }
+
+    @ViewBuilder private func caption(_ c: Caption) -> some View {
+        title("Sous-titre")
+        TextField("Écrivez ce qui est dit", text: Binding(get: { c.text }, set: { var n = c; n.text = $0; videos.update(n) }), axis: .vertical)
+            .textFieldStyle(.roundedBorder).lineLimit(2...5).focused($writing).onSubmit { videos.commit("Modifier le texte") }
+            .onChange(of: writing) { _, on in if !on { videos.commit("Modifier le texte") } }
+            .onAppear { if c.text.isEmpty { writing = true } }
+        Button("Suivant") { playback.pause(); if let t = videos.nextCaption(after: c) { playback.seek(t) } }.buttonStyle(BoxButton(filled: true)).help("Passe au sous-titre suivant, ou en ajoute un juste après")
+        label("Visible \(clock(c.end - c.start, tenths: true)). Tirez sa barre dans la frise pour changer le moment.").fixedSize(horizontal: false, vertical: true)
+        Divider()
+        VStack(alignment: .leading, spacing: 6) {
+            label("Pour tous les sous-titres")
+            Picker("Taille", selection: Binding(get: { videos.state.captionLook.size }, set: { videos.state.captionLook.size = $0; videos.commit("Taille des sous-titres") })) {
+                Text("Petit").tag(CaptionLook.Size.small); Text("Moyen").tag(CaptionLook.Size.medium); Text("Grand").tag(CaptionLook.Size.large)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            Picker("Place", selection: Binding(get: { videos.state.captionLook.top }, set: { videos.state.captionLook.top = $0; videos.commit("Place des sous-titres") })) { Text("En bas").tag(false); Text("En haut").tag(true) }
+                .pickerStyle(.segmented).labelsHidden()
+        }
+        Button("Exporter le texte (SRT)…") { videos.exportCaptions() }.buttonStyle(BoxButton()).help("Fichier de sous-titres à part, pour YouTube ou un lecteur vidéo")
+        Button("Supprimer") { videos.removePicked() }.buttonStyle(BoxButton())
     }
 
     private func volume(_ v: Double, _ set: @escaping (Double) -> Void) -> some View {
