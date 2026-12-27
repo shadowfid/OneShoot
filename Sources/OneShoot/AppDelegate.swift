@@ -514,6 +514,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Dernier maillon de la chaîne : ⌘C copie l'image quand aucun texte n'est en cours de saisie.
     @objc func copy(_ sender: Any?) { model.copy() }
+    /// De même, ⌘V colle une image dans la capture ouverte.
+    @objc func paste(_ sender: Any?) { model.paste() }
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [.credits: Self.credits])
@@ -554,6 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
         case #selector(copy(_:)), #selector(exportCurrent): return model.tab != .videos && (model.current != nil || !model.targets.isEmpty)
+        case #selector(paste(_:)): return model.canPaste
         case #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil && model.tab != .videos
         case #selector(readCurrentCodes): return model.tab == .editor && model.current != nil && !model.reading
         case #selector(pickAColor): return model.tab == .editor && model.current != nil && model.tool != .crop

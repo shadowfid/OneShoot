@@ -59,6 +59,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌃⇧6 | Capturer une page longue en la faisant défiler |
 | ⌃⇧7 | Commencer ou terminer une vidéo |
 | ⌘C / ⌘E | Copier / exporter la capture ouverte |
+| ⌘V | Coller l'image copiée dans la capture ouverte (clic droit : la coller sous le pointeur) |
 | ⌘Z / ⇧⌘Z | Annuler / rétablir |
 | ⌘1 à ⌘9 | Choisir un outil, dans l'ordre de la barre |
 | ⌥⌘T | Choisir l'outil Tampon |

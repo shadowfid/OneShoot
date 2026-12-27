@@ -1105,6 +1105,62 @@ struct GestureTests {
         #expect(!e.canvas.drop(b, at: .zero) && m.state.pictures.count == 1)
     }
 
+    @Test func aCopiedCapturePastesIntoAnother() throws {
+        let e = try Editor(), m = e.model
+        m.add(image: blank(80, 40), scale: 2, title: "Première")
+        let first = try #require(m.current)
+        m.add(image: blank(800, 400), scale: 2, title: "Seconde")
+        let second = try #require(m.current)
+        // Ouvrir la première, la copier, ouvrir la seconde, coller.
+        m.open(first); m.copy()
+        m.open(second)
+        #expect(m.canPaste)
+        e.step { m.paste() }
+        #expect(m.current == second && m.state.pictures.map(\.frame) == [CGRect(x: 180, y: 90, width: 40, height: 20)])
+        #expect(m.selection == m.state.pictures[0].id && m.store.load().first { $0.id == second }?.state == m.state)
+        e.step { m.paste() }
+        #expect(m.state.pictures.last?.frame.origin == CGPoint(x: 204, y: 114))
+        m.undo.undo()
+        #expect(m.state.pictures.count == 1)
+        // Du texte copié ne se colle pas comme image, et rien ne se colle depuis la bibliothèque.
+        m.copyText("bonjour")
+        #expect(!m.canPaste)
+        m.copy(first); m.tab = .library
+        #expect(!m.canPaste)
+        // La commande du menu est bien servie en bout de chaîne.
+        #expect(AppDelegate.instancesRespond(to: #selector(NSText.paste(_:))))
+    }
+
+    @Test func rightClickCopiesAndPastes() throws {
+        let e = try Editor(), m = e.model
+        let home = try #require(m.current)
+        func menu(_ p: CGPoint) throws -> NSMenu {
+            let at = e.canvas.convert(CGPoint(x: p.x - e.canvas.visible.minX, y: p.y - e.canvas.visible.minY), to: nil)
+            let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: e.driver.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            return try #require(e.canvas.menu(for: click))
+        }
+        func press(_ m: NSMenu, _ title: String) throws {
+            let i = try #require(m.items.first { $0.title == title })
+            #expect(i.isEnabled)
+            e.step { _ = NSApplication.shared.sendAction(i.action!, to: i.target, from: i) }
+        }
+        m.add(image: blank(80, 40), scale: 2, title: "Petite")
+        try press(try menu(CGPoint(x: 5, y: 5)), "Copier l’image")
+        m.open(home); e.canvas.refresh()
+        let first = try menu(CGPoint(x: 100, y: 120))
+        #expect(first.items.map(\.title) == ["Copier l’image", "Coller l’image ici"] && first.items.map(\.keyEquivalent) == ["c", "v"])
+        try press(first, "Coller l’image ici")
+        #expect(m.state.pictures.map(\.frame) == [CGRect(x: 80, y: 110, width: 40, height: 20)]) // sous le pointeur
+        // Sur l'élément posé : il devient la sélection, avec ses propres commandes.
+        m.selection = nil
+        let second = try menu(CGPoint(x: 100, y: 120))
+        #expect(m.selection == m.state.pictures[0].id && second.items.contains { $0.title == "Dupliquer" })
+        try press(second, "Supprimer")
+        #expect(m.state.pictures.isEmpty)
+        m.copyText("bonjour")
+        #expect(try menu(CGPoint(x: 100, y: 120)).items[1].isEnabled == false)
+    }
+
     @Test func boardTitlesCanBeChanged() async throws {
         let e = try Editor(), m = e.model
         m.add(image: blank(400, 200), scale: 2, title: "Autre")

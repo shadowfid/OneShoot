@@ -123,7 +123,7 @@ private struct Header: View {
             }
             .frame(maxWidth: .infinity)
             if model.tab != .videos {
-                Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image (⌘C)")
+                Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image (⌘C). Pour la mettre dans une autre capture, ouvrez-la et faites ⌘V.")
                 Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton()).help(keys.hint("Exporter en PNG, JPEG ou PDF", .export))
             }
         }

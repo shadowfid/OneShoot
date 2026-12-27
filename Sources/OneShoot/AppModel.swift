@@ -1260,6 +1260,26 @@ final class AppModel: ObservableObject {
         guard canPlace(id), let (img, rec) = rendered(id) else { return }
         put([(img, rec.scale)], at: nil)
     }
+    private static let onlyImages: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier, UTType.pdf.identifier]]
+    static func holdsImages(_ b: NSPasteboard) -> Bool {
+        b.canReadObject(forClasses: [NSURL.self], options: onlyImages) || b.availableType(from: [.png, .tiff]) != nil
+    }
+    /// Images d'un presse-papiers : des fichiers, ou l'image elle-même.
+    static func images(in b: NSPasteboard) -> [(image: CGImage, scale: CGFloat)] {
+        let urls = b.readObjects(forClasses: [NSURL.self], options: onlyImages) as? [URL] ?? []
+        // Un dessin SVG ou PDF n'a pas de pixels : il est tracé d'abord.
+        if !urls.isEmpty { return urls.prefix(Montage.most + 1).compactMap { u in (try? Data(contentsOf: u)).flatMap(Renderer.open) ?? Stamp.picture(from: u, largest: 2000).flatMap(Renderer.open) } }
+        return (b.data(forType: .png) ?? b.data(forType: .tiff)).flatMap(Renderer.open).map { [$0] } ?? []
+    }
+    var canPaste: Bool { tab == .editor && current != nil && image != nil && Self.holdsImages(pasteboard) }
+    /// Pose l'image copiée, d'ici ou d'une autre app : sous le clic droit, ou au milieu de la capture ouverte avec ⌘V.
+    func paste(at p: CGPoint? = nil) {
+        guard canPaste else { return }
+        let found = Self.images(in: pasteboard)
+        guard !found.isEmpty else { error = "Cette image n’a pas pu être ouverte."; return }
+        put(found, at: p)
+    }
+
     /// Pose des images centrées sur `p`, ou au milieu de la feuille. Plusieurs se décalent pour rester toutes visibles.
     @discardableResult func put(_ images: [(image: CGImage, scale: CGFloat)], at p: CGPoint?) -> Bool {
         guard let home = current, image != nil, !images.isEmpty else { return false }
@@ -1273,6 +1293,8 @@ final class AppModel: ObservableObject {
                 let w = CGFloat(i.image.width) / i.scale, h = CGFloat(i.image.height) / i.scale, k = min(1, s.width * 0.6 / w, s.height * 0.6 / h), d = CGFloat(n) * 24
                 var a = Annotation.picture(try store.addPicture(i.image, scale: i.scale, to: home),
                                            in: CGRect(x: (c.x - w * k / 2).rounded() + d, y: (c.y - h * k / 2).rounded() + d, width: max(1, (w * k).rounded()), height: max(1, (h * k).rounded())))
+                // Collée deux fois au milieu, la seconde ne cache pas la première.
+                if p == nil { while (state.annotations + new).contains(where: { $0.kind == .picture && $0.frame.origin == a.frame.origin }) { a.start.x += 24; a.start.y += 24; a.end.x += 24; a.end.y += 24 } }
                 a.fontSize = Self.titleSize(s.width)
                 new.append(a)
             }

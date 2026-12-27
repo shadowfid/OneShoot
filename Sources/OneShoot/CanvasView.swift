@@ -54,11 +54,10 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     /// Une image glissée survole la feuille.
     private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
-    private static let onlyImages: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier, UTType.pdf.identifier]]
 
     override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation {
         let b = s.draggingPasteboard
-        hovered = model.image != nil && (b.canReadObject(forClasses: [NSURL.self], options: Self.onlyImages) || b.availableType(from: [.png, .tiff]) != nil)
+        hovered = model.image != nil && AppModel.holdsImages(b)
         return hovered ? .copy : []
     }
     override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { hovered ? .copy : [] }
@@ -70,10 +69,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
     /// Pose les images du presse-papiers de glissement, centrées sur `p`.
     func drop(_ b: NSPasteboard, at p: CGPoint) -> Bool {
-        let urls = b.readObjects(forClasses: [NSURL.self], options: Self.onlyImages) as? [URL] ?? []
-        // Un dessin SVG ou PDF n'a pas de pixels : il est tracé d'abord.
-        var found = urls.prefix(Montage.most + 1).compactMap { u in (try? Data(contentsOf: u)).flatMap(Renderer.open) ?? Stamp.picture(from: u, largest: 2000).flatMap(Renderer.open) }
-        if urls.isEmpty, let d = b.data(forType: .png) ?? b.data(forType: .tiff), let i = Renderer.open(d) { found = [i] }
+        let found = AppModel.images(in: b)
         guard !found.isEmpty else { model.error = "Cette image n’a pas pu être ouverte."; return false }
         guard model.put(found, at: p) else { return false }
         window?.makeFirstResponder(self)
@@ -666,6 +662,43 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     /// ⌘A, sauf pendant la saisie d'un texte, où le champ répond avant.
+    // MARK: Clic droit
+
+    override func menu(for e: NSEvent) -> NSMenu? {
+        guard model.image != nil, model.current != nil, model.tool != .crop, !model.picking, !model.cutting else { return nil }
+        endTextEditing()
+        window?.makeFirstResponder(self)
+        let p = point(e)
+        // L'élément sous le pointeur devient la sélection, sauf s'il en fait déjà partie.
+        if let a = hit(p) { if !model.picked.contains(where: { $0.id == a.id }) { model.selection = a.id } } else { model.choose([]) }
+        needsDisplay = true
+        let m = NSMenu(), keys = model.shortcuts
+        m.autoenablesItems = false
+        func add(_ t: String, _ s: Selector, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command, on: Bool = true) {
+            let i = NSMenuItem(title: t, action: s, keyEquivalent: k)
+            i.keyEquivalentModifierMask = mods; i.target = self; i.isEnabled = on; i.representedObject = NSValue(point: p)
+            m.addItem(i)
+        }
+        add("Copier l’image", #selector(copyImage), "c")
+        add("Coller l’image ici", #selector(pasteHere(_:)), "v", on: model.canPaste)
+        if !model.picked.isEmpty {
+            m.addItem(.separator())
+            add("Dupliquer", #selector(duplicatePicked), keys.map[.duplicate]?.menuKey ?? "", keys.map[.duplicate]?.modifiers ?? [], on: model.picked.contains { !$0.isFixed })
+            if model.selected != nil {
+                add("Mettre au premier plan", #selector(raise), on: model.canReorder(front: true))
+                add("Mettre à l’arrière-plan", #selector(lower), on: model.canReorder(front: false))
+            }
+            add("Supprimer", #selector(deletePicked), "\u{8}", [])
+        }
+        return m
+    }
+    @objc private func copyImage() { model.copy() }
+    @objc private func pasteHere(_ i: NSMenuItem) { model.paste(at: (i.representedObject as? NSValue)?.pointValue); refresh() }
+    @objc private func duplicatePicked() { model.duplicateSelection(); refresh() }
+    @objc private func raise() { model.reorder(front: true); refresh() }
+    @objc private func lower() { model.reorder(front: false); refresh() }
+    @objc private func deletePicked() { model.deleteSelection(); refresh() }
+
     override func selectAll(_ sender: Any?) { model.chooseAll() }
 
     private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
