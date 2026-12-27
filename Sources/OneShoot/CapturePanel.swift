@@ -14,6 +14,7 @@ final class CapturePanel: NSObject, NSWindowDelegate, ObservableObject {
     private var icon = CGRect.zero, screen = CGRect.zero
     private var outside: Any?
     private var closed: () -> Void = {}
+    private var changed: (Bool) -> Void = { _ in }
     private let defaults: UserDefaults
     /// Remplacé dans les essais, pour ne rien afficher.
     var reveal: (NSPanel, _ key: Bool) -> Void = { p, key in if key { p.makeKeyAndOrderFront(nil) } else { p.orderFrontRegardless() } }
@@ -41,6 +42,16 @@ final class CapturePanel: NSObject, NSWindowDelegate, ObservableObject {
         return CGRect(x: max(s.minX, min(s.maxX - f.width, f.minX)), y: min(s.maxY - f.height, max(s.minY, f.minY)), width: f.width, height: f.height)
     }
 
+    /// Depuis la fenêtre de OneShoot : ouvert, il se ferme ; sinon il s'ouvre en widget, à sa dernière place ou en haut de la fenêtre.
+    func launch(model: AppModel, over window: CGRect, under icon: CGRect, on screen: CGRect, actions: CapturePanelView.Actions) {
+        if panel == nil, !free {
+            let f = Self.inside(CGRect(x: window.minX + 14, y: window.maxY - 90 - Self.size.height, width: Self.size.width, height: Self.size.height), screens: NSScreen.screens.map(\.visibleFrame))
+            defaults.set(NSStringFromPoint(f.origin), forKey: Self.key)
+            free = true
+        }
+        toggle(model: model, under: icon, on: screen, actions: actions)
+    }
+
     func toggle(model: AppModel, under icon: CGRect, on screen: CGRect, actions: CapturePanelView.Actions) {
         if panel != nil { close(); return }
         self.icon = icon; self.screen = screen
@@ -59,6 +70,8 @@ final class CapturePanel: NSObject, NSWindowDelegate, ObservableObject {
         // Tant qu'un raccourci s'enregistre, aucun raccourci de capture ne marche : fermer le panneau y met fin.
         closed = { model.shortcuts.stopRecording() }
         closed()
+        changed = { model.widgetOpen = $0 }
+        changed(true)
     }
     private var startFrame: CGRect {
         guard free, let t = defaults.string(forKey: Self.key) else { return Self.place(under: icon, on: screen) }
@@ -107,6 +120,7 @@ final class CapturePanel: NSObject, NSWindowDelegate, ObservableObject {
         outside = nil
         p.orderOut(nil)
         closed()
+        changed(false)
     }
 
     func windowDidResignKey(_ n: Notification) { if free { closed() } else { close() } }

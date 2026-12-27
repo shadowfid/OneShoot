@@ -173,6 +173,8 @@ final class AppModel: ObservableObject {
     /// Tampons importés.
     @Published private(set) var stampFiles: [StampFile] = []
     @Published private(set) var importing = false
+    /// Le widget de capture est à l'écran.
+    @Published var widgetOpen = false
     /// Style copié, avec la sorte d'élément d'où il vient ; il reste d'une capture à l'autre.
     @Published private(set) var copiedStyle: (Style, AnnotationKind)?
     /// Taille du dernier tampon réglé à la main : le suivant la reprend.

@@ -1292,6 +1292,31 @@ struct GestureTests {
         #expect(again.panel == nil && !CapturePanel(defaults: d).free)
     }
 
+    @Test func theWindowOpensTheWidget() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        let screen = try #require(NSScreen.main).visibleFrame, icon = CGRect(x: screen.midX, y: screen.maxY, width: 30, height: 24)
+        let window = CGRect(x: screen.minX + 60, y: screen.minY + 10, width: 990, height: 700), w = CapturePanel(defaults: d)
+        w.reveal = { _, _ in }
+        func press() { w.launch(model: m, over: window, under: icon, on: screen, actions: .init(capture: { _ in }, open: {}, quit: {})) }
+        #expect(!m.widgetOpen)
+        press()
+        // Il reste ouvert quand on revient à la fenêtre ; le même bouton le ferme.
+        w.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        let f = try #require(w.panel).frame
+        #expect(m.widgetOpen && w.free && screen.contains(f))
+        let spot = CGPoint(x: screen.minX + 25, y: screen.minY + 35)
+        w.panel?.setFrameOrigin(spot); w.dropped()
+        w.suspend()
+        #expect(m.widgetOpen) // seulement effacé le temps d'une capture
+        w.resume(); press()
+        #expect(!m.widgetOpen && w.panel == nil)
+        press()
+        #expect(m.widgetOpen && w.panel?.frame.origin == spot)
+        w.close()
+        #expect(!m.widgetOpen)
+    }
+
     @Test func theWidgetNeverLeavesTheScreens() {
         let one = CGRect(x: 0, y: 0, width: 1440, height: 875), two = CGRect(x: 1440, y: 0, width: 1920, height: 1055), s = CapturePanel.size
         func put(_ x: CGFloat, _ y: CGFloat, _ list: [CGRect]) -> CGPoint { CapturePanel.inside(CGRect(origin: CGPoint(x: x, y: y), size: s), screens: list).origin }

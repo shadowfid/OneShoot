@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = "OneShoot"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: RootView(model: model) { [weak self] in self?.capture($0, fromWindow: true) })
+        window.contentViewController = NSHostingController(rootView: RootView(model: model, widget: { [weak self] in self?.toggleWidget() }) { [weak self] in self?.capture($0, fromWindow: true) })
         window.setContentSize(NSSize(width: 1240, height: 820))
         window.center()
         window.setFrameAutosaveName("Principale")
@@ -81,9 +81,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let scroll { scroll.finish(); return }
         guard !capturing else { return }
         let screen = (w.screen ?? NSScreen.main)?.frame ?? .zero
-        panel.toggle(model: model, under: w.convertToScreen(b.convert(b.bounds, to: nil)), on: screen, actions: .init(
-            capture: { [weak self] in self?.capture($0.mode, fromWindow: true, with: $0) },
-            open: { [weak self] in self?.showWindow() }, quit: { NSApp.terminate(nil) }))
+        panel.toggle(model: model, under: w.convertToScreen(b.convert(b.bounds, to: nil)), on: screen, actions: panelActions)
+    }
+    private var panelActions: CapturePanelView.Actions {
+        .init(capture: { [weak self] in self?.capture($0.mode, fromWindow: true, with: $0) }, open: { [weak self] in self?.showWindow() }, quit: { NSApp.terminate(nil) })
+    }
+
+    /// Bouton « Widget » de la fenêtre, et menus.
+    @objc private func toggleWidget() {
+        guard !capturing, scroll == nil else { return }
+        let screen = (window.screen ?? NSScreen.main)?.frame ?? .zero
+        // Sa place sous l'icône, pour le bouton qui l'y ramène.
+        let icon = statusItem.button.flatMap { b in b.window.map { ($0.convertToScreen(b.convert(b.bounds, to: nil)), $0.screen?.frame ?? screen) } }
+        panel.launch(model: model, over: window.isVisible ? window.frame : screen, under: icon?.0 ?? CGRect(x: screen.midX, y: screen.maxY - 24, width: 24, height: 24), on: icon?.1 ?? screen, actions: panelActions)
     }
 
     private func fillStatusMenu() {
@@ -100,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let k = model.shortcuts
         func title(_ c: Command) -> String { k.label(c).map { "\(c.label)  (\($0))" } ?? c.label }
         return [item(title(.captureRegion), #selector(captureInteractive)), item(title(.captureScreen), #selector(captureFullScreen)),
-                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item("Minuteur", #selector(toggleTimer)), item("Inclure OneShoot", #selector(toggleSelf))]
+                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item("Widget de capture", #selector(toggleWidget)), item("Minuteur", #selector(toggleTimer)), item("Inclure OneShoot", #selector(toggleSelf))]
     }
 
     // MARK: Raccourcis
@@ -408,6 +418,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             i.title = "Minuteur (\(model.timer.seconds) s)"
             i.state = model.timer.on ? .on : .off
             return true
+        case #selector(toggleWidget):
+            i.state = model.widgetOpen ? .on : .off
+            return !capturing
         case #selector(toggleSelf):
             i.state = model.includeSelf ? .on : .off
             return true

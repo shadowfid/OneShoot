@@ -3,11 +3,13 @@ import SwiftUI
 
 struct RootView: View {
     @ObservedObject var model: AppModel
+    /// Ouvre ou ferme le widget de capture.
+    var widget: () -> Void = {}
     let capture: (CaptureMode) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(model: model, keys: model.shortcuts, capture: capture)
+            Header(model: model, keys: model.shortcuts, widget: widget, capture: capture)
             Divider()
             if model.tab == .library || model.current == nil {
                 LibraryView(model: model, capture: capture)
@@ -61,6 +63,7 @@ struct RootView: View {
 private struct Header: View {
     @ObservedObject var model: AppModel
     @ObservedObject var keys: Shortcuts
+    let widget: () -> Void
     let capture: (CaptureMode) -> Void
     @ViewState private var showOptions = false
 
@@ -71,6 +74,9 @@ private struct Header: View {
                     Label(model.timer.on ? "Capturer · \(model.timer.seconds) s" : "Capturer", systemImage: model.timer.on ? "timer" : "viewfinder")
                 }
                     .buttonStyle(BoxButton(filled: true)).help(keys.hint("Zone ou fenêtre", .captureRegion))
+                Button(action: widget) { Label("Widget", systemImage: model.widgetOpen ? "xmark.square" : "widget.small") }
+                    .buttonStyle(BoxButton()).help(model.widgetOpen ? "Fermer le widget de capture" : "Ouvrir le widget de capture, à placer où vous voulez dans l’écran")
+                    .accessibilityLabel(model.widgetOpen ? "Fermer le widget de capture" : "Ouvrir le widget de capture")
                 Button { capture(.fullScreen) } label: { Label("Plein écran", systemImage: "display") }
                     .buttonStyle(BoxButton()).help(keys.hint("Écran entier", .captureScreen))
                 Button { showOptions.toggle() } label: { Label("Options", systemImage: "slider.horizontal.3") }
@@ -85,11 +91,17 @@ private struct Header: View {
                 }
                 .disabled(model.captures.isEmpty)
             }
-            Spacer(minLength: 0)
-            if let logo = Theme.logo {
-                Image(nsImage: logo).resizable().scaledToFit().frame(height: 32).accessibilityLabel("Olorun Technologies")
+            .fixedSize() // un libellé ne passe jamais sur deux lignes
+            // Le logo prend la place qui reste ; dans une fenêtre étroite, il rétrécit puis s'efface.
+            ViewThatFits(in: .horizontal) {
+                if let logo = Theme.logo {
+                    ForEach([32.0, 22.0], id: \.self) { h in
+                        Image(nsImage: logo).resizable().frame(width: h * logo.size.width / logo.size.height, height: h).accessibilityLabel("Olorun Technologies")
+                    }
+                }
+                Color.clear.frame(width: 0, height: 1)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity)
             Group {
                 Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image (⌘C)")
                 Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton()).help(keys.hint("Exporter en PNG, JPEG ou PDF", .export))

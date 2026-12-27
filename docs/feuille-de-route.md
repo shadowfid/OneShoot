@@ -50,6 +50,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.21** Widget de capture à déplacer dans l'écran. Il reste ouvert et garde sa place.
 
+**0.22** Bouton « Widget » dans la fenêtre de OneShoot, à côté de « Capturer ».
+
 ## Plus tard, dans une version avancée
 
 - Capture vidéo de l'écran : zone, fenêtre ou écran entier, avec le son
