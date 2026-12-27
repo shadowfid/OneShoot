@@ -121,8 +121,8 @@ final class Updater: ObservableObject {
     static let page = "https://github.com/shadowfid/OneShoot/releases/latest"
     private static let latest = URL(string: "https://api.github.com/repos/shadowfid/OneShoot/releases/latest")!
     nonisolated private static let files = "https://github.com/shadowfid/OneShoot/releases/download/"
-    /// Équipe Apple de OneShoot, lue aussi par scripts/sign.sh. Vide tant que les versions portent l'ancienne signature.
-    nonisolated static let team = ""
+    /// Équipe Apple de OneShoot, lue aussi par scripts/sign.sh.
+    nonisolated static let team = "24D3JKRPRW"
     /// Signature des versions publiées : le certificat « Developer ID » de l'équipe, sinon l'ancien certificat.
     nonisolated static func rule(team: String) -> String {
         let who = "identifier \"local.oneshoot.app\" and "
