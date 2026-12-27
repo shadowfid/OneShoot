@@ -153,10 +153,11 @@ struct CapturePanelView: View {
         var capture: (Recipe) -> Void
         var open: () -> Void
         var quit: () -> Void
+        var record: () -> Void = {}
 
         /// Chaque action referme d'abord le panneau.
         func closing(_ close: @escaping () -> Void) -> Actions {
-            Actions(capture: { close(); capture($0) }, open: { close(); open() }, quit: { close(); quit() })
+            Actions(capture: { close(); capture($0) }, open: { close(); open() }, quit: { close(); quit() }, record: { close(); record() })
         }
     }
     @ObservedObject var model: AppModel
@@ -234,6 +235,7 @@ struct CapturePanelView: View {
                     .disabled(model.presets.count >= Preset.most).help("Enregistre les choix du haut sous un nom")
                 Spacer()
                 Button(action: actions.open) { Label("Ouvrir OneShoot", systemImage: "macwindow") }.buttonStyle(BoxButton())
+                Button(action: actions.record) { Image(systemName: "record.circle").foregroundStyle(Theme.deepRed) }.buttonStyle(BoxButton()).help(keys.hint("Enregistrer une vidéo", .record)).accessibilityLabel("Enregistrer une vidéo")
                 Button(action: actions.quit) { Image(systemName: "power") }.buttonStyle(BoxButton()).help("Quitter OneShoot").accessibilityLabel("Quitter OneShoot")
             }
             .padding(.horizontal, 18).frame(height: 52)

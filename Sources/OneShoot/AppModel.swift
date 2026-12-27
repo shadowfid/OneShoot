@@ -139,7 +139,7 @@ extension Style {
 
 @MainActor
 final class AppModel: ObservableObject {
-    enum Tab { case library, editor }
+    enum Tab { case library, editor, videos }
 
     let store: CaptureStore
     let undo = UndoManager()
@@ -237,6 +237,7 @@ final class AppModel: ObservableObject {
     /// Mire affichée pendant le choix d'une zone.
     @Published var reticle: Reticle { didSet { reticle.save(defaults) } }
     let shortcuts: Shortcuts
+    let videos: VideoModel
     /// Outil survolé dans la barre : son infobulle s'affiche.
     @Published var hinted: Tool?
     private let defaults: UserDefaults
@@ -265,6 +266,7 @@ final class AppModel: ObservableObject {
         bin = { try store.trash($0) }
         keepDays = defaults.integer(forKey: "garderJours")
         shortcuts = Shortcuts(defaults: defaults)
+        videos = VideoModel(store: VideoStore(root: store.root.appendingPathComponent("videos", isDirectory: true)), defaults: defaults)
         timer = CaptureTimer.saved(defaults)
         reticle = Reticle.saved(defaults)
         showPointer = defaults.bool(forKey: "pointeur")
@@ -282,6 +284,7 @@ final class AppModel: ObservableObject {
         logos = store.logos()
         stampFiles = store.stamps()
         undo.levelsOfUndo = 200
+        videos.fail = { [weak self] in self?.error = $0 }
         readTexts()
     }
 
@@ -609,7 +612,8 @@ final class AppModel: ObservableObject {
     func perform(_ c: Command) -> Bool {
         let editing = tab == .editor && current != nil
         switch c {
-        case .captureRegion, .captureScreen, .captureAgain, .captureScroll, .preset: return false
+        case .captureRegion, .captureScreen, .captureAgain, .captureScroll, .record, .preset: return false
+        case _ where tab == .videos: return false
         case .export: guard current != nil || !targets.isEmpty else { return false }; export()
         case .copyText: guard current != nil else { return false }; copyText()
         case .pin: guard current != nil else { return false }; pin()

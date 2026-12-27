@@ -56,9 +56,10 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.24** Bibliothèque : copier et exporter plusieurs images d'un coup, en PNG, JPEG ou PDF. Favoris et dossiers pour tout le choix.
 
+**0.25** Enregistrement vidéo d'une zone, d'une fenêtre ou de l'écran, avec le son du Mac et le micro, pause et reprise. Export en MP4 ou en GIF.
+
 ## Plus tard, dans une version avancée
 
-- Capture vidéo de l'écran : zone, fenêtre ou écran entier, avec le son
 - Studio de montage pour ces vidéos : couper, assembler, annoter, exporter
 
 ## Windows

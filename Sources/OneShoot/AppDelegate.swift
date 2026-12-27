@@ -10,6 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusItem: NSStatusItem!
     private var capturing = false
     private var scroll: ScrollCapture?
+    private var recorder: Recorder?
+    /// Vidéo en cours d'écriture, et ses fenêtres.
+    private var film: (id: UUID, file: String, date: Date)?
+    private var filmPanels: [NSPanel] = []
+    private var filmClock: Timer?
+    private var stopping: Task<Void, Never>?
     private let vignette = Vignette()
     private let panel = CapturePanel()
     private var statusMenu = NSMenu()
@@ -32,13 +38,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         buildWindow()
         buildStatusItem()
         listenToShortcuts()
+        Task { await model.videos.recover() }
         if !LoginItem.openedAtLogin { window.makeKeyAndOrderFront(nil) } // sans forcer le premier plan : `open -g` reste discret
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return true }
     func applicationWillTerminate(_ n: Notification) { model?.endTextEditing() }
-    func windowWillReturnUndoManager(_ w: NSWindow) -> UndoManager? { model.undo }
+    /// Quitter pendant qu'on filme termine d'abord la vidéo.
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        guard recorder != nil || stopping != nil else { return .terminateNow }
+        Task { await stopFilming(); NSApp.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+    func windowWillReturnUndoManager(_ w: NSWindow) -> UndoManager? { model.tab == .videos ? model.videos.undo : model.undo }
 
     private func buildWindow() {
         window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1240, height: 820),
@@ -46,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = "OneShoot"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: RootView(model: model, widget: { [weak self] in self?.toggleWidget() }) { [weak self] in self?.capture($0, fromWindow: true) })
+        window.contentViewController = NSHostingController(rootView: RootView(model: model, widget: { [weak self] in self?.toggleWidget() }, record: { [weak self] in self?.film($0, fromWindow: true) }) { [weak self] in self?.capture($0, fromWindow: true) })
         window.setContentSize(NSSize(width: 1240, height: 820))
         window.center()
         window.setFrameAutosaveName("Principale")
@@ -79,12 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         if let scroll { scroll.finish(); return }
+        if recorder != nil { Task { await stopFilming() }; return }
         guard !capturing else { return }
         let screen = (w.screen ?? NSScreen.main)?.frame ?? .zero
         panel.toggle(model: model, under: w.convertToScreen(b.convert(b.bounds, to: nil)), on: screen, actions: panelActions)
     }
     private var panelActions: CapturePanelView.Actions {
-        .init(capture: { [weak self] in self?.capture($0.mode, fromWindow: true, with: $0) }, open: { [weak self] in self?.showWindow() }, quit: { NSApp.terminate(nil) })
+        .init(capture: { [weak self] in self?.capture($0.mode, fromWindow: true, with: $0) }, open: { [weak self] in self?.showWindow() }, quit: { NSApp.terminate(nil) }, record: { [weak self] in self?.film(.interactive, fromWindow: true) })
     }
 
     /// Bouton « Widget » de la fenêtre, et menus.
@@ -110,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let k = model.shortcuts
         func title(_ c: Command) -> String { k.label(c).map { "\(c.label)  (\($0))" } ?? c.label }
         return [item(title(.captureRegion), #selector(captureInteractive)), item(title(.captureScreen), #selector(captureFullScreen)),
-                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item("Widget de capture", #selector(toggleWidget)), item("Minuteur", #selector(toggleTimer)), item("Inclure OneShoot", #selector(toggleSelf))]
+                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item(title(.record), #selector(toggleFilm)), item("Widget de capture", #selector(toggleWidget)), item("Minuteur", #selector(toggleTimer)), item("Inclure OneShoot", #selector(toggleSelf))]
     }
 
     // MARK: Raccourcis
@@ -125,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard let s = wanted[command] else { continue }
                 if !HotKeys.register(id: UInt32(i + 1), keyCode: s.key, modifiers: s.carbonModifiers, handler: { self?.capture(mode) }) { refused.insert(command) }
             }
+            if let s = wanted[.record], !HotKeys.register(id: 1000, keyCode: s.key, modifiers: s.carbonModifiers, handler: { self?.film(.interactive) }) { refused.insert(.record) }
             var next = UInt32(modes.count + 1)
             for p in self?.model.presets ?? [] {
                 guard let s = wanted[.preset(p.id)] else { continue }
@@ -195,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else {
                     let windows = ScreenCapture.windows(includingSelf: shown)
                     NSApp.activate(ignoringOtherApps: true) // sinon le curseur en croix ne s'affiche pas
-                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, scrolling: mode == .scrolling) { self.model.reticle = $0 }
+                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, hint: mode == .scrolling ? "Glissez autour de la partie qui défile, ou cliquez sur une fenêtre   ·   Échap : annuler" : nil) { self.model.reticle = $0 }
                 }
                 let mine = previous?.processIdentifier == getpid()
                 guard var choice else {
@@ -229,6 +244,119 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.error = "La capture a échoué. \(error.localizedDescription)"
             }
         }
+    }
+
+    // MARK: Vidéo
+
+    @objc private func toggleFilm() { film(.interactive) }
+
+    /// Commence à filmer, ou termine la vidéo en cours.
+    private func film(_ mode: CaptureMode, fromWindow: Bool = false) {
+        if recorder != nil { Task { await stopFilming() }; return }
+        guard !capturing, scroll == nil, stopping == nil else { return }
+        capturing = true
+        vignette.close()
+        panel.suspend()
+        model.endTextEditing()
+        let previous = NSWorkspace.shared.frontmostApplication, shown = model.includeSelf, options = model.videos.options
+        let mine = previous?.processIdentifier == getpid()
+        Task {
+            defer { capturing = false; panel.resume() }
+            do {
+                try ScreenCapture.ensureAllowed()
+                if options.mic { try await Recorder.allowMicrophone() }
+                if shown, fromWindow { try await Task.sleep(for: .milliseconds(300)) }
+                let shots = try await ScreenCapture.grabScreens(includingSelf: shown)
+                var choice: Selection?
+                if mode == .fullScreen {
+                    let p = NSEvent.mouseLocation
+                    choice = (shots.first { $0.screen.frame.contains(p) } ?? shots.first).map(Selection.screen)
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                    choice = await SelectionOverlay().run(shots: shots, windows: ScreenCapture.windows(includingSelf: shown), reticle: model.reticle,
+                                                          hint: "Glisser : zone à filmer   ·   Cliquer : fenêtre   ·   Espace : tout l’écran   ·   Échap : annuler") { self.model.reticle = $0 }
+                }
+                guard let choice else { if !mine { previous?.activate() }; return }
+                if !shown { NSApp.hide(nil) }
+                if !mine { previous?.activate() }
+                if options.countdown {
+                    guard await Countdown().run(seconds: 3, around: choice.area, on: choice.shot.screen) else {
+                        if mine { showWindow() } else { NSApp.unhideWithoutActivation() }
+                        return
+                    }
+                }
+                try await startFilming(choice, options, shown: shown)
+            } catch CaptureError.notAllowed {
+                showWindow()
+                model.needsPermission = true
+            } catch CaptureError.replaced {
+                showWindow()
+                model.needsRelaunch = true
+            } catch {
+                showWindow()
+                model.error = "L’enregistrement n’a pas pu commencer. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func startFilming(_ choice: Selection, _ options: RecordOptions, shown: Bool) async throws {
+        // La barre est affichée avant le départ : le filtre de l'enregistrement peut ainsi l'exclure.
+        let area = choice.shot.screen.visibleFrame, size = RecordBar.size
+        let place = choice.area.map { Countdown.place(beside: $0, in: area, size: size) } ?? CGPoint(x: area.midX - size.width / 2, y: area.maxY - size.height - 12)
+        let bar = Countdown.panel(CGRect(origin: place, size: size))
+        let view = RecordBar(pause: { [weak self] in self?.recorder?.togglePause(); self?.tick() }, stop: { [weak self] in Task { await self?.stopFilming() } })
+        bar.contentView = view
+        filmPanels = [bar]
+        if case .region(_, _) = choice, let r = choice.area { filmPanels.insert(Countdown.outline(r), at: 0) } // une fenêtre peut bouger, pas un cadre
+        filmPanels.forEach { $0.orderFrontRegardless() }
+        try await Task.sleep(for: .milliseconds(150))
+        let id = UUID(), file = "\(UUID().uuidString).mov"
+        do {
+            let url = try model.videos.store.prepare(id, file: file)
+            film = (id, file, Date())
+            recorder = try await Recorder(choice, options: options, includingSelf: shown, to: url) { [weak self] e in
+                Task { await self?.stopFilming(e) }
+            }
+        } catch {
+            closeFilmPanels()
+            film = nil
+            try? FileManager.default.removeItem(at: model.videos.store.folder(id)) // vide : rien n'a été filmé
+            throw error
+        }
+        model.videos.recording = true
+        statusItem.button?.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "Terminer la vidéo")
+        statusItem.button?.toolTip = "Clic : terminer la vidéo"
+        filmClock = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+    }
+    private func tick() {
+        guard let recorder else { return }
+        (filmPanels.last?.contentView as? RecordBar)?.show(recorder.elapsed, paused: recorder.paused)
+    }
+    private func closeFilmPanels() { filmPanels.forEach { $0.orderOut(nil) }; filmPanels = [] }
+
+    /// `problem` : l'enregistrement s'est arrêté seul, ce qui est déjà filmé est gardé.
+    private func stopFilming(_ problem: Error? = nil) async {
+        if let stopping { await stopping.value; return }
+        guard let r = recorder, let f = film else { return }
+        let work = Task {
+            recorder = nil; film = nil
+            filmClock?.invalidate(); filmClock = nil
+            closeFilmPanels()
+            statusItem.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShoot")
+            statusItem.button?.toolTip = "Clic : panneau de capture. Clic droit : menu."
+            do {
+                _ = try await r.finish()
+                await model.videos.add(f.id, file: f.file, scale: r.size.scale, date: f.date)
+                model.tab = .videos
+                if model.videos.records.contains(where: { $0.id == f.id }) { model.videos.open(f.id) }
+                if let problem { model.error = "L’enregistrement s’est arrêté. Ce qui était filmé est gardé. \(problem.localizedDescription)" }
+            } catch { model.error = "La vidéo n’a pas pu être terminée. \(error.localizedDescription)" }
+            model.videos.recording = false
+            showWindow()
+        }
+        stopping = work
+        await work.value
+        stopping = nil
     }
 
     /// Ouvre l'éditeur, ou montre la vignette et rend la main à l'app de départ (`back`, si ce n'était pas OneShoot).
@@ -401,8 +529,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
-        case #selector(copy(_:)), #selector(exportCurrent): return model.current != nil || !model.targets.isEmpty
-        case #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil
+        case #selector(copy(_:)), #selector(exportCurrent): return model.tab != .videos && (model.current != nil || !model.targets.isEmpty)
+        case #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil && model.tab != .videos
         case #selector(readCurrentCodes): return model.tab == .editor && model.current != nil && !model.reading
         case #selector(pickAColor): return model.tab == .editor && model.current != nil && model.tool != .crop
         case #selector(toggleBold), #selector(toggleItalic), #selector(toggleUnderline): return model.tab == .editor && model.styledKind?.isWritten == true
@@ -414,6 +542,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(pickTool(_:)):
             i.state = model.tab == .editor && model.tool == Tool.allCases[i.tag] ? .on : .off
             return model.current != nil && model.tab == .editor
+        case #selector(toggleFilm):
+            i.title = recorder != nil ? "Terminer la vidéo" : model.shortcuts.label(.record).map { "\(Command.record.label)  (\($0))" } ?? Command.record.label
+            return !capturing
         case #selector(captureSameRegion): return LastRegion.load() != nil
         case #selector(toggleTimer):
             i.title = "Minuteur (\(model.timer.seconds) s)"

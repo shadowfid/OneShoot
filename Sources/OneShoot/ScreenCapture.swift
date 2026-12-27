@@ -142,6 +142,21 @@ enum ScreenCapture {
         }
     }
 
+    /// Ce qu'il faut filmer : le filtre, la partie de l'écran en points, et la taille.
+    static func film(_ choice: Selection, includingSelf: Bool) async throws -> (filter: SCContentFilter, rect: CGRect?, size: CGSize, scale: CGFloat) {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Une fenêtre se filme seule : on peut la déplacer ou la recouvrir pendant ce temps.
+        if case .window(_, let w) = choice, let found = content.windows.first(where: { $0.windowID == w.id }) {
+            let f = SCContentFilter(desktopIndependentWindow: found)
+            return (f, nil, f.contentRect.size, CGFloat(f.pointPixelScale))
+        }
+        guard let display = content.displays.first(where: { $0.displayID == choice.shot.display }) else { throw CaptureError.noScreen }
+        let f = filter(display, content, includingSelf: includingSelf), all = CGRect(origin: .zero, size: choice.shot.screen.frame.size)
+        guard let a = choice.area else { return (f, nil, all.size, CGFloat(f.pointPixelScale)) }
+        let s = choice.shot.screen.frame, r = CGRect(x: a.minX - s.minX, y: s.maxY - a.maxY, width: a.width, height: a.height).integral.intersection(all)
+        return (f, r, r.size, CGFloat(f.pointPixelScale))
+    }
+
     /// Capture une fenêtre seule, même si une autre la recouvre en partie.
     static func grabWindow(_ id: CGWindowID) async throws -> (CGImage, CGFloat)? {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

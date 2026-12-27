@@ -343,7 +343,7 @@ public enum Renderer {
     // MARK: Floutage
 
     /// Côté d'un pavé, en points. Jamais moins de 12 : un texte courant doit rester illisible.
-    static func blockSize(_ strength: CGFloat) -> CGFloat { 12 + max(0, min(1, strength)) * 28 }
+    public static func blockSize(_ strength: CGFloat) -> CGFloat { 12 + max(0, min(1, strength)) * 28 }
 
     static func drawBlurs(_ list: [Annotation], image: CGImage, size: CGSize, ctx: CGContext) {
         // Les ombres en dernier, et à part : un projecteur ne doit jamais remettre au jour ce qui est caché.

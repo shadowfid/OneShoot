@@ -5,13 +5,17 @@ struct RootView: View {
     @ObservedObject var model: AppModel
     /// Ouvre ou ferme le widget de capture.
     var widget: () -> Void = {}
+    /// Commence ou termine une vidéo.
+    var record: (CaptureMode) -> Void = { _ in }
     let capture: (CaptureMode) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(model: model, keys: model.shortcuts, widget: widget, capture: capture)
+            Header(model: model, videos: model.videos, keys: model.shortcuts, widget: widget, record: record, capture: capture)
             Divider()
-            if model.tab == .library || model.current == nil {
+            if model.tab == .videos {
+                VideosView(videos: model.videos, keys: model.shortcuts, record: record)
+            } else if model.tab == .library || model.current == nil {
                 LibraryView(model: model, capture: capture)
             } else {
                 EditorView(model: model, keys: model.shortcuts)
@@ -62,24 +66,39 @@ struct RootView: View {
 
 private struct Header: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var videos: VideoModel
     @ObservedObject var keys: Shortcuts
     let widget: () -> Void
+    let record: (CaptureMode) -> Void
     let capture: (CaptureMode) -> Void
     @ViewState private var showOptions = false
+    @ViewState private var showRecord = false
 
-    var body: some View {
+    /// Dans une fenêtre étroite, seule l'icône reste.
+    @ViewBuilder private func name(_ t: String, _ icon: String, _ tight: Bool) -> some View {
+        if tight { Image(systemName: icon).accessibilityLabel(t) } else { Label(t, systemImage: icon) }
+    }
+
+    var body: some View { GeometryReader { room in row(tight: room.size.width < 1230) }.frame(height: 54) }
+
+    private func row(tight: Bool) -> some View {
         HStack(spacing: 8) {
             Group {
                 Button { capture(.interactive) } label: {
                     Label(model.timer.on ? "Capturer · \(model.timer.seconds) s" : "Capturer", systemImage: model.timer.on ? "timer" : "viewfinder")
                 }
                     .buttonStyle(BoxButton(filled: true)).help(keys.hint("Zone ou fenêtre", .captureRegion))
-                Button(action: widget) { Label("Widget", systemImage: model.widgetOpen ? "xmark.square" : "widget.small") }
+                Button(action: widget) { name("Widget", model.widgetOpen ? "xmark.square" : "widget.small", tight) }
                     .buttonStyle(BoxButton()).help(model.widgetOpen ? "Fermer le widget de capture" : "Ouvrir le widget de capture, à placer où vous voulez dans l’écran")
                     .accessibilityLabel(model.widgetOpen ? "Fermer le widget de capture" : "Ouvrir le widget de capture")
-                Button { capture(.fullScreen) } label: { Label("Plein écran", systemImage: "display") }
+                Button { capture(.fullScreen) } label: { name("Plein écran", "display", tight) }
                     .buttonStyle(BoxButton()).help(keys.hint("Écran entier", .captureScreen))
-                Button { showOptions.toggle() } label: { Label("Options", systemImage: "slider.horizontal.3") }
+                Button { if videos.recording { record(.interactive) } else { showRecord.toggle() } } label: {
+                    Label(videos.recording ? "Terminer" : "Enregistrer", systemImage: videos.recording ? "stop.circle.fill" : "record.circle")
+                }
+                    .buttonStyle(BoxButton(filled: videos.recording)).help(keys.hint(videos.recording ? "Terminer la vidéo" : "Filmer une zone, une fenêtre ou l’écran", .record))
+                    .popover(isPresented: $showRecord, arrowEdge: .bottom) { RecordMenu(videos: videos, keys: keys) { showRecord = false; record($0) } }
+                Button { showOptions.toggle() } label: { name("Options", "slider.horizontal.3", tight) }
                     .buttonStyle(BoxButton()).help("Minuteur, mire et raccourcis clavier")
                     .popover(isPresented: $showOptions, arrowEdge: .bottom) {
                         CaptureOptions(model: model, keys: keys) { showOptions = false; capture($0) }
@@ -90,6 +109,7 @@ private struct Header: View {
                     if model.current != nil { model.tab = .editor } else if let c = model.captures.first { model.open(c.id) }
                 }
                 .disabled(model.captures.isEmpty)
+                TabButton(title: "Vidéos", active: model.tab == .videos) { model.endTextEditing(); if model.tab == .videos { videos.open(nil) }; model.tab = .videos }
             }
             .fixedSize() // un libellé ne passe jamais sur deux lignes
             // Le logo prend la place qui reste ; dans une fenêtre étroite, il rétrécit puis s'efface.
@@ -102,13 +122,13 @@ private struct Header: View {
                 Color.clear.frame(width: 0, height: 1)
             }
             .frame(maxWidth: .infinity)
-            Group {
+            if model.tab != .videos {
                 Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image (⌘C)")
                 Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton()).help(keys.hint("Exporter en PNG, JPEG ou PDF", .export))
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 54)
+        .frame(maxHeight: .infinity)
     }
 }
 

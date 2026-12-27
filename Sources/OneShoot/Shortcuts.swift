@@ -86,13 +86,13 @@ struct Shortcut: Codable, Hashable {
 
 /// Actions qui ont un raccourci réglable.
 enum Command: Hashable, CaseIterable {
-    case captureRegion, captureScreen, captureAgain, captureScroll
+    case captureRegion, captureScreen, captureAgain, captureScroll, record
     case tool(Tool)
     /// Lance un préréglage de capture. Leur nombre varie : ils ne sont pas dans `allCases`.
     case preset(UUID)
     case duplicate, copyStyle, pasteStyle, front, back, bold, italic, underline, pickColor, export, copyText, readCodes, pin, fit, actual
 
-    static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll]
+    static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll, .record]
     static let tools = Tool.allCases.map(Command.tool)
     static let edits: [Command] = [.duplicate, .copyStyle, .pasteStyle, .front, .back, .bold, .italic, .underline, .pickColor, .export, .copyText, .readCodes, .pin, .fit, .actual]
     static let allCases = captures + tools + edits
@@ -112,6 +112,7 @@ enum Command: Hashable, CaseIterable {
         case .captureScreen: return "Plein écran"
         case .captureAgain: return "Même zone"
         case .captureScroll: return "Page longue"
+        case .record: return "Enregistrer une vidéo"
         case .tool(let t): return t.label
         case .preset: return "Un préréglage de capture"
         case .duplicate: return "Dupliquer"
@@ -138,6 +139,7 @@ enum Command: Hashable, CaseIterable {
         case .captureScreen: return Shortcut(kVK_ANSI_3, [.control, .shift])
         case .captureAgain: return Shortcut(kVK_ANSI_5, [.control, .shift])
         case .captureScroll: return Shortcut(kVK_ANSI_6, [.control, .shift])
+        case .record: return Shortcut(kVK_ANSI_7, [.control, .shift])
         case .tool(.stamp): return Shortcut(kVK_ANSI_T, [.command, .option]) // les neuf chiffres sont déjà pris
         case .tool(.pen): return Shortcut(kVK_ANSI_R, [.command, .option])
         case .tool(.fill): return Shortcut(kVK_ANSI_F, [.command, .option])
@@ -182,7 +184,9 @@ final class Shortcuts: ObservableObject {
         // Une valeur vide veut dire « aucun raccourci » ; une action absente garde celui d'origine.
         let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Shortcut?].self, from: $0) } ?? [:]
         map = [:]
-        for c in Command.allCases { map[c] = saved[c.id] ?? c.standard }
+        // Une action ajoutée par une mise à jour ne prend pas une touche que l'utilisateur a déjà donnée à autre chose.
+        let taken = Set(saved.values.compactMap { $0 })
+        for c in Command.allCases { map[c] = saved[c.id] ?? c.standard.flatMap { taken.contains($0) ? nil : $0 } }
         for (k, s) in saved { if k.hasPrefix("preset-"), let id = UUID(uuidString: String(k.dropFirst(7))) { map[.preset(id)] = s } }
     }
 
