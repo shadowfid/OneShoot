@@ -121,8 +121,15 @@ final class Updater: ObservableObject {
     static let page = "https://github.com/shadowfid/OneShoot/releases/latest"
     private static let latest = URL(string: "https://api.github.com/repos/shadowfid/OneShoot/releases/latest")!
     nonisolated private static let files = "https://github.com/shadowfid/OneShoot/releases/download/"
-    /// Signature des versions publiées : la même que celle à qui macOS a donné ses autorisations.
-    nonisolated static let signature = "identifier \"local.oneshoot.app\" and certificate leaf = H\"2cc4ae9eff5f0300d474c41f1aa632f7e7e6ccb9\""
+    /// Équipe Apple de OneShoot, lue aussi par scripts/sign.sh. Vide tant que les versions portent l'ancienne signature.
+    nonisolated static let team = ""
+    /// Signature des versions publiées : le certificat « Developer ID » de l'équipe, sinon l'ancien certificat.
+    nonisolated static func rule(team: String) -> String {
+        let who = "identifier \"local.oneshoot.app\" and "
+        guard !team.isEmpty else { return who + "certificate leaf = H\"2cc4ae9eff5f0300d474c41f1aa632f7e7e6ccb9\"" }
+        // Les deux numéros disent « certificat Developer ID », délivré par Apple.
+        return who + "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"\(team)\""
+    }
 
     nonisolated static func newer(_ a: String, than b: String) -> Bool {
         func parts(_ s: String) -> [Int] { s.split(separator: ".").map { Int($0) ?? 0 } }
@@ -185,9 +192,9 @@ final class Updater: ObservableObject {
         guard signed(new), info?["CFBundleShortVersionString"] as? String == version else { try? FileManager.default.removeItem(at: new); throw Failure.signature }
         return new
     }
-    nonisolated static func signed(_ app: URL) -> Bool {
+    nonisolated static func signed(_ app: URL, team: String = Updater.team) -> Bool {
         var code: SecStaticCode?, rule: SecRequirement?
-        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code, SecRequirementCreateWithString(signature as CFString, [], &rule) == errSecSuccess, let rule else { return false }
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code, SecRequirementCreateWithString(Updater.rule(team: team) as CFString, [], &rule) == errSecSuccess, let rule else { return false }
         return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode), rule) == errSecSuccess
     }
     nonisolated private static func tool(_ path: String, _ args: [String]) throws -> Bool {

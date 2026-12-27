@@ -25,9 +25,11 @@ fi
 cp -R Resources/olorun-logo.png Resources/fr.lproj Resources/en.lproj LICENSE "$APP/Contents/Resources/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-# Certificat local s'il existe (scripts/make-certificate.sh), sinon signature « ad hoc ».
-IDENTITY="$(security find-identity -p codesigning | awk '/"OneShoot Signature locale"/ { print $2; exit }')"
-codesign --force --sign "${IDENTITY:--}" "$APP"
+# Certificat Apple s'il est là, sinon le certificat local (scripts/make-certificate.sh), sinon signature « ad hoc ».
+source scripts/sign.sh
+IDENTITY="$APPLE_ID"
+[[ -n "$IDENTITY" ]] || IDENTITY="$(security find-identity -p codesigning | awk '/"OneShoot Signature locale"/ { print $2; exit }')"
+sign_app "$APP" "${IDENTITY:--}"
 # Remplacer une app ouverte la prive de l'autorisation d'enregistrer l'écran : macOS ne la reconnaît plus.
 if pgrep -qf "^$FINAL/"; then
   echo "OneShoot est ouverte depuis ce dossier. Quittez-la (⌘Q), puis relancez cette commande." >&2

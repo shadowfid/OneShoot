@@ -114,6 +114,12 @@ import Testing
         let left = try fm.contentsOfDirectory(atPath: room.path)
         #expect(what() == "nouvelle" && left == ["OneShoot.app"])
     }
+    @Test func theAppleRuleIsStrict() {
+        var r: SecRequirement?
+        #expect(SecRequirementCreateWithString(Updater.rule(team: "ABCDE12345") as CFString, [], &r) == errSecSuccess && r != nil)
+        // Une app d'Apple, ou d'une autre équipe, n'est pas la nôtre.
+        #expect(!Updater.signed(URL(fileURLWithPath: "/System/Applications/Calculator.app"), team: "ABCDE12345"))
+    }
     /// ONESHOOT_DMG=chemin:version — une version publiée, dépliée dans un dossier d'essai.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_DMG"] != nil)) func aPublishedDiskPassesTheChecks() throws {
         let p = try #require(ProcessInfo.processInfo.environment["ONESHOOT_DMG"]).split(separator: ":").map(String.init), fm = FileManager.default

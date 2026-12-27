@@ -119,7 +119,7 @@ tccutil reset ScreenCapture local.oneshoot.app
 scripts/test.sh
 ```
 
-`scripts/make-dmg.sh` prépare le fichier à télécharger, pour Apple Silicon et Intel.
+`scripts/make-dmg.sh` prépare le fichier à télécharger, pour Apple Silicon et Intel. Il demande un certificat « Developer ID Application » et un accès à la validation d'Apple (`xcrun notarytool store-credentials OneShoot`). Pour un essai sans certificat : `ONESHOOT_ADHOC=1 scripts/make-dmg.sh`.
 
 | Dossier | Contenu |
 |---|---|
