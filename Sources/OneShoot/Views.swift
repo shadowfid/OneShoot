@@ -56,12 +56,16 @@ struct RootView: View {
             Button(tr("Ouvrir les Réglages")) {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
             }
-            if !ScreenPermission.misplaced(Bundle.main.bundlePath) { Button(tr("Réparer l’autorisation")) { model.repairPermission() } }
+            if !ScreenPermission.misplaced(Bundle.main.bundlePath) {
+                if model.askedBefore { Button(tr("Réparer l’autorisation")) { model.repairPermission() } } else { Button(tr("Relancer OneShoot")) { model.relaunch() } }
+            }
             Button(tr("Plus tard"), role: .cancel) {}
         } message: {
             Text(ScreenPermission.misplaced(Bundle.main.bundlePath)
                  ? tr("OneShoot n’est pas ouverte depuis Applications : macOS oubliera votre accord. Quittez-la, glissez-la dans Applications, puis ouvrez-la de là.")
-                 : tr("macOS bloque l’enregistrement de l’écran. Activez OneShoot dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, puis relancez l’app.\n\nElle est déjà activée ? Choisissez « Réparer l’autorisation ». OneShoot se rouvre : cliquez sur Capturer, puis activez-la de nouveau."))
+                 : model.askedBefore
+                 ? tr("macOS bloque l’enregistrement de l’écran. Activez OneShoot dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, puis relancez l’app.\n\nElle est déjà activée ? Choisissez « Réparer l’autorisation ». OneShoot se rouvre, et macOS redemande votre accord.")
+                 : tr("1. Ouvrez les Réglages et activez OneShoot dans la liste.\n2. Choisissez « Quitter et rouvrir » si macOS le propose. Sinon, revenez ici et relancez OneShoot."))
         }
     }
 }

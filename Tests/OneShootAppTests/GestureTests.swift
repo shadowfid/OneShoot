@@ -661,7 +661,13 @@ struct GestureTests {
 
     /// Jamais avec le vrai outil sur la vraie app : l'accord de la personne serait effacé.
     @Test func repairsThePermission() async throws {
-        let e = try Editor(), m = e.model
+        let e = try Editor(), name = "essai-acces-\(UUID().uuidString)", d = try #require(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        let m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        // Une app neuve demande ; une app déjà utilisée a pu garder un ancien accord.
+        #expect(!ScreenPermission.askedBefore(d, used: false) && ScreenPermission.askedBefore(d, used: true) && !ScreenPermission.justRepaired(d))
+        m.refused()
+        #expect(m.needsPermission && ScreenPermission.askedBefore(d, used: false) && !ScreenPermission.justRepaired(d))
         #expect(await ScreenPermission.reset(bundle: "local.oneshoot.essai", tool: "/usr/bin/true"))
         #expect(await !ScreenPermission.reset(bundle: "local.oneshoot.essai", tool: "/usr/bin/false"))
         #expect(await !ScreenPermission.reset(bundle: "local.oneshoot.essai", tool: "/absent"))
@@ -671,6 +677,10 @@ struct GestureTests {
         m.repairPermission({ _ in true }) { reopened += 1 }
         for _ in 0..<100 where reopened == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(reopened == 1 && m.error == nil)
+        // Après la réparation, on demande l'accord sans proposer de réparer encore ; à l'ouverture d'après, on le peut de nouveau.
+        #expect(ScreenPermission.justRepaired(d) && !ScreenPermission.askedBefore(d, used: true))
+        m.refused()
+        #expect(!ScreenPermission.justRepaired(d) && ScreenPermission.askedBefore(d, used: true))
         m.repairPermission({ _ in false }) { reopened += 1 }
         for _ in 0..<100 where m.error == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(reopened == 1 && m.error != nil)

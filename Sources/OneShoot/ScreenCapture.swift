@@ -89,6 +89,13 @@ enum ScreenPermission {
         }.value
     }
 
+    /// Vrai une fois l'accord demandé ; faux juste après une réparation ; absent avant la 0.34.2.
+    static let askedKey = "accesEcranDemande"
+    /// L'accord a-t-il été demandé avant cette ouverture ? Un refus vient alors peut-être d'un ancien accord, qu'il faut effacer.
+    /// Sinon il reste seulement à le donner : proposer une réparation effacerait sans fin ce que la personne vient d'accorder.
+    static func askedBefore(_ d: UserDefaults, used: Bool) -> Bool { d.object(forKey: askedKey) == nil ? used : d.bool(forKey: askedKey) }
+    static func justRepaired(_ d: UserDefaults) -> Bool { d.object(forKey: askedKey) != nil && !d.bool(forKey: askedKey) }
+
     /// Ouverte depuis le disque ou les Téléchargements, l'app change de place à chaque fois : aucun accord ne tient.
     static func misplaced(_ path: String) -> Bool { path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") }
 }

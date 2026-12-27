@@ -78,6 +78,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.34.1** Bouton « Réparer l'autorisation », quand macOS redemande sans fin l'accès à l'écran.
 
+**0.34.2** Après la réparation, OneShoot guide pour redonner l'accord, sans proposer de réparer encore.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

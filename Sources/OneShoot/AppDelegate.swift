@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // La place de la fenêtre est gardée dès la première fois : elle dit si OneShoot a déjà servi ici.
         Language.current = .initial(saved: d.string(forKey: "langue"), mac: Locale.preferredLanguages, known: d.object(forKey: "NSWindow Frame Principale") != nil)
         d.set(Language.current.rawValue, forKey: "langue")
+        let used = d.object(forKey: "NSWindow Frame Principale") != nil
         do { model = AppModel(store: try CaptureStore(root: CaptureStore.defaultRoot), pasteboard: .general); model.cleanUp() } catch {
             let a = NSAlert()
             a.messageText = tr("La bibliothèque n’a pas pu être ouverte.")
@@ -51,6 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         Task { await model.videos.recover() }
         model.updater.start()
+        model.askedBefore = ScreenPermission.askedBefore(d, used: used)
+        // Après une réparation, l'accord est redemandé tout de suite.
+        if ScreenPermission.justRepaired(d) {
+            DispatchQueue.main.async { [model] in do { try ScreenCapture.ensureAllowed() } catch { model?.refused() } }
+        }
         if !LoginItem.openedAtLogin { window.makeKeyAndOrderFront(nil) } // sans forcer le premier plan : `open -g` reste discret
     }
 
@@ -247,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 present(on: choice.shot.screen, back: mine ? nil : previous)
             } catch CaptureError.notAllowed {
                 showWindow()
-                model.needsPermission = true
+                model.refused()
             } catch CaptureError.replaced {
                 showWindow()
                 model.needsRelaunch = true
@@ -308,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 try await startFilming(choice, options, shown: shown, on: choice.shot.screen, take: take)
             } catch CaptureError.notAllowed {
                 showWindow()
-                model.needsPermission = true
+                model.refused()
             } catch CaptureError.replaced {
                 showWindow()
                 model.needsRelaunch = true
