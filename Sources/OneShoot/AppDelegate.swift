@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func clickIcon() {
         guard let b = statusItem.button, let w = b.window else { return }
         if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) {
-            panel.close()
+            panel.closeIfAttached()
             statusItem.menu = statusMenu
             b.performClick(nil)
             statusItem.menu = nil // sinon le clic simple ouvrirait aussi le menu
@@ -164,13 +164,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !capturing else { return }
         capturing = true
         vignette.close()
-        panel.close()
+        panel.suspend()
         model.endTextEditing()
         recipe = chosen ?? model.recipe
         let previous = NSWorkspace.shared.frontmostApplication
         let timer = recipe.timer, shown = model.includeSelf
         Task {
-            defer { capturing = false }
+            defer { capturing = false; panel.resume() }
             do {
                 try ScreenCapture.ensureAllowed()
                 // Le temps que le volet Options, d'où part le clic, ait fini de se fermer.

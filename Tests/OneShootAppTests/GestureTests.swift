@@ -1257,6 +1257,50 @@ struct GestureTests {
         #expect(frame.maxX == 1432 && frame.maxY == 874 && frame.size == CapturePanel.size)
     }
 
+    @Test func theWidgetKeepsItsPlace() throws {
+        let (d, clean) = try freshDefaults(); defer { clean() }
+        let e = try Editor(), m = AppModel(store: e.model.store, defaults: d, pasteboard: testBoard)
+        let screen = try #require(NSScreen.main).visibleFrame, icon = CGRect(x: screen.midX, y: screen.maxY, width: 30, height: 24)
+        var shown: [Bool] = []
+        func open() -> CapturePanel {
+            let w = CapturePanel(defaults: d)
+            w.reveal = { shown.append($1) } // rien ne s'affiche pendant l'essai
+            w.toggle(model: m, under: icon, on: screen, actions: .init(capture: { _ in }, open: {}, quit: {}))
+            return w
+        }
+        let w = open(), gone = Notification(name: NSWindow.didResignKeyNotification)
+        #expect(!w.free && w.panel?.frame == CapturePanel.place(under: icon, on: screen) && shown == [true])
+        // Déplacé, il reste ouvert quand on clique ailleurs, et revient sans prendre la main après une capture.
+        let spot = CGPoint(x: screen.minX + 40, y: screen.minY + 30)
+        w.panel?.setFrameOrigin(spot); w.dropped()
+        w.windowDidResignKey(gone); w.closeIfAttached()
+        #expect(w.free && w.panel?.frame.origin == spot && w.panel?.level == .floating)
+        m.shortcuts.record(.captureScreen)
+        w.suspend()
+        #expect(w.panel != nil && m.shortcuts.recording == nil) // les raccourcis de capture remarchent
+        w.resume()
+        #expect(shown == [true, false])
+        w.close()
+        w.resume()
+        #expect(w.panel == nil && shown.count == 2)
+        // Il se rouvre là où on l'a laissé, puis peut reprendre sa place sous l'icône.
+        let again = open()
+        #expect(again.free && again.panel?.frame.origin == spot)
+        again.attach()
+        #expect(!again.free && again.panel?.frame == CapturePanel.place(under: icon, on: screen))
+        again.suspend()
+        #expect(again.panel == nil && !CapturePanel(defaults: d).free)
+    }
+
+    @Test func theWidgetNeverLeavesTheScreens() {
+        let one = CGRect(x: 0, y: 0, width: 1440, height: 875), two = CGRect(x: 1440, y: 0, width: 1920, height: 1055), s = CapturePanel.size
+        func put(_ x: CGFloat, _ y: CGFloat, _ list: [CGRect]) -> CGPoint { CapturePanel.inside(CGRect(origin: CGPoint(x: x, y: y), size: s), screens: list).origin }
+        #expect(put(100, 100, [one, two]) == CGPoint(x: 100, y: 100))
+        #expect(put(-300, -200, [one, two]) == .zero)
+        #expect(put(1400, 100, [one, two]) == CGPoint(x: 1440, y: 100))
+        #expect(put(2500, 900, [one]) == CGPoint(x: 1440 - s.width, y: 875 - s.height)) // deuxième écran débranché
+    }
+
     @Test func importedStampsAreUsed() async throws {
         let e = try Editor(), m = e.model, dir = e.root.appendingPathComponent("Panneaux")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1730,9 +1774,12 @@ struct SelectionTests {
         model.timer.on = true
         try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 560))
         model.recipe = Recipe(timer: CaptureTimer(on: true, seconds: 5))
+        let holderName = "oneshoot-\(UUID().uuidString)", holderDefaults = try #require(UserDefaults(suiteName: holderName))
+        defer { holderDefaults.removePersistentDomain(forName: holderName) }
         model.shortcuts.record(.preset(model.presets[1].id)); model.shortcuts.receive(Shortcut(kVK_ANSI_7, [.control, .shift]))
-        try await shoot("panneau", CapturePanelView(model: model, keys: model.shortcuts, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
-        try await shoot("panneau-nom", CapturePanelView(model: model, keys: model.shortcuts, actions: .init(capture: { _ in }, open: {}, quit: {}), renaming: model.presets[0].id), CapturePanel.size)
+        try await shoot("panneau", CapturePanelView(model: model, keys: model.shortcuts, holder: CapturePanel(defaults: holderDefaults), actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        holderDefaults.set("{10, 10}", forKey: "placeWidget")
+        try await shoot("panneau-nom", CapturePanelView(model: model, keys: model.shortcuts, holder: CapturePanel(defaults: holderDefaults), actions: .init(capture: { _ in }, open: {}, quit: {}), renaming: model.presets[0].id), CapturePanel.size)
         try await shoot("mire", CaptureOptions(model: model, keys: model.shortcuts, page: .reticle) { _ in }.background(Color.white), CGSize(width: 320, height: 580))
         // L'écran de capture avec chaque mire, sur une image réelle agrandie à la taille de l'écran.
         if let screen = NSScreen.screens.first, let rec = model.captures.first, let img = model.store.original(rec.id) {

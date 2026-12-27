@@ -42,7 +42,7 @@ final class Vignette {
     }
 }
 
-private final class FirstClickView<V: View>: NSHostingView<V> {
+final class FirstClickView<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 

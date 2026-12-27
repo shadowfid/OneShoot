@@ -3,12 +3,25 @@ import OneShootCore
 import SwiftUI
 
 /// Panneau sous l'icône de la barre de menus. Il ne passe pas OneShoot au premier plan : l'app en cours reste devant, prête à être capturée.
+/// Une fois déplacé, il devient un widget : il reste ouvert, revient après chaque capture et se rouvre à la même place.
 @MainActor
-final class CapturePanel: NSObject, NSWindowDelegate {
-    static let size = CGSize(width: 580, height: 424)
+final class CapturePanel: NSObject, NSWindowDelegate, ObservableObject {
+    static let size = CGSize(width: 580, height: 452)
+    private static let key = "placeWidget"
     private(set) var panel: NSPanel?
+    /// Vrai une fois déplacé par l'utilisateur.
+    @Published private(set) var free: Bool
+    private var icon = CGRect.zero, screen = CGRect.zero
     private var outside: Any?
     private var closed: () -> Void = {}
+    private let defaults: UserDefaults
+    /// Remplacé dans les essais, pour ne rien afficher.
+    var reveal: (NSPanel, _ key: Bool) -> Void = { p, key in if key { p.makeKeyAndOrderFront(nil) } else { p.orderFrontRegardless() } }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        free = defaults.string(forKey: Self.key) != nil
+    }
 
     private final class KeyPanel: NSPanel {
         override var canBecomeKey: Bool { true }
@@ -20,28 +33,73 @@ final class CapturePanel: NSObject, NSWindowDelegate {
     static func place(under icon: CGRect, on screen: CGRect) -> CGRect {
         CGRect(origin: CGPoint(x: max(screen.minX + 8, min(screen.maxX - size.width - 8, icon.midX - size.width / 2)), y: icon.minY - size.height - 6), size: size)
     }
+    /// Ramené en entier dans l'écran où il est le plus visible, ou le plus proche si son écran a été débranché.
+    static func inside(_ f: CGRect, screens: [CGRect]) -> CGRect {
+        func shared(_ s: CGRect) -> CGFloat { let i = s.intersection(f); return i.isNull ? 0 : i.width * i.height }
+        func far(_ s: CGRect) -> CGFloat { hypot(s.midX - f.midX, s.midY - f.midY) }
+        guard let s = screens.max(by: { (shared($0), -far($0)) < (shared($1), -far($1)) }) else { return f }
+        return CGRect(x: max(s.minX, min(s.maxX - f.width, f.minX)), y: min(s.maxY - f.height, max(s.minY, f.minY)), width: f.width, height: f.height)
+    }
 
     func toggle(model: AppModel, under icon: CGRect, on screen: CGRect, actions: CapturePanelView.Actions) {
         if panel != nil { close(); return }
-        let p = KeyPanel(contentRect: Self.place(under: icon, on: screen), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.level = .statusBar
+        self.icon = icon; self.screen = screen
+        let p = KeyPanel(contentRect: startFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
         p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false
+        p.canHide = false // il reste là quand la fenêtre de OneShoot s'efface
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.appearance = NSAppearance(named: .aqua)
         p.escape = { [weak self] in self?.close() }
         p.delegate = self
-        p.contentView = NSHostingView(rootView: CapturePanelView(model: model, keys: model.shortcuts, actions: actions.closing { [weak self] in self?.close() }))
+        p.contentView = FirstClickView(rootView: CapturePanelView(model: model, keys: model.shortcuts, holder: self, actions: actions.closing { [weak self] in self?.closeIfAttached() }))
         panel = p
-        outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
-        }
-        p.makeKeyAndOrderFront(nil)
+        settle()
+        reveal(p, true)
         // Tant qu'un raccourci s'enregistre, aucun raccourci de capture ne marche : fermer le panneau y met fin.
         closed = { model.shortcuts.stopRecording() }
         closed()
     }
+    private var startFrame: CGRect {
+        guard free, let t = defaults.string(forKey: Self.key) else { return Self.place(under: icon, on: screen) }
+        return Self.inside(CGRect(origin: NSPointFromString(t), size: Self.size), screens: NSScreen.screens.map(\.visibleFrame))
+    }
 
+    /// Attaché, il se ferme au premier clic ailleurs ; libre, il reste au-dessus des fenêtres.
+    private func settle() {
+        panel?.level = free ? .floating : .statusBar
+        if let outside { NSEvent.removeMonitor(outside) }
+        outside = free ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeIfAttached() }
+        }
+    }
+
+    /// Lâché après un déplacement : sa place est gardée.
+    func dropped() {
+        guard let p = panel else { return }
+        p.setFrame(Self.inside(p.frame, screens: NSScreen.screens.map(\.visibleFrame)), display: true)
+        defaults.set(NSStringFromPoint(p.frame.origin), forKey: Self.key)
+        guard !free else { return }
+        free = true
+        settle()
+    }
+    /// Retour sous l'icône, comme au départ.
+    func attach() {
+        defaults.removeObject(forKey: Self.key)
+        free = false
+        panel?.setFrame(startFrame, display: true)
+        settle()
+    }
+
+    /// Le temps d'une capture, le widget s'efface ; le panneau attaché se ferme.
+    func suspend() {
+        guard free, let p = panel else { close(); return }
+        closed()
+        p.orderOut(nil)
+    }
+    func resume() { if free, let p = panel, !p.isVisible { reveal(p, false) } }
+
+    func closeIfAttached() { if !free { close() } }
     func close() {
         guard let p = panel else { return }
         panel = nil
@@ -51,7 +109,29 @@ final class CapturePanel: NSObject, NSWindowDelegate {
         closed()
     }
 
-    func windowDidResignKey(_ n: Notification) { close() }
+    func windowDidResignKey(_ n: Notification) { if free { closed() } else { close() } }
+}
+
+/// Barre du haut : la tenir déplace le widget.
+private struct DragHandle: NSViewRepresentable {
+    let dropped: () -> Void
+    final class Grip: NSView {
+        var dropped: () -> Void = {}
+        private var from = CGPoint.zero, origin = CGPoint.zero, moved = false
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+        override func mouseDown(with e: NSEvent) { from = NSEvent.mouseLocation; origin = window?.frame.origin ?? .zero; moved = false }
+        override func mouseDragged(with e: NSEvent) {
+            let p = NSEvent.mouseLocation
+            // Un clic qui tremble ne détache pas le panneau.
+            guard moved || hypot(p.x - from.x, p.y - from.y) > 4 else { return }
+            moved = true
+            window?.setFrameOrigin(CGPoint(x: origin.x + p.x - from.x, y: origin.y + p.y - from.y))
+        }
+        override func mouseUp(with e: NSEvent) { if moved { moved = false; dropped() } }
+    }
+    func makeNSView(context: Context) -> Grip { let v = Grip(); v.dropped = dropped; return v }
+    func updateNSView(_ v: Grip, context: Context) { v.dropped = dropped }
 }
 
 struct CapturePanelView: View {
@@ -67,14 +147,35 @@ struct CapturePanelView: View {
     }
     @ObservedObject var model: AppModel
     @ObservedObject var keys: Shortcuts
+    @ObservedObject var holder: CapturePanel
     let actions: Actions
     /// Préréglage dont on écrit le nom.
     @ViewState var renaming: UUID?
     @ViewState private var name = ""
     @FocusState private var naming: Bool
 
+    /// Poignée, fermeture, et retour sous l'icône une fois déplacé.
+    private var bar: some View {
+        ZStack {
+            DragHandle { holder.dropped() }.help("Glissez pour déplacer le widget")
+            Capsule().fill(Theme.slate.opacity(0.45)).frame(width: 44, height: 5).allowsHitTesting(false)
+            HStack {
+                Button { holder.close() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Fermer").accessibilityLabel("Fermer le widget")
+                Spacer()
+                if holder.free {
+                    Button { holder.attach() } label: { Label("Remettre sous l’icône", systemImage: "menubar.arrow.up.rectangle").font(.system(size: 12, weight: .semibold)).frame(height: 28).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help("Le widget reprend sa place sous la barre de menus")
+                }
+            }
+            .padding(.horizontal, 10)
+        }
+        .frame(height: 28).background(Theme.canvas)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            bar
             HStack(alignment: .center, spacing: 22) {
                 VStack(alignment: .leading, spacing: 12) {
                     row("Capturer") { Picker("Capturer", selection: $model.mode) { ForEach(CaptureMode.allCases, id: \.self) { Text($0.label).tag($0) } } }
