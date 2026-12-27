@@ -11,6 +11,7 @@ public struct MarkerTrack: Codable, Identifiable, Equatable, Sendable {
 
 /// Un repère avec son étiquette, attaché à l'image filmée : il suit les coupes.
 public struct Marker: Codable, Identifiable, Equatable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Sendable { case point, start, end }
     public var id = UUID()
     public var track: UUID
     /// Vide après la fin de la vidéo principale : `time` est alors un moment du montage, sinon un temps du fichier.
@@ -18,8 +19,24 @@ public struct Marker: Codable, Identifiable, Equatable, Sendable {
     public var time: Double
     public var name = ""
     public var color: RGBA
+    /// Choisi à la main ; sinon, d'après le premier mot de l'étiquette.
+    public var chosen: Kind?
     public init(track: UUID, media: UUID? = nil, time: Double, name: String = "", color: RGBA = .orange) { self.track = track; self.media = media; self.time = time; self.name = name; self.color = color }
-    public var label: String { let t = name.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? "Repère" : t }
+    public var label: String {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.isEmpty else { return t }
+        switch kind { case .point: return tr("Repère"); case .start: return tr("Début"); case .end: return tr("Fin") }
+    }
+    private var words: [String] { name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+    private static let starts: Set = ["debut", "start", "begin", "beginning"], ends: Set = ["fin", "end"]
+    /// « Début de la narration » ouvre un passage, « Fin de la narration » le ferme.
+    public var kind: Kind {
+        if let chosen { return chosen }
+        guard let w = words.first else { return .point }
+        return Self.starts.contains(w) ? .start : Self.ends.contains(w) ? .end : .point
+    }
+    /// Ce dont parle l'étiquette, sans « début » ni « fin ».
+    var subject: [String] { let w = words; return w.first.map { Self.starts.contains($0) || Self.ends.contains($0) } == true ? Array(w.dropFirst()) : w }
 }
 
 extension VideoEdit {
@@ -32,6 +49,46 @@ extension VideoEdit {
     public func spots(on track: UUID? = nil) -> [(marker: Marker, at: Double)] {
         markers.filter { track == nil || $0.track == track }.flatMap { m in moments(m).map { (m, $0) } }.sorted { $0.1 < $1.1 }
     }
+    /// Passages d'une piste, d'un début à sa fin : celle qui parle de la même chose, sinon la première avant un autre début.
+    public func stretches(on track: UUID) -> [(start: Marker, end: Marker, from: Double, to: Double)] {
+        let all = spots(on: track)
+        var used = Set<Int>(), out: [(start: Marker, end: Marker, from: Double, to: Double)] = []
+        for (i, s) in all.enumerated() where s.marker.kind == .start {
+            let after = all.indices.filter { $0 > i && all[$0].at - s.at > 0.01 && !used.contains($0) }, ends = after.filter { all[$0].marker.kind == .end }
+            let same = s.marker.subject.isEmpty ? nil : ends.first { all[$0].marker.subject == s.marker.subject }
+            let next = after.first { all[$0].marker.kind != .point }.flatMap { k in all[k].marker.kind == .end ? k : nil }
+            guard let e = same ?? next else { continue }
+            used.insert(e)
+            out.append((s.marker, all[e].marker, s.at, all[e].at))
+        }
+        return out
+    }
+    /// Le montage réduit à ce passage. Rien s'il n'y a plus d'image de la vidéo principale.
+    public func excerpt(_ a: Double, _ b: Double) -> VideoEdit? {
+        var e = self, at = 0.0
+        e.clips = clips.compactMap { c in
+            defer { at += c.length }
+            let lo = max(a, at), hi = min(b, at + c.length)
+            guard hi - lo > 0.01 else { return nil }
+            var n = c
+            n.start = c.start + (lo - at) * c.speed; n.end = c.start + (hi - at) * c.speed
+            if lo > at { n.fadeIn = nil; n.blend = nil }
+            if hi < at + c.length { n.fadeOut = nil }
+            return n
+        }
+        guard !e.clips.isEmpty else { return nil }
+        e.clips[0].blend = nil
+        e.pieces = pieces.compactMap { p in
+            let lo = max(a, p.at), hi = min(b, p.until)
+            guard hi - lo > 0.01 else { return nil }
+            var n = p
+            n.start = p.start + (lo - p.at) * p.speed; n.end = p.start + (hi - p.at) * p.speed; n.at = lo - a
+            if lo > p.at { n.fadeIn = nil }
+            if hi < p.until { n.fadeOut = nil }
+            return n
+        }
+        return e
+    }
     /// Le même repère, attaché à ce moment du montage.
     public func anchored(_ m: Marker, at t: Double) -> Marker {
         var m = m
@@ -42,7 +99,7 @@ extension VideoEdit {
     /// Pose un repère, sur la première piste de repères si aucune n'est précisée. Elle est créée s'il n'y en a pas.
     /// Renvoie celui qui s'y trouve déjà, le cas échéant.
     public mutating func addMarker(at t: Double, on track: UUID? = nil) -> UUID {
-        let home = markerTracks.first { $0.id == track } ?? markerTracks.first ?? MarkerTrack(name: "Repères")
+        let home = markerTracks.first { $0.id == track } ?? markerTracks.first ?? MarkerTrack(name: tr("Repères"))
         if !markerTracks.contains(where: { $0.id == home.id }) { markerTracks.append(home) }
         if let near = spots(on: home.id).first(where: { abs($0.at - t) < 0.04 }) { return near.marker.id }
         // Même couleur que les autres de la piste ; une couleur différente d'une piste à l'autre.
@@ -53,7 +110,7 @@ extension VideoEdit {
         return m.id
     }
     @discardableResult public mutating func addMarkerTrack() -> UUID {
-        let used = Set(markerTracks.map(\.name)), base = "Repères"
+        let used = Set(markerTracks.map(\.name)), base = tr("Repères")
         let t = MarkerTrack(name: used.contains(base) ? (2...).lazy.map { "\(base) \($0)" }.first { !used.contains($0) }! : base)
         markerTracks.append(t)
         return t.id

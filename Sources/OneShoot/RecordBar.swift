@@ -23,8 +23,8 @@ final class RecordBar: NSView {
         time.textColor = .white
         time.frame = CGRect(x: 36, y: 14, width: 84, height: 24)
         addSubview(time)
-        pauseButton = button("Pause", CGRect(x: 124, y: 11, width: 92, height: 30), NSColor.white.withAlphaComponent(0.16), #selector(pauseIt))
-        stopButton = button("Terminer", CGRect(x: 224, y: 11, width: 82, height: 30), Theme.redNS, #selector(stopIt))
+        pauseButton = button(tr("Pause"), CGRect(x: 124, y: 11, width: 92, height: 30), NSColor.white.withAlphaComponent(0.16), #selector(pauseIt))
+        stopButton = button(tr("Terminer"), CGRect(x: 224, y: 11, width: 82, height: 30), Theme.redNS, #selector(stopIt))
         show(0, paused: false)
     }
     required init?(coder: NSCoder) { fatalError("non utilisé") }
@@ -49,8 +49,8 @@ final class RecordBar: NSView {
 
     func show(_ seconds: Double, paused: Bool) {
         time.stringValue = clock(seconds)
-        time.setAccessibilityLabel(paused ? "En pause, \(clock(seconds))" : "Enregistrement, \(clock(seconds))")
+        time.setAccessibilityLabel(paused ? tr("En pause, \(clock(seconds))") : tr("Enregistrement, \(clock(seconds))"))
         dot.layer?.backgroundColor = (paused ? NSColor.systemYellow : Theme.redNS).cgColor
-        name(pauseButton, paused ? "Reprendre" : "Pause")
+        name(pauseButton, paused ? tr("Reprendre") : tr("Pause"))
     }
 }

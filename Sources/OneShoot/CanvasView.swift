@@ -47,7 +47,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     init(model: AppModel) {
         self.model = model
         super.init(frame: .zero)
-        setAccessibilityLabel("Zone d’édition de la capture")
+        setAccessibilityLabel(tr("Zone d’édition de la capture"))
         registerForDraggedTypes([.fileURL, .png, .tiff])
     }
 
@@ -71,7 +71,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     /// Pose les images du presse-papiers de glissement, centrées sur `p`.
     func drop(_ b: NSPasteboard, at p: CGPoint) -> Bool {
         let found = AppModel.images(in: b)
-        guard !found.isEmpty else { model.error = "Cette image n’a pas pu être ouverte."; return false }
+        guard !found.isEmpty else { model.error = tr("Cette image n’a pas pu être ouverte."); return false }
         guard model.put(found, at: p) else { return false }
         window?.makeFirstResponder(self)
         refresh()
@@ -426,7 +426,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 var b = a
                 b.via.remove(at: i)
                 model.update(b)
-                model.commit("Retirer un point")
+                model.commit(tr("Retirer un point"))
                 needsDisplay = true
                 return
             }
@@ -524,7 +524,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     /// Nouvelle bulle, assez grande pour écrire tout de suite, quel que soit le zoom de la capture.
     private func freshCallout(at p: CGPoint) -> Annotation {
-        var a = fresh(.callout, at: p, text: "Texte")
+        var a = fresh(.callout, at: p, text: tr("Texte"))
         if !model.sizeChosen.contains(.callout) { a.fontSize = max(a.fontSize, min(48, (16 / mag).rounded())) }
         let pad = CGSize(width: a.padding.width * 2, height: a.padding.height * 2)
         a.textWidth = max(a.fontSize * 3, min(max(a.fontSize * 14, 224 / mag), model.sheet.width / 2 - pad.width))
@@ -652,12 +652,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
                 if inside > a.fontSize * 1.5 { a.textHeight = inside }
             }
             beginTextEditing(a)
-        case .move: model.commit("Déplacer")
-        case .resize(_, .via), .resize(_, .bend): model.commit("Courber")
+        case .move: model.commit(tr("Déplacer"))
+        case .resize(_, .via), .resize(_, .bend): model.commit(tr("Courber"))
         case .resize:
             if let a = model.selected, a.kind == .stamp { model.stampSide = a.stampSide }
             if let a = model.selected, a.kind == .loupe { model.loupeSide = a.loupeSide }
-            model.commit("Redimensionner")
+            model.commit(tr("Redimensionner"))
         case .choose(let a, let b, _): model.setZone(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
         case .moveZone(let z, let from):
             guard hypot(point(e).x - from.x, point(e).y - from.y) * mag < 3 else { return }
@@ -713,26 +713,26 @@ final class CanvasView: NSView, NSTextViewDelegate {
             m.addItem(i)
         }
         if model.zone != nil {
-            add("Copier la zone", #selector(copyImage), "c")
-            add("Copier toute l’image", #selector(copyWhole))
-            add("Recadrer à la zone", #selector(cropToZone))
-            add("Flouter la zone", #selector(blurZone))
-            add("Encadrer la zone", #selector(boxZone))
-        } else { add("Copier l’image", #selector(copyImage), "c") }
+            add(tr("Copier la zone"), #selector(copyImage), "c")
+            add(tr("Copier toute l’image"), #selector(copyWhole))
+            add(tr("Recadrer à la zone"), #selector(cropToZone))
+            add(tr("Flouter la zone"), #selector(blurZone))
+            add(tr("Encadrer la zone"), #selector(boxZone))
+        } else { add(tr("Copier l’image"), #selector(copyImage), "c") }
         if !model.picked.isEmpty {
-            let k = keys.map[.copyItem], s = model.picked.count > 1 ? "les éléments" : "l’élément"
-            add("Copier \(s)", #selector(copyPicked), k?.menuKey ?? "", k?.modifiers ?? [], on: model.canCopyItems)
-            add("Couper \(s)", #selector(cutPicked), "x", on: model.canCopyItems)
+            let k = keys.map[.copyItem], s = model.picked.count > 1 ? tr("les éléments") : tr("l’élément")
+            add(tr("Copier \(s)"), #selector(copyPicked), k?.menuKey ?? "", k?.modifiers ?? [], on: model.canCopyItems)
+            add(tr("Couper \(s)"), #selector(cutPicked), "x", on: model.canCopyItems)
         }
-        add("Coller ici", #selector(pasteHere(_:)), "v", on: model.canPaste)
+        add(tr("Coller ici"), #selector(pasteHere(_:)), "v", on: model.canPaste)
         if !model.picked.isEmpty {
             m.addItem(.separator())
-            add("Dupliquer", #selector(duplicatePicked), keys.map[.duplicate]?.menuKey ?? "", keys.map[.duplicate]?.modifiers ?? [], on: model.picked.contains { !$0.isFixed })
+            add(tr("Dupliquer"), #selector(duplicatePicked), keys.map[.duplicate]?.menuKey ?? "", keys.map[.duplicate]?.modifiers ?? [], on: model.picked.contains { !$0.isFixed })
             if model.selected != nil {
-                add("Mettre au premier plan", #selector(raise), on: model.canReorder(front: true))
-                add("Mettre à l’arrière-plan", #selector(lower), on: model.canReorder(front: false))
+                add(tr("Mettre au premier plan"), #selector(raise), on: model.canReorder(front: true))
+                add(tr("Mettre à l’arrière-plan"), #selector(lower), on: model.canReorder(front: false))
             }
-            add("Supprimer", #selector(deletePicked), "\u{8}", [])
+            add(tr("Supprimer"), #selector(deletePicked), "\u{8}", [])
         }
         return m
     }
@@ -753,7 +753,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
         for a in model.picked where !a.isFixed { model.update(a.moved(dx: dx, dy: dy)) }
-        model.commit("Déplacer")
+        model.commit(tr("Déplacer"))
     }
 
     // MARK: Saisie de texte

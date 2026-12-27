@@ -17,7 +17,7 @@ struct ExportChoice: Codable, Equatable, Sendable {
 final class ExportPanel: NSObject {
     private let panel: NSSavePanel
     private let format = NSPopUpButton()
-    private let reduced = NSButton(checkboxWithTitle: "Taille réduite, pour un e-mail", target: nil, action: nil)
+    private let reduced = NSButton(checkboxWithTitle: tr("Taille réduite, pour un e-mail"), target: nil, action: nil)
     private(set) var choice: ExportChoice
 
     /// `name` : nom proposé. `nil` : on choisit un dossier, pour `count` images.
@@ -26,8 +26,8 @@ final class ExportPanel: NSObject {
         if name == nil {
             let open = NSOpenPanel()
             open.canChooseDirectories = true; open.canChooseFiles = false; open.canCreateDirectories = true
-            open.prompt = "Exporter"
-            open.message = "Dans quel dossier exporter ces \(count) images ?"
+            open.prompt = tr("Exporter")
+            open.message = tr("Dans quel dossier exporter ces \(count) images ?")
             panel = open
         } else { panel = NSSavePanel() }
         super.init()
@@ -35,7 +35,7 @@ final class ExportPanel: NSObject {
         format.selectItem(at: ExportFormat.allCases.firstIndex(of: choice.format)!)
         reduced.state = choice.reduced ? .on : .off
         for c in [format, reduced] as [NSControl] { c.target = self; c.action = #selector(changed) }
-        let row = NSStackView(views: [NSTextField(labelWithString: "Format :"), format, reduced])
+        let row = NSStackView(views: [NSTextField(labelWithString: tr("Format :")), format, reduced])
         row.spacing = 10
         row.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         row.setFrameSize(row.fittingSize)

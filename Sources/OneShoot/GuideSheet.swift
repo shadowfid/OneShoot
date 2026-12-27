@@ -18,8 +18,8 @@ struct GuideSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Guide pas à pas").font(.system(size: 18, weight: .bold))
-            TextField("Titre du guide", text: $title).textFieldStyle(.roundedBorder).font(.system(size: 14))
+            Text(tr("Guide pas à pas")).font(.system(size: 18, weight: .bold))
+            TextField(tr("Titre du guide"), text: $title).textFieldStyle(.roundedBorder).font(.system(size: 14))
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(steps.enumerated()), id: \.element) { i, id in
@@ -29,10 +29,10 @@ struct GuideSheet: View {
                 .padding(.trailing, 12)
             }
             HStack(spacing: 8) {
-                Text("Le texte de chaque étape est gardé avec la capture.").font(.system(size: 12)).foregroundStyle(Theme.slate)
+                Text(tr("Le texte de chaque étape est gardé avec la capture.")).font(.system(size: 12)).foregroundStyle(Theme.slate)
                 Spacer()
-                Button("Annuler") { finish() }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
-                Button("Créer le PDF") {
+                Button(tr("Annuler")) { finish() }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
+                Button(tr("Créer le PDF")) {
                     model.exportGuide(title: title, steps: steps.map { ($0, notes[$0] ?? "") })
                     finish()
                 }
@@ -53,12 +53,12 @@ struct GuideSheet: View {
             Text("\(i + 1)").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 24, height: 24).background(Circle().fill(Theme.deepRed))
             Thumb(store: model.store, rec: rec).frame(width: 150, height: 94).background(Theme.canvas).clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line))
-            TextField("Que faut-il faire à cette étape ?", text: Binding(get: { notes[rec.id] ?? "" }, set: { notes[rec.id] = $0 }), axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(3...8).accessibilityLabel("Texte de l’étape \(i + 1)")
+            TextField(tr("Que faut-il faire à cette étape ?"), text: Binding(get: { notes[rec.id] ?? "" }, set: { notes[rec.id] = $0 }), axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(3...8).accessibilityLabel(tr("Texte de l’étape \(i + 1)"))
             VStack(spacing: 4) {
-                small("chevron.up", "Monter l’étape \(i + 1)", i > 0) { steps.swapAt(i, i - 1) }
-                small("chevron.down", "Descendre l’étape \(i + 1)", i < steps.count - 1) { steps.swapAt(i, i + 1) }
-                small("xmark", "Retirer l’étape \(i + 1)", steps.count > 1) { model.setNote(rec.id, notes[rec.id] ?? ""); steps.remove(at: i) }
+                small("chevron.up", tr("Monter l’étape \(i + 1)"), i > 0) { steps.swapAt(i, i - 1) }
+                small("chevron.down", tr("Descendre l’étape \(i + 1)"), i < steps.count - 1) { steps.swapAt(i, i + 1) }
+                small("xmark", tr("Retirer l’étape \(i + 1)"), steps.count > 1) { model.setNote(rec.id, notes[rec.id] ?? ""); steps.remove(at: i) }
             }
         }
     }

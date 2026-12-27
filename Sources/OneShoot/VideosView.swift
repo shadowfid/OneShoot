@@ -20,30 +20,30 @@ struct RecordMenu: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(onlySound ? "Enregistrer un son" : "Enregistrer une vidéo").font(.system(size: 15, weight: .bold))
+            Text(onlySound ? tr("Enregistrer un son") : tr("Enregistrer une vidéo")).font(.system(size: 15, weight: .bold))
             if videos.record != nil {
-                HStack { Text("Sur").font(.system(size: 13)); Spacer(); TargetMenu(videos: videos).frame(maxWidth: 210) }
-                if onlySound { Text("Le montage défile pendant que vous parlez. Un casque évite que le micro l’entende.").font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true) }
+                HStack { Text(tr("Sur")).font(.system(size: 13)); Spacer(); TargetMenu(videos: videos).frame(maxWidth: 210) }
+                if onlySound { Text(tr("Le montage défile pendant que vous parlez. Un casque évite que le micro l’entende.")).font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true) }
             }
             if !onlySound {
             // Une piste choisie pour un son décide déjà de l'enregistrer.
-            option("Son du Mac", take?.system != nil ? .constant(true) : $videos.options.system).disabled(take?.system != nil)
-            option("Micro", take?.mic != nil ? .constant(true) : $videos.options.mic).disabled(take?.mic != nil).help("macOS demande votre accord la première fois")
-            option("Pointeur de la souris", $videos.options.pointer)
-            if RecordOptions.canShowClicks { option("Montrer les clics", $videos.options.clicks).disabled(!videos.options.pointer) }
+            option(tr("Son du Mac"), take?.system != nil ? .constant(true) : $videos.options.system).disabled(take?.system != nil)
+            option(tr("Micro"), take?.mic != nil ? .constant(true) : $videos.options.mic).disabled(take?.mic != nil).help(tr("macOS demande votre accord la première fois"))
+            option(tr("Pointeur de la souris"), $videos.options.pointer)
+            if RecordOptions.canShowClicks { option(tr("Montrer les clics"), $videos.options.clicks).disabled(!videos.options.pointer) }
             }
-            option("Décompte de 3 secondes", $videos.options.countdown)
+            option(tr("Décompte de 3 secondes"), $videos.options.countdown)
             if !onlySound { HStack {
-                Text("Images par seconde").font(.system(size: 13))
+                Text(tr("Images par seconde")).font(.system(size: 13))
                 Spacer()
-                Picker("Images par seconde", selection: $videos.options.fps) { Text("30").tag(30); Text("60").tag(60) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Picker(tr("Images par seconde"), selection: $videos.options.fps) { Text("30").tag(30); Text("60").tag(60) }.pickerStyle(.segmented).labelsHidden().fixedSize()
             } }
             Divider()
-            if onlySound { Button { start(.interactive) } label: { Label("Enregistrer", systemImage: "mic") }.buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction) } else { HStack(spacing: 8) {
-                Button { start(.interactive) } label: { Label("Zone ou fenêtre", systemImage: "record.circle") }.buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction)
-                Button { start(.fullScreen) } label: { Label("Écran", systemImage: "display") }.buttonStyle(BoxButton())
+            if onlySound { Button { start(.interactive) } label: { Label(tr("Enregistrer"), systemImage: "mic") }.buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction) } else { HStack(spacing: 8) {
+                Button { start(.interactive) } label: { Label(tr("Zone ou fenêtre"), systemImage: "record.circle") }.buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction)
+                Button { start(.fullScreen) } label: { Label(tr("Écran"), systemImage: "display") }.buttonStyle(BoxButton())
             } }
-            Text(keys.label(.record).map { "\($0) démarre et arrête, depuis n’importe quelle app." } ?? "Pour arrêter : « Terminer », ou l’icône dans la barre de menus.")
+            Text(keys.label(.record).map { tr("\($0) démarre et arrête, depuis n’importe quelle app.") } ?? tr("Pour arrêter : « Terminer », ou l’icône dans la barre de menus."))
                 .font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16).frame(width: 300, alignment: .leading).foregroundStyle(Theme.navy).tint(Theme.deepRed)
@@ -58,10 +58,10 @@ struct VideosView: View {
     var body: some View {
         if let r = videos.record { StudioView(videos: videos, record: r).id(r.id) } else if videos.records.isEmpty {
             VStack(spacing: 12) {
-                Text("Aucune vidéo pour l’instant").font(.system(size: 20, weight: .bold))
-                Text("Filmez une zone, une fenêtre ou tout l’écran. Vos vidéos restent sur ce Mac.").foregroundStyle(Theme.slate)
+                Text(tr("Aucune vidéo pour l’instant")).font(.system(size: 20, weight: .bold))
+                Text(tr("Filmez une zone, une fenêtre ou tout l’écran. Vos vidéos restent sur ce Mac.")).foregroundStyle(Theme.slate)
                 HStack(spacing: 8) {
-                    Button { record(.interactive) } label: { Label("Enregistrer une vidéo", systemImage: "record.circle") }.buttonStyle(BoxButton(filled: true))
+                    Button { record(.interactive) } label: { Label(tr("Enregistrer une vidéo"), systemImage: "record.circle") }.buttonStyle(BoxButton(filled: true))
                     importButton
                 }
             }
@@ -70,7 +70,7 @@ struct VideosView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack {
-                        Text(videos.records.count == 1 ? "1 vidéo" : "\(videos.records.count) vidéos").font(.system(size: 15, weight: .bold))
+                        Text(videos.records.count == 1 ? tr("1 vidéo") : tr("\(videos.records.count) vidéos")).font(.system(size: 15, weight: .bold))
                         Spacer()
                         if videos.importing { ProgressView().controlSize(.small) }
                         importButton
@@ -84,8 +84,8 @@ struct VideosView: View {
         }
     }
     private var importButton: some View {
-        Button { if let u = videos.chooseFile() { Task { await videos.bring(u) } } } label: { Label("Importer…", systemImage: "square.and.arrow.down") }
-            .buttonStyle(BoxButton()).disabled(videos.importing).help("Une vidéo MP4 ou MOV de votre Mac")
+        Button { if let u = videos.chooseFile() { Task { await videos.bring(u) } } } label: { Label(tr("Importer…"), systemImage: "square.and.arrow.down") }
+            .buttonStyle(BoxButton()).disabled(videos.importing).help(tr("Une vidéo MP4 ou MOV de votre Mac"))
     }
 }
 
@@ -109,23 +109,23 @@ private struct VideoCell: View {
                         .padding(.horizontal, 6).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(Theme.navy)).padding(6)
                 }
                 Text(record.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(record.createdAt.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Locale(identifier: "fr_FR")))).font(.system(size: 12)).foregroundStyle(Theme.slate)
+                Text(record.createdAt.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Language.locale))).font(.system(size: 12)).foregroundStyle(Theme.slate)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(record.title).accessibilityLabel("\(record.title), \(clock(record.edit.length))")
         .onAppear { if videos.thumbs[record.id] == nil { videos.draw(record.id) } }
         .contextMenu {
-            Button("Ouvrir") { videos.open(record.id) }
-            Button("Renommer…") { name = record.title; renaming = true }
+            Button(tr("Ouvrir")) { videos.open(record.id) }
+            Button(tr("Renommer…")) { name = record.title; renaming = true }
             ExportItems(videos: videos, record: record)
             Divider()
-            Button("Mettre à la corbeille", role: .destructive) { videos.delete(record.id) }
+            Button(tr("Mettre à la corbeille"), role: .destructive) { videos.delete(record.id) }
         }
-        .alert("Renommer la vidéo", isPresented: $renaming) {
-            TextField("Titre", text: $name)
-            Button("Renommer") { videos.rename(record.id, to: name) }
-            Button("Annuler", role: .cancel) {}
+        .alert(tr("Renommer la vidéo"), isPresented: $renaming) {
+            TextField(tr("Titre"), text: $name)
+            Button(tr("Renommer")) { videos.rename(record.id, to: name) }
+            Button(tr("Annuler"), role: .cancel) {}
         }
     }
 }
@@ -134,9 +134,9 @@ struct ExportItems: View {
     @ObservedObject var videos: VideoModel
     let record: VideoRecord
     var body: some View {
-        Menu("Exporter") {
+        Menu(tr("Exporter")) {
             ForEach(VideoFormat.allCases, id: \.self) { f in
-                Button(f.fits(record.edit.length) ? f.label : "GIF animé : une minute au plus") { videos.export(record.id, f) }.disabled(videos.progress != nil || !f.fits(record.edit.length))
+                Button(f.fits(record.edit.length) ? f.label : tr("GIF animé : une minute au plus")) { videos.export(record.id, f) }.disabled(videos.progress != nil || !f.fits(record.edit.length))
             }
         }
     }

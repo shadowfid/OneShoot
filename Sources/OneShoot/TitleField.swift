@@ -1,3 +1,4 @@
+import OneShootCore
 import SwiftUI
 
 /// Titre d'une capture posée. Il est gardé avec Entrée, ou en quittant le champ.
@@ -14,7 +15,7 @@ struct TitleField: View {
     }
 
     var body: some View {
-        TextField("Sans titre", text: $draft).textFieldStyle(.roundedBorder).focused($writing)
+        TextField(tr("Sans titre"), text: $draft).textFieldStyle(.roundedBorder).focused($writing)
             .onSubmit { model.setTitle(draft, of: id) }
             .onChange(of: writing) { _, on in if !on { model.setTitle(draft, of: id) } }
             .onChange(of: title) { _, now in draft = now } // annulation, ou retrait de tous les titres

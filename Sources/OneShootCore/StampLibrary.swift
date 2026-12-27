@@ -59,7 +59,7 @@ extension CaptureStore {
 
     /// Copie des images dans la bibliothèque de tampons. Un dossier est pris avec ses sous-dossiers, et son nom devient la catégorie.
     /// La même icône fournie en PNG et en SVG n'est prise qu'une fois. Les fichiers d'origine ne changent pas.
-    public func importStamps(_ urls: [URL], loose: String = "Importés") throws -> ImportResult {
+    public func importStamps(_ urls: [URL], loose: String = tr("Importés")) throws -> ImportResult {
         let fm = FileManager.default, kinds = ["png", "svg", "webp", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "icns"] // du meilleur choix au moins bon
         var found: [String: (URL, String, String, Int)] = [:], order: [String] = []
         func take(_ u: URL, _ category: String, alone: Bool) {
@@ -109,7 +109,7 @@ extension CaptureStore {
     private static func clean(_ s: String) -> String {
         let t = s.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: " ")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ").drop { $0 == "." }.prefix(60)
-        return t.isEmpty ? "Sans nom" : String(t)
+        return t.isEmpty ? tr("Sans nom") : String(t)
     }
     private static func isPlainFolder(_ s: String) -> Bool {
         ["png", "svg", "icons", "icon", "webp", "jpg", "images"].contains(s.lowercased()) || s.allSatisfy { $0.isNumber || "xXpP@ ".contains($0) }

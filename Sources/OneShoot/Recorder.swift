@@ -22,9 +22,9 @@ enum RecordError: LocalizedError {
     case microphone, noMicrophone, tooSmall
     var errorDescription: String? {
         switch self {
-        case .microphone: "macOS bloque le micro pour OneShoot. Activez-le dans Réglages Système > Confidentialité et sécurité > Micro, ou éteignez le micro dans « Enregistrer »."
-        case .noMicrophone: "Aucun micro n’a été trouvé. Branchez-en un, ou éteignez le micro dans « Enregistrer »."
-        case .tooSmall: "Cette zone est trop petite pour une vidéo."
+        case .microphone: tr("macOS bloque le micro pour OneShoot. Activez-le dans Réglages Système > Confidentialité et sécurité > Micro, ou éteignez le micro dans « Enregistrer ».")
+        case .noMicrophone: tr("Aucun micro n’a été trouvé. Branchez-en un, ou éteignez le micro dans « Enregistrer ».")
+        case .tooSmall: tr("Cette zone est trop petite pour une vidéo.")
         }
     }
 }
@@ -129,7 +129,7 @@ final class Recorder {
         tap.micClock = mic?.synchronizationClock
         do { try await stream?.startCapture() } catch { mic?.stopRunning(); throw error }
         since = Date()
-        awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Enregistrement de l’écran")
+        awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: tr("Enregistrement de l’écran"))
     }
 
     private static func microphone(_ tap: Tap) throws -> AVCaptureSession {

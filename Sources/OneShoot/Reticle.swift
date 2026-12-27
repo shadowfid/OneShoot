@@ -7,16 +7,16 @@ struct Reticle: Codable, Equatable {
         case lines, target, cross, corners
         var label: String {
             switch self {
-            case .lines: return "Grand repère"
-            case .target: return "Cible"
-            case .cross: return "Croix"
-            case .corners: return "Viseur"
+            case .lines: return tr("Grand repère")
+            case .target: return tr("Cible")
+            case .cross: return tr("Croix")
+            case .corners: return tr("Viseur")
             }
         }
     }
     enum Size: String, Codable, CaseIterable {
         case medium, large, huge
-        var label: String { self == .medium ? "Normale" : self == .large ? "Grande" : "Très grande" }
+        var label: String { self == .medium ? tr("Normale") : self == .large ? tr("Grande") : tr("Très grande") }
         /// Largeur de la mire, en points.
         var side: CGFloat { self == .medium ? 52 : self == .large ? 76 : 108 }
         var line: CGFloat { self == .medium ? 2 : self == .large ? 2.5 : 3 }
@@ -25,7 +25,7 @@ struct Reticle: Codable, Equatable {
     }
     enum Tint: String, Codable, CaseIterable {
         case red, green, yellow, blue, white
-        var label: String { switch self { case .red: "Rouge"; case .green: "Vert"; case .yellow: "Jaune"; case .blue: "Bleu"; case .white: "Blanc" } }
+        var label: String { switch self { case .red: tr("Rouge"); case .green: tr("Vert"); case .yellow: tr("Jaune"); case .blue: tr("Bleu"); case .white: tr("Blanc") } }
         var color: CGColor {
             switch self {
             case .red: return Theme.redNS.cgColor

@@ -172,15 +172,15 @@ struct CapturePanelView: View {
     /// Poignée, fermeture, et retour sous l'icône une fois déplacé.
     private var bar: some View {
         ZStack {
-            DragHandle { holder.dropped() }.help("Glissez pour déplacer le widget")
+            DragHandle { holder.dropped() }.help(tr("Glissez pour déplacer le widget"))
             Capsule().fill(Theme.slate.opacity(0.45)).frame(width: 44, height: 5).allowsHitTesting(false)
             HStack {
                 Button { holder.close() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).help("Fermer").accessibilityLabel("Fermer le widget")
+                    .buttonStyle(.plain).help(tr("Fermer")).accessibilityLabel(tr("Fermer le widget"))
                 Spacer()
                 if holder.free {
-                    Button { holder.attach() } label: { Label("Remettre sous l’icône", systemImage: "menubar.arrow.up.rectangle").font(.system(size: 12, weight: .semibold)).frame(height: 28).contentShape(Rectangle()) }
-                        .buttonStyle(.plain).help("Le widget reprend sa place sous la barre de menus")
+                    Button { holder.attach() } label: { Label(tr("Remettre sous l’icône"), systemImage: "menubar.arrow.up.rectangle").font(.system(size: 12, weight: .semibold)).frame(height: 28).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help(tr("Le widget reprend sa place sous la barre de menus"))
                 }
             }
             .padding(.horizontal, 10)
@@ -192,24 +192,24 @@ struct CapturePanelView: View {
     private var photo: some View {
         HStack(alignment: .center, spacing: 22) {
             VStack(alignment: .leading, spacing: 12) {
-                row("Capturer") { Picker("Capturer", selection: $model.mode) { ForEach(CaptureMode.allCases, id: \.self) { Text($0.label).tag($0) } } }
-                row("Copier") { Picker("Copier", selection: $model.copies) { ForEach(Copies.allCases, id: \.self) { Text($0.label).tag($0) } } }
-                row("Fond") {
-                    Picker("Fond", selection: $model.effect) {
-                        Text("Aucun").tag(Backdrop.Tint?.none)
+                row(tr("Capturer")) { Picker(tr("Capturer"), selection: $model.mode) { ForEach(CaptureMode.allCases, id: \.self) { Text($0.label).tag($0) } } }
+                row(tr("Copier")) { Picker(tr("Copier"), selection: $model.copies) { ForEach(Copies.allCases, id: \.self) { Text($0.label).tag($0) } } }
+                row(tr("Fond")) {
+                    Picker(tr("Fond"), selection: $model.effect) {
+                        Text(tr("Aucun")).tag(Backdrop.Tint?.none)
                         ForEach(Backdrop.Tint.allCases, id: \.self) { Text($0.label).tag(Backdrop.Tint?.some($0)) }
                     }
                 }
             }
             VStack(alignment: .leading, spacing: 13) {
-                toggle("Ouvrir l’éditeur", Binding(get: { !model.useVignette }, set: { model.useVignette = !$0 }))
-                    .help("Sinon, une petite vignette s’affiche en bas de l’écran")
-                toggle("Pointeur de la souris", $model.showPointer)
+                toggle(tr("Ouvrir l’éditeur"), Binding(get: { !model.useVignette }, set: { model.useVignette = !$0 }))
+                    .help(tr("Sinon, une petite vignette s’affiche en bas de l’écran"))
+                toggle(tr("Pointeur de la souris"), $model.showPointer)
                 HStack(spacing: 6) {
-                    Menu("Minuteur : \(model.timer.seconds) s") { ForEach(CaptureTimer.choices, id: \.self) { n in Button("\(n) secondes") { model.timer = CaptureTimer(on: true, seconds: n) } } }
+                    Menu(tr("Minuteur : \(model.timer.seconds) s")) { ForEach(CaptureTimer.choices, id: \.self) { n in Button(tr("\(n) secondes")) { model.timer = CaptureTimer(on: true, seconds: n) } } }
                         .menuStyle(.borderlessButton).tint(Theme.navy).fixedSize()
                     Spacer(minLength: 0)
-                    Toggle("Minuteur", isOn: $model.timer.on).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    Toggle(tr("Minuteur"), isOn: $model.timer.on).toggleStyle(.switch).controlSize(.small).labelsHidden()
                 }
             }
             .frame(width: 180)
@@ -217,7 +217,7 @@ struct CapturePanelView: View {
                 Button { actions.capture(model.recipe) } label: {
                     VStack(spacing: 3) {
                         Image(systemName: model.timer.on ? "timer" : "camera.viewfinder").font(.system(size: 24, weight: .medium))
-                        Text("Capturer").font(.system(size: 13, weight: .bold))
+                        Text(tr("Capturer")).font(.system(size: 13, weight: .bold))
                     }
                     .foregroundStyle(.white).frame(width: 92, height: 92).background(Circle().fill(Theme.deepRed))
                         .overlay(Circle().strokeBorder(Theme.blue, lineWidth: 2)).contentShape(Circle())
@@ -235,15 +235,15 @@ struct CapturePanelView: View {
             PanelTop(videos: model.videos, keys: keys, record: actions.record, typing: renaming != nil) { photo }
             Divider()
             HStack(spacing: 8) {
-                Text("Préréglages d’image").font(.system(size: 14, weight: .bold))
-                Button { if let p = model.addPreset() { edit(p) } } label: { Label("Garder ces réglages", systemImage: "plus") }.buttonStyle(BoxButton())
-                    .disabled(model.presets.count >= Preset.most).help("Enregistre les choix du haut sous un nom")
+                Text(tr("Préréglages d’image")).font(.system(size: 14, weight: .bold))
+                Button { if let p = model.addPreset() { edit(p) } } label: { Label(tr("Garder ces réglages"), systemImage: "plus") }.buttonStyle(BoxButton())
+                    .disabled(model.presets.count >= Preset.most).help(tr("Enregistre les choix du haut sous un nom"))
                 Spacer()
-                Button(action: actions.open) { Label("Ouvrir OneShoot", systemImage: "macwindow") }.buttonStyle(BoxButton())
-                Button(action: actions.quit) { Image(systemName: "power") }.buttonStyle(BoxButton()).help("Quitter OneShoot").accessibilityLabel("Quitter OneShoot")
+                Button(action: actions.open) { Label(tr("Ouvrir OneShoot"), systemImage: "macwindow") }.buttonStyle(BoxButton())
+                Button(action: actions.quit) { Image(systemName: "power") }.buttonStyle(BoxButton()).help(tr("Quitter OneShoot")).accessibilityLabel(tr("Quitter OneShoot"))
             }
             .padding(.horizontal, 18).frame(height: 52)
-            if let m = keys.message ?? (keys.recording == nil ? nil : "Appuyez sur la nouvelle combinaison. ⌫ retire le raccourci, Échap annule.") {
+            if let m = keys.message ?? (keys.recording == nil ? nil : tr("Appuyez sur la nouvelle combinaison. ⌫ retire le raccourci, Échap annule.")) {
                 Text(m).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.deepRed).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 18).padding(.bottom, 8)
             }
@@ -251,7 +251,7 @@ struct CapturePanelView: View {
                 VStack(spacing: 4) {
                     ForEach(model.presets) { p in line(p) }
                     if model.presets.isEmpty {
-                        Text("Choisissez vos réglages en haut, puis « Garder ces réglages » pour les retrouver ici.")
+                        Text(tr("Choisissez vos réglages en haut, puis « Garder ces réglages » pour les retrouver ici."))
                             .font(.system(size: 13)).foregroundStyle(Theme.slate).padding(.top, 24)
                     }
                 }
@@ -287,7 +287,7 @@ struct CapturePanelView: View {
         let command = Command.preset(p.id), active = keys.recording == command
         return HStack(spacing: 10) {
             if renaming == p.id {
-                TextField("Nom", text: $name).textFieldStyle(.roundedBorder).focused($naming).onSubmit(endRenaming).onAppear { naming = true }
+                TextField(tr("Nom"), text: $name).textFieldStyle(.roundedBorder).focused($naming).onSubmit(endRenaming).onAppear { naming = true }
                 Button("OK", action: endRenaming).buttonStyle(BoxButton())
             } else {
                 Button { actions.capture(p.recipe) } label: {
@@ -298,21 +298,21 @@ struct CapturePanelView: View {
                     }
                     .frame(maxHeight: .infinity).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("Capturer avec ce préréglage")
+                .buttonStyle(.plain).help(tr("Capturer avec ce préréglage"))
                 Button { active ? keys.stopRecording() : keys.record(command) } label: {
-                    Text(active ? "Appuyez…" : keys.label(command) ?? "+ Raccourci").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(active ? tr("Appuyez…") : keys.label(command) ?? tr("+ Raccourci")).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         .foregroundStyle(active ? .white : keys.label(command) == nil ? Theme.slate : Theme.navy).frame(width: 96, height: 26)
                         .background(RoundedRectangle(cornerRadius: 5).fill(active ? Theme.navy : Theme.canvas)).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Raccourci pour \(p.name) : \(keys.label(command) ?? "aucun")")
+                .buttonStyle(.plain).accessibilityLabel(tr("Raccourci pour \(p.name) : \(keys.label(command) ?? tr("aucun"))"))
                 Menu {
-                    Button("Renommer") { edit(p) }
-                    Button("Remplacer par les réglages du haut") { model.replacePreset(p.id) }
-                    Button("Reprendre ces réglages en haut") { model.recipe = p.recipe }
+                    Button(tr("Renommer")) { edit(p) }
+                    Button(tr("Remplacer par les réglages du haut")) { model.replacePreset(p.id) }
+                    Button(tr("Reprendre ces réglages en haut")) { model.recipe = p.recipe }
                     Divider()
-                    Button("Supprimer") { model.removePreset(p.id) }
+                    Button(tr("Supprimer")) { model.removePreset(p.id) }
                 } label: { Image(systemName: "ellipsis.circle").font(.system(size: 15)) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.navy).frame(width: 26).accessibilityLabel("Actions pour \(p.name)")
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.navy).frame(width: 26).accessibilityLabel(tr("Actions pour \(p.name)"))
             }
         }
         .padding(.horizontal, 10).frame(height: 40)
@@ -332,7 +332,7 @@ private struct PanelTop<Photo: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Capturer", selection: Binding(get: { videos.options.widget == true }, set: { videos.options.widget = $0 })) { Text("Image").tag(false); Text("Vidéo").tag(true) }
+            Picker(tr("Capturer"), selection: Binding(get: { videos.options.widget == true }, set: { videos.options.widget = $0 })) { Text(tr("Image")).tag(false); Text(tr("Vidéo")).tag(true) }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 220).padding(.top, 8)
             if videos.options.widget == true { film } else { photo }
         }
@@ -342,29 +342,29 @@ private struct PanelTop<Photo: View>: View {
     private var film: some View {
         HStack(alignment: .center, spacing: 22) {
             VStack(alignment: .leading, spacing: 12) {
-                row("Filmer") {
-                    Picker("Filmer", selection: Binding(get: { videos.options.whole == true }, set: { videos.options.whole = $0 })) { Text("Zone ou fenêtre").tag(false); Text("Écran entier").tag(true) }
+                row(tr("Filmer")) {
+                    Picker(tr("Filmer"), selection: Binding(get: { videos.options.whole == true }, set: { videos.options.whole = $0 })) { Text(tr("Zone ou fenêtre")).tag(false); Text(tr("Écran entier")).tag(true) }
                         .pickerStyle(.menu).labelsHidden()
                 }
                 .disabled(onlySound)
-                row("Images") {
-                    Picker("Images par seconde", selection: $videos.options.fps) { Text("30 par seconde").tag(30); Text("60 par seconde").tag(60) }.pickerStyle(.menu).labelsHidden()
+                row(tr("Images")) {
+                    Picker(tr("Images par seconde"), selection: $videos.options.fps) { Text(tr("30 par seconde")).tag(30); Text(tr("60 par seconde")).tag(60) }.pickerStyle(.menu).labelsHidden()
                 }
                 .disabled(onlySound)
-                row("Sur") { if videos.record == nil { Text("Une nouvelle vidéo").font(.system(size: 13)).padding(.leading, 8) } else { TargetMenu(videos: videos) } }
+                row(tr("Sur")) { if videos.record == nil { Text(tr("Une nouvelle vidéo")).font(.system(size: 13)).padding(.leading, 8) } else { TargetMenu(videos: videos) } }
             }
             VStack(alignment: .leading, spacing: 11) {
-                option("Son du Mac", take?.system != nil || onlySound ? .constant(take?.system != nil) : $videos.options.system).disabled(take?.system != nil || onlySound)
-                option("Micro", take?.mic != nil || onlySound ? .constant(take?.mic != nil) : $videos.options.mic).disabled(take?.mic != nil || onlySound)
-                option("Pointeur et clics", Binding(get: { videos.options.pointer }, set: { videos.options.pointer = $0; videos.options.clicks = $0 })).disabled(onlySound)
-                option("Décompte de 3 s", $videos.options.countdown)
+                option(tr("Son du Mac"), take?.system != nil || onlySound ? .constant(take?.system != nil) : $videos.options.system).disabled(take?.system != nil || onlySound)
+                option(tr("Micro"), take?.mic != nil || onlySound ? .constant(take?.mic != nil) : $videos.options.mic).disabled(take?.mic != nil || onlySound)
+                option(tr("Pointeur et clics"), Binding(get: { videos.options.pointer }, set: { videos.options.pointer = $0; videos.options.clicks = $0 })).disabled(onlySound)
+                option(tr("Décompte de 3 s"), $videos.options.countdown)
             }
             .frame(width: 180)
             VStack(spacing: 6) {
                 Button { record(videos.options.mode) } label: {
                     VStack(spacing: 3) {
                         Image(systemName: videos.recording ? "stop.fill" : onlySound ? "mic.fill" : "record.circle").font(.system(size: 24, weight: .medium))
-                        Text(videos.recording ? "Terminer" : "Enregistrer").font(.system(size: 12, weight: .bold))
+                        Text(videos.recording ? tr("Terminer") : tr("Enregistrer")).font(.system(size: 12, weight: .bold))
                     }
                     .foregroundStyle(.white).frame(width: 92, height: 92).background(Circle().fill(Theme.deepRed))
                     .overlay(Circle().strokeBorder(Theme.blue, lineWidth: 2)).contentShape(Circle())

@@ -61,7 +61,7 @@ public enum Guide {
         let titleWidth = width - (logo == nil ? 0 : logoSize.width + 20)
         let heading = styled(title, 24, .bold, navy), headingHeight = min(120, height(heading, titleWidth)), top = margin
         let day = DateFormatter()
-        day.locale = Locale(identifier: "fr_FR"); day.dateStyle = .long
+        day.locale = Language.locale; day.dateStyle = .long
         let pages = layout(steps, from: top + headingHeight + 6 + 16 + 24)
         func write(_ s: NSAttributedString, _ r: CGRect) { s.draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]) }
 
@@ -88,7 +88,7 @@ public enum Guide {
                 ctx.setLineWidth(0.5)
                 ctx.stroke(p.image)
             }
-            write(styled("Page \(n + 1) sur \(pages.count)", 10, .regular, slate), CGRect(x: margin, y: page.height - 40, width: width, height: 14))
+            write(styled(tr("Page \(n + 1) sur \(pages.count)"), 10, .regular, slate), CGRect(x: margin, y: page.height - 40, width: width, height: 14))
             NSGraphicsContext.restoreGraphicsState()
             ctx.endPDFPage()
         }

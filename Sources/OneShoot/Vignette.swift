@@ -59,13 +59,13 @@ struct VignetteView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
             }
             .buttonStyle(.plain).onDrag { model.dragItem(rec) }
-            .help("Cliquer pour annoter, ou glisser vers une autre app").accessibilityLabel("Annoter la capture \(rec.title)")
+            .help(tr("Cliquer pour annoter, ou glisser vers une autre app")).accessibilityLabel(tr("Annoter la capture \(rec.title)"))
             HStack(spacing: 6) {
-                action("Copier", "doc.on.doc") { model.copy(rec.id) }
-                action("Annoter", "pencil") { edit() }
-                action("Épingler", "pin") { model.pin(rec.id) }
-                action("Mettre à la corbeille", "trash") { model.delete(rec.id) }
-                action("Fermer", "xmark") {}
+                action(tr("Copier"), "doc.on.doc") { model.copy(rec.id) }
+                action(tr("Annoter"), "pencil") { edit() }
+                action(tr("Épingler"), "pin") { model.pin(rec.id) }
+                action(tr("Mettre à la corbeille"), "trash") { model.delete(rec.id) }
+                action(tr("Fermer"), "xmark") {}
             }
         }
         .padding(8).frame(width: Vignette.size.width, height: Vignette.size.height)

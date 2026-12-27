@@ -52,9 +52,9 @@ enum CaptureError: LocalizedError {
     case notAllowed, noScreen, replaced
     var errorDescription: String? {
         switch self {
-        case .notAllowed: return "macOS bloque l’enregistrement de l’écran pour OneShoot."
-        case .replaced: return "OneShoot a été mise à jour pendant qu’elle était ouverte."
-        case .noScreen: return "Aucun écran n’a pu être capturé."
+        case .notAllowed: return tr("macOS bloque l’enregistrement de l’écran pour OneShoot.")
+        case .replaced: return tr("OneShoot a été mise à jour pendant qu’elle était ouverte.")
+        case .noScreen: return tr("Aucun écran n’a pu être capturé.")
         }
     }
 }
@@ -199,7 +199,7 @@ enum ScreenCapture {
                   let dict = w[kCGWindowBounds] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: dict),
                   frame.width >= 40, frame.height >= 40 else { return nil }
-            return WindowInfo(id: id, app: w[kCGWindowOwnerName] as? String ?? "Fenêtre",
+            return WindowInfo(id: id, app: w[kCGWindowOwnerName] as? String ?? tr("Fenêtre"),
                               title: w[kCGWindowName] as? String ?? "", frame: frame)
         }
     }

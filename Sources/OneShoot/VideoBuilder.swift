@@ -12,7 +12,7 @@ enum VideoBuilder {
     }
     enum Failure: LocalizedError {
         case missing, silent
-        var errorDescription: String? { self == .silent ? "Ce fichier n’a pas de son lisible." : "Un fichier de cette vidéo est introuvable ou illisible." }
+        var errorDescription: String? { self == .silent ? tr("Ce fichier n’a pas de son lisible.") : tr("Un fichier de cette vidéo est introuvable ou illisible.") }
     }
 
     /// Fiche d'un fichier vidéo, ou rien s'il n'a pas d'image.

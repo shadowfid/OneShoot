@@ -230,3 +230,21 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     let plain = try JSONDecoder().decode(VideoEdit.self, from: JSONSerialization.data(withJSONObject: old))
     #expect(plain.markers.isEmpty && plain.clips == e.clips)
 }
+
+@Test func aStartFindsItsEnd() {
+    var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 20)])
+    func put(_ t: Double, _ name: String) { let id = e.addMarker(at: t); let i = e.markers.firstIndex { $0.id == id }!; e.markers[i].name = name }
+    put(1, "Début de la narration"); put(2, "Début du zoom"); put(3, "Un détail"); put(5, "Fin du zoom"); put(9, "fin de la Narration"); put(12, "DEBUT"); put(14, "Fin")
+    #expect(e.markers.map(\.kind) == [.start, .start, .point, .end, .end, .start, .end])
+    let r = e.stretches(on: e.markerTracks[0].id)
+    #expect(r.map(\.from) == [1, 2, 12] && r.map(\.to) == [9, 5, 14])
+    e.markers[2].chosen = .end // le choix à la main l'emporte sur les mots
+    #expect(e.markers[2].kind == .end && Marker(track: UUID(), time: 0, name: "Finition").kind == .point)
+}
+@Test func anExcerptKeepsOnlyItsPart() throws {
+    var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 4), Clip(media: UUID(), start: 10, end: 18)])
+    e.clips[1].speed = 2
+    let x = try #require(e.excerpt(3, 6))
+    #expect(x.clips.count == 2 && abs(x.length - 3) < 0.001 && x.clips[0].start == 3 && x.clips[1].start == 10 && abs(x.clips[1].end - 14) < 0.001)
+    #expect(e.excerpt(30, 40) == nil && e.excerpt(0, e.length)?.clips == e.clips)
+}

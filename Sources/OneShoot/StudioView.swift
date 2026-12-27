@@ -17,7 +17,7 @@ struct StudioView: View {
             HStack(spacing: 0) {
                 tools
                 Divider()
-                if playback.failed { Text("Un fichier de cette vidéo est introuvable ou illisible.").frame(maxWidth: .infinity, maxHeight: .infinity) } else {
+                if playback.failed { Text(tr("Un fichier de cette vidéo est introuvable ou illisible.")).frame(maxWidth: .infinity, maxHeight: .infinity) } else {
                     StageBox(videos: videos, head: playback.head, playback: playback)
                 }
                 Divider()
@@ -40,20 +40,20 @@ struct StudioView: View {
         .onAppear { videos.playback = playback; playback.show(record, videos.store) }
         .onChange(of: record) { _, r in playback.show(r, videos.store, flat: videos.pickedZoom != nil) }
         .onChange(of: videos.pickedZoom != nil) { _, flat in playback.show(videos.record ?? record, videos.store, flat: flat) }
-        .onDisappear { videos.commit("Modifier"); playback.stop() }
+        .onDisappear { videos.commit(tr("Modifier")); playback.stop() }
     }
 
     private var top: some View {
         HStack(spacing: 8) {
-            Button { videos.open(nil) } label: { Label("Vidéos", systemImage: "chevron.left") }.buttonStyle(BoxButton()).help("Revenir à la liste")
+            Button { videos.open(nil) } label: { Label(tr("Vidéos"), systemImage: "chevron.left") }.buttonStyle(BoxButton()).help(tr("Revenir à la liste"))
             Text(record.title).font(.system(size: 15, weight: .bold)).lineLimit(1)
             Spacer()
-            Button { videos.undo.undo() } label: { Image(systemName: "arrow.uturn.backward") }.buttonStyle(BoxButton()).help("Annuler (⌘Z)").accessibilityLabel("Annuler")
-            Button { videos.undo.redo() } label: { Image(systemName: "arrow.uturn.forward") }.buttonStyle(BoxButton()).help("Rétablir (⇧⌘Z)").accessibilityLabel("Rétablir")
+            Button { videos.undo.undo() } label: { Image(systemName: "arrow.uturn.backward") }.buttonStyle(BoxButton()).help(tr("Annuler (⌘Z)")).accessibilityLabel(tr("Annuler"))
+            Button { videos.undo.redo() } label: { Image(systemName: "arrow.uturn.forward") }.buttonStyle(BoxButton()).help(tr("Rétablir (⇧⌘Z)")).accessibilityLabel(tr("Rétablir"))
             if let p = videos.progress {
                 ProgressView(value: p).frame(width: 110)
                 Text("\(Int(p * 100)) %").font(.system(size: 12)).monospacedDigit().frame(width: 40, alignment: .leading)
-                Button("Arrêter l’export") { videos.cancelExport() }.buttonStyle(BoxButton())
+                Button(tr("Arrêter l’export")) { videos.cancelExport() }.buttonStyle(BoxButton())
             } else { ExportItems(videos: videos, record: record).menuStyle(.button).buttonStyle(BoxButton(filled: true)).fixedSize() }
         }
         .padding(.horizontal, 14).frame(height: 48)
@@ -85,22 +85,22 @@ private struct Transport: View {
     var body: some View {
         HStack(spacing: 8) {
             Button { videos.play(playback) } label: { Image(systemName: head.playing ? "pause.fill" : "play.fill").frame(width: 16) }
-                .buttonStyle(BoxButton(filled: true)).help(head.playing ? "Pause (Espace)" : "Lire (Espace)").accessibilityLabel(head.playing ? "Pause" : "Lire")
+                .buttonStyle(BoxButton(filled: true)).help(head.playing ? tr("Pause (Espace)") : tr("Lire (Espace)")).accessibilityLabel(head.playing ? tr("Pause") : tr("Lire"))
             Text("\(clock(head.time, tenths: true)) / \(clock(videos.state.length, tenths: true))").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(minWidth: 112, alignment: .leading)
-            Button { playback.pause(); videos.split(at: head.time) } label: { Label("Couper ici", systemImage: "scissors") }
-                .buttonStyle(BoxButton()).disabled(!videos.canSplit(at: head.time)).help("Coupe en deux ce qui est choisi, sous la tête de lecture")
-            Button { videos.removePicked() } label: { Label("Supprimer", systemImage: "trash") }
-                .buttonStyle(BoxButton()).disabled(!videos.canRemovePicked).help("Ce qui est choisi dans la frise ou sur l’image (⌫)")
+            Button { playback.pause(); videos.split(at: head.time) } label: { Label(tr("Couper ici"), systemImage: "scissors") }
+                .buttonStyle(BoxButton()).disabled(!videos.canSplit(at: head.time)).help(tr("Coupe en deux ce qui est choisi, sous la tête de lecture"))
+            Button { videos.removePicked() } label: { Label(tr("Supprimer"), systemImage: "trash") }
+                .buttonStyle(BoxButton()).disabled(!videos.canRemovePicked).help(tr("Ce qui est choisi dans la frise ou sur l’image (⌫)"))
             AddMenu(videos: videos, record: record)
             MarkerMenu(videos: videos, playback: playback)
             if videos.importing { ProgressView().controlSize(.small) }
-            if videos.listening { Text("Écoute de la voix…").font(.system(size: 13)).foregroundStyle(Theme.slate).lineLimit(1) }
+            if videos.listening { Text(tr("Écoute de la voix…")).font(.system(size: 13)).foregroundStyle(Theme.slate).lineLimit(1) }
             Spacer(minLength: 0)
             Button { videos.follows.toggle() } label: { Image(systemName: videos.follows ? "link" : "link.badge.plus").foregroundStyle(videos.follows ? Theme.deepRed : Theme.slate) }
-                .buttonStyle(BoxButton()).help(videos.follows ? "Couper la vidéo déplace aussi les autres pistes. Cliquez pour les laisser en place." : "Les autres pistes restent en place quand on coupe la vidéo. Cliquez pour qu’elles suivent.")
-                .accessibilityLabel("Les pistes suivent la vidéo").accessibilityAddTraits(videos.follows ? .isSelected : [])
+                .buttonStyle(BoxButton()).help(videos.follows ? tr("Couper la vidéo déplace aussi les autres pistes. Cliquez pour les laisser en place.") : tr("Les autres pistes restent en place quand on coupe la vidéo. Cliquez pour qu’elles suivent."))
+                .accessibilityLabel(tr("Les pistes suivent la vidéo")).accessibilityAddTraits(videos.follows ? .isSelected : [])
             Image(systemName: "minus.magnifyingglass").foregroundStyle(Theme.slate)
-            Slider(value: $zoom, in: 1...20).frame(width: 110).help("Agrandir la frise").accessibilityLabel("Agrandir la frise")
+            Slider(value: $zoom, in: 1...20).frame(width: 110).help(tr("Agrandir la frise")).accessibilityLabel(tr("Agrandir la frise"))
             Image(systemName: "plus.magnifyingglass").foregroundStyle(Theme.slate)
         }
         .padding(.horizontal, 14).frame(height: 46)
@@ -122,105 +122,118 @@ private struct Inspector: View {
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onChange(of: videos.pick) { _, _ in videos.commit("Modifier le texte") } // un texte en cours de saisie est gardé
+        .onChange(of: videos.pick) { _, _ in videos.commit(tr("Modifier le texte")) } // un texte en cours de saisie est gardé
     }
 
     private func title(_ t: String) -> some View { Text(t).font(.system(size: 15, weight: .bold)) }
     private func label(_ t: String) -> some View { Text(t).font(.system(size: 12)).foregroundStyle(Theme.slate) }
 
     @ViewBuilder private var tips: some View {
-        title("Montage")
-        ForEach(["Couper : placez le trait rouge, puis « Couper ici ».", "Raccourcir : tirez le bord d’un passage dans la frise.", "Changer l’ordre : glissez un passage.",
-                 "Annoter : choisissez un outil à gauche, puis dessinez sur l’image.", "Ajouter une voix, une musique ou un sous-titre : « Ajouter ».", "Poser un repère : touche M, même pendant la lecture. ↑ et ↓ vont de l’un à l’autre.", "Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer ».", "Vos fichiers d’origine ne changent jamais."], id: \.self) {
+        title(tr("Montage"))
+        ForEach([tr("Couper : placez le trait rouge, puis « Couper ici »."), tr("Raccourcir : tirez le bord d’un passage dans la frise."), tr("Changer l’ordre : glissez un passage."),
+                 tr("Annoter : choisissez un outil à gauche, puis dessinez sur l’image."), tr("Ajouter une voix, une musique ou un sous-titre : « Ajouter »."), tr("Poser un repère : touche M, ou I pour un début et O pour une fin. ↑ et ↓ vont de l’un à l’autre."), tr("Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer »."), tr("Vos fichiers d’origine ne changent jamais.")], id: \.self) {
             Text($0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     @ViewBuilder private func clip(_ c: Clip) -> some View {
-        title("Passage")
-        label("Durée : \(clock(c.length, tenths: true))")
+        title(tr("Passage"))
+        label(tr("Durée : \(clock(c.length, tenths: true))"))
         VStack(alignment: .leading, spacing: 6) {
-            label("Vitesse")
-            Picker("Vitesse", selection: Binding(get: { c.speed }, set: { var n = c; n.speed = $0; videos.update(n); videos.commit("Changer la vitesse") })) {
-                ForEach(Self.speeds, id: \.self) { Text($0 == 1 ? "Normale" : "\($0.formatted(.number.locale(Locale(identifier: "fr_FR"))))×").tag($0) }
+            label(tr("Vitesse"))
+            Picker(tr("Vitesse"), selection: Binding(get: { c.speed }, set: { var n = c; n.speed = $0; videos.update(n); videos.commit(tr("Changer la vitesse")) })) {
+                ForEach(Self.speeds, id: \.self) { Text($0 == 1 ? tr("Normale") : "\($0.formatted(.number.locale(Language.locale)))×").tag($0) }
             }
             .labelsHidden()
         }
         VStack(alignment: .leading, spacing: 6) {
-            label("Son : \(Int((c.volume * 100).rounded())) %")
-            Slider(value: Binding(get: { c.volume }, set: { var n = c; n.volume = $0; videos.update(n) }), in: 0...1) { if !$0 { videos.commit("Changer le son") } }.accessibilityLabel("Volume du passage")
-            Button(c.volume == 0 ? "Remettre le son" : "Couper le son") { var n = c; n.volume = c.volume == 0 ? 1 : 0; videos.update(n); videos.commit("Changer le son") }.buttonStyle(BoxButton())
-            if c.volume > 0, !(playback.waves[c.media] ?? []).isEmpty { Button("Détacher le son") { videos.detachSound(c.id) }.buttonStyle(BoxButton()).help("Le met sur une piste à lui, pour le couper ou le déplacer à part") }
+            label(tr("Son : \(Int((c.volume * 100).rounded())) %"))
+            Slider(value: Binding(get: { c.volume }, set: { var n = c; n.volume = $0; videos.update(n) }), in: 0...1) { if !$0 { videos.commit(tr("Changer le son")) } }.accessibilityLabel(tr("Volume du passage"))
+            Button(c.volume == 0 ? tr("Remettre le son") : tr("Couper le son")) { var n = c; n.volume = c.volume == 0 ? 1 : 0; videos.update(n); videos.commit(tr("Changer le son")) }.buttonStyle(BoxButton())
+            if c.volume > 0, !(playback.waves[c.media] ?? []).isEmpty { Button(tr("Détacher le son")) { videos.detachSound(c.id) }.buttonStyle(BoxButton()).help(tr("Le met sur une piste à lui, pour le couper ou le déplacer à part")) }
         }
         if videos.state.clips.first?.id != c.id {
             VStack(alignment: .leading, spacing: 6) {
-                label("Transition avec le passage d’avant")
-                Picker("Transition", selection: Binding(get: { c.blend ?? 0 }, set: { var n = c; n.blend = $0 == 0 ? nil : $0; videos.update(n); videos.commit("Transition") })) {
-                    Text("Aucune").tag(0.0); Text("Fondu de 0,5 s").tag(0.5); Text("Fondu de 1 s").tag(1.0); Text("Fondu de 2 s").tag(2.0)
+                label(tr("Transition avec le passage d’avant"))
+                Picker(tr("Transition"), selection: Binding(get: { c.blend ?? 0 }, set: { var n = c; n.blend = $0 == 0 ? nil : $0; videos.update(n); videos.commit(tr("Transition")) })) {
+                    Text(tr("Aucune")).tag(0.0); Text(tr("Fondu de 0,5 s")).tag(0.5); Text(tr("Fondu de 1 s")).tag(1.0); Text(tr("Fondu de 2 s")).tag(2.0)
                 }
                 .labelsHidden()
             }
         }
-        fades(c.fadeIn, c.fadeOut) { var n = c; n.fadeIn = $0; n.fadeOut = $1; videos.update(n); videos.commit("Fondu") }
+        fades(c.fadeIn, c.fadeOut) { var n = c; n.fadeIn = $0; n.fadeOut = $1; videos.update(n); videos.commit(tr("Fondu")) }
     }
 
     @ViewBuilder private func caption(_ c: Caption) -> some View {
-        title("Sous-titre")
-        TextField("Écrivez ce qui est dit", text: Binding(get: { c.text }, set: { var n = c; n.text = $0; videos.update(n) }), axis: .vertical)
-            .textFieldStyle(.roundedBorder).lineLimit(2...5).focused($writing).onSubmit { videos.commit("Modifier le texte") }
-            .onChange(of: writing) { _, on in if !on { videos.commit("Modifier le texte") } }
+        title(tr("Sous-titre"))
+        TextField(tr("Écrivez ce qui est dit"), text: Binding(get: { c.text }, set: { var n = c; n.text = $0; videos.update(n) }), axis: .vertical)
+            .textFieldStyle(.roundedBorder).lineLimit(2...5).focused($writing).onSubmit { videos.commit(tr("Modifier le texte")) }
+            .onChange(of: writing) { _, on in if !on { videos.commit(tr("Modifier le texte")) } }
             .onAppear { if c.text.isEmpty { writing = true } }
-        Button("Suivant") { playback.pause(); if let t = videos.nextCaption(after: c) { playback.seek(t) } }.buttonStyle(BoxButton(filled: true)).help("Passe au sous-titre suivant, ou en ajoute un juste après")
-        label("Visible \(clock(c.end - c.start, tenths: true)). Tirez sa barre dans la frise pour changer le moment.").fixedSize(horizontal: false, vertical: true)
+        Button(tr("Suivant")) { playback.pause(); if let t = videos.nextCaption(after: c) { playback.seek(t) } }.buttonStyle(BoxButton(filled: true)).help(tr("Passe au sous-titre suivant, ou en ajoute un juste après"))
+        label(tr("Visible \(clock(c.end - c.start, tenths: true)). Tirez sa barre dans la frise pour changer le moment.")).fixedSize(horizontal: false, vertical: true)
         Divider()
         VStack(alignment: .leading, spacing: 6) {
-            label("Pour tous les sous-titres")
-            Picker("Taille", selection: Binding(get: { videos.state.captionLook.size }, set: { videos.state.captionLook.size = $0; videos.commit("Taille des sous-titres") })) {
-                Text("Petit").tag(CaptionLook.Size.small); Text("Moyen").tag(CaptionLook.Size.medium); Text("Grand").tag(CaptionLook.Size.large)
+            label(tr("Pour tous les sous-titres"))
+            Picker(tr("Taille"), selection: Binding(get: { videos.state.captionLook.size }, set: { videos.state.captionLook.size = $0; videos.commit(tr("Taille des sous-titres")) })) {
+                Text(tr("Petit")).tag(CaptionLook.Size.small); Text(tr("Moyen")).tag(CaptionLook.Size.medium); Text(tr("Grand")).tag(CaptionLook.Size.large)
             }
             .pickerStyle(.segmented).labelsHidden()
-            Picker("Place", selection: Binding(get: { videos.state.captionLook.top }, set: { videos.state.captionLook.top = $0; videos.commit("Place des sous-titres") })) { Text("En bas").tag(false); Text("En haut").tag(true) }
+            Picker(tr("Place"), selection: Binding(get: { videos.state.captionLook.top }, set: { videos.state.captionLook.top = $0; videos.commit(tr("Place des sous-titres")) })) { Text(tr("En bas")).tag(false); Text(tr("En haut")).tag(true) }
                 .pickerStyle(.segmented).labelsHidden()
         }
-        Button("Exporter le texte (SRT)…") { videos.exportCaptions() }.buttonStyle(BoxButton()).help("Fichier de sous-titres à part, pour YouTube ou un lecteur vidéo")
-        Button("Supprimer") { videos.removePicked() }.buttonStyle(BoxButton())
+        Button(tr("Exporter le texte (SRT)…")) { videos.exportCaptions() }.buttonStyle(BoxButton()).help(tr("Fichier de sous-titres à part, pour YouTube ou un lecteur vidéo"))
+        Button(tr("Supprimer")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
 
     @ViewBuilder private func marker(_ m: Marker) -> some View {
-        title("Repère")
-        TextField("Ex. : Début de la narration", text: Binding(get: { m.name }, set: { var n = m; n.name = $0; videos.update(n) }))
-            .textFieldStyle(.roundedBorder).focused($writing).onSubmit { videos.commit("Nommer le repère"); writing = false }
-            .onChange(of: writing) { _, on in if !on { videos.commit("Nommer le repère") } }
+        title(tr("Repère"))
+        TextField(tr("Ex. : Début de la narration"), text: Binding(get: { m.name }, set: { var n = m; n.name = $0; videos.update(n) }))
+            .textFieldStyle(.roundedBorder).focused($writing).onSubmit { videos.commit(tr("Nommer le repère")); writing = false }
+            .onChange(of: writing) { _, on in if !on { videos.commit(tr("Nommer le repère")) } }
             .onChange(of: videos.naming, initial: true) { _, id in if id == m.id { writing = true; videos.naming = nil } }
-        swatches(m.color) { var n = m; n.color = $0; videos.update(n); videos.commit("Changer la couleur") }
+        Picker(tr("Sorte"), selection: Binding(get: { m.kind }, set: { var n = m; n.chosen = $0; videos.update(n); videos.commit(tr("Changer le repère")) })) { ForEach(Marker.Kind.allCases, id: \.self) { Text($0.title).tag($0) } }
+            .pickerStyle(.segmented).labelsHidden()
+        swatches(m.color) { var n = m; n.color = $0; videos.update(n); videos.commit(tr("Changer la couleur")) }
         if videos.state.markerTracks.count > 1 {
             VStack(alignment: .leading, spacing: 6) {
-                label("Piste")
-                Picker("Piste", selection: Binding(get: { m.track }, set: { var n = m; n.track = $0; videos.update(n); videos.commit("Déplacer le repère") })) { ForEach(videos.state.markerTracks) { Text($0.name).tag($0.id) } }.labelsHidden()
+                label(tr("Piste"))
+                Picker(tr("Piste"), selection: Binding(get: { m.track }, set: { var n = m; n.track = $0; videos.update(n); videos.commit(tr("Déplacer le repère")) })) { ForEach(videos.state.markerTracks) { Text($0.name).tag($0.id) } }.labelsHidden()
             }
         }
-        HStack(spacing: 6) {
-            Button("Précédent") { _ = videos.goToMarker(playback, forward: false) }.buttonStyle(BoxButton()).help("Repère précédent (↑)")
-            Button("Suivant") { _ = videos.goToMarker(playback, forward: true) }.buttonStyle(BoxButton()).help("Repère suivant (↓)")
+        if let r = videos.state.stretches(on: m.track).first(where: { $0.start.id == m.id || $0.end.id == m.id }) {
+            VStack(alignment: .leading, spacing: 6) {
+                label(tr("Passage de \(clock(r.to - r.from, tenths: true)), du début à la fin"))
+                Menu(tr("Exporter ce passage")) {
+                    ForEach(VideoFormat.allCases, id: \.self) { f in Button(f.label) { playback.pause(); videos.export(record.id, f, part: r.from...r.to) }.disabled(!f.fits(r.to - r.from)) }
+                }
+                .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.progress != nil).help(tr("Écrit seulement cette partie de la vidéo"))
+            }
+        } else if m.kind == .start {
+            Button(tr("Poser la fin ici")) { playback.pause(); videos.closeStretch(m, at: playback.head.time) }.buttonStyle(BoxButton()).help(tr("Placez d’abord le trait rouge à la fin du passage"))
         }
-        Button("Supprimer") { videos.removePicked() }.buttonStyle(BoxButton())
+        HStack(spacing: 6) {
+            Button(tr("Précédent")) { _ = videos.goToMarker(playback, forward: false) }.buttonStyle(BoxButton()).help(tr("Repère précédent (↑)"))
+            Button(tr("Suivant")) { _ = videos.goToMarker(playback, forward: true) }.buttonStyle(BoxButton()).help(tr("Repère suivant (↓)"))
+        }
+        Button(tr("Supprimer")) { videos.removePicked() }.buttonStyle(BoxButton())
         Divider()
         list(m.track, m.id)
-        label("Les repères ne se voient pas dans la vidéo exportée.").fixedSize(horizontal: false, vertical: true)
+        label(tr("Les repères ne se voient pas dans la vidéo exportée.")).fixedSize(horizontal: false, vertical: true)
     }
     @ViewBuilder private func markers(_ id: UUID) -> some View {
-        title(videos.state.markerTracks.first { $0.id == id }?.name ?? "Repères")
+        title(videos.state.markerTracks.first { $0.id == id }?.name ?? tr("Repères"))
         list(id, nil)
-        Button("Poser un repère ici") { playback.pause(); videos.addMarker(at: playback.head.time, on: id) }.buttonStyle(BoxButton(filled: true)).help("À la tête de lecture (M)")
+        Button(tr("Poser un repère ici")) { playback.pause(); videos.addMarker(at: playback.head.time, on: id) }.buttonStyle(BoxButton(filled: true)).help(tr("À la tête de lecture (M)"))
         if !videos.state.spots(on: id).isEmpty {
-            Button("Copier la liste") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(videos.state.list(of: id), forType: .string) }.buttonStyle(BoxButton()).help("Le moment et l’étiquette de chaque repère, un par ligne")
+            Button(tr("Copier la liste")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(videos.state.list(of: id), forType: .string) }.buttonStyle(BoxButton()).help(tr("Le moment et l’étiquette de chaque repère, un par ligne"))
         }
-        label("Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer.").fixedSize(horizontal: false, vertical: true)
-        Button("Supprimer la piste") { videos.removePicked() }.buttonStyle(BoxButton())
+        label(tr("Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer.")).fixedSize(horizontal: false, vertical: true)
+        Button(tr("Supprimer la piste")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
     @ViewBuilder private func list(_ track: UUID, _ now: UUID?) -> some View {
         let spots = videos.state.spots(on: track)
-        if spots.isEmpty { label("Aucun repère sur cette piste.") } else {
+        if spots.isEmpty { label(tr("Aucun repère sur cette piste.")) } else {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(spots.enumerated()), id: \.offset) { _, s in
                     Button { playback.pause(); playback.seek(s.at); videos.pick = .marker(s.marker.id) } label: {
@@ -232,7 +245,7 @@ private struct Inspector: View {
                         }
                         .padding(.vertical, 3).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help("Aller à ce repère")
+                    .buttonStyle(.plain).help(tr("Aller à ce repère"))
                 }
             }
         }
@@ -251,30 +264,30 @@ private struct Inspector: View {
 
     private func volume(_ v: Double, _ set: @escaping (Double) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            label("Son : \(Int((v * 100).rounded())) %")
-            Slider(value: Binding(get: { v }, set: set), in: 0...1) { if !$0 { videos.commit("Changer le son") } }.accessibilityLabel("Volume")
+            label(tr("Son : \(Int((v * 100).rounded())) %"))
+            Slider(value: Binding(get: { v }, set: set), in: 0...1) { if !$0 { videos.commit(tr("Changer le son")) } }.accessibilityLabel(tr("Volume"))
         }
     }
 
     @ViewBuilder private func piece(_ p: Piece) -> some View {
         let t = videos.state.track(p.track), m = record.media(p.media)
-        title(t?.isVideo == true ? "Vidéo par-dessus" : "Son")
-        label("Durée : \(clock(p.length, tenths: true)), sur « \(t?.name ?? "") »")
+        title(t?.isVideo == true ? tr("Vidéo par-dessus") : tr("Son"))
+        label(tr("Durée : \(clock(p.length, tenths: true)), sur « \(t?.name ?? "") »"))
         if t?.isVideo == true, let m {
             let whole = CGRect(x: 0, y: 0, width: 1, height: 1), size = CGSize(width: m.width, height: m.height), all = CGSize(width: record.width, height: record.height)
             VStack(alignment: .leading, spacing: 6) {
-                label("Place sur l’image")
+                label(tr("Place sur l’image"))
                 HStack(spacing: 6) {
-                    ForEach([(Corner.topLeft, "arrow.up.left", "En haut à gauche"), (.topRight, "arrow.up.right", "En haut à droite"), (.bottomLeft, "arrow.down.left", "En bas à gauche"), (.bottomRight, "arrow.down.right", "En bas à droite")], id: \.2) { c, symbol, name in
+                    ForEach([(Corner.topLeft, "arrow.up.left", tr("En haut à gauche")), (.topRight, "arrow.up.right", tr("En haut à droite")), (.bottomLeft, "arrow.down.left", tr("En bas à gauche")), (.bottomRight, "arrow.down.right", tr("En bas à droite"))], id: \.2) { c, symbol, name in
                         Button { place(p, c.box(for: size, in: all)) } label: { Image(systemName: symbol).frame(width: 14) }.buttonStyle(BoxButton()).help(name).accessibilityLabel(name)
                     }
                 }
-                Button("Toute l’image") { place(p, whole) }.buttonStyle(BoxButton())
-                label("Ou glissez-la sur l’image, et tirez un coin.")
+                Button(tr("Toute l’image")) { place(p, whole) }.buttonStyle(BoxButton())
+                label(tr("Ou glissez-la sur l’image, et tirez un coin."))
             }
         }
         volume(p.volume) { var q = p; q.volume = $0; videos.update(q) }
-        fades(p.fadeIn, p.fadeOut) { var q = p; q.fadeIn = $0; q.fadeOut = $1; videos.update(q); videos.commit("Fondu") }
+        fades(p.fadeIn, p.fadeOut) { var q = p; q.fadeIn = $0; q.fadeOut = $1; videos.update(q); videos.commit(tr("Fondu")) }
     }
 
     private func fades(_ a: Double?, _ b: Double?, _ set: @escaping (Double?, Double?) -> Void) -> some View {
@@ -282,46 +295,46 @@ private struct Inspector: View {
             HStack {
                 Text(name).font(.system(size: 13))
                 Spacer()
-                Picker(name, selection: Binding(get: { v ?? 0 }, set: { to($0 == 0 ? nil : $0) })) { Text("Aucun").tag(0.0); Text("0,5 s").tag(0.5); Text("1 s").tag(1.0); Text("2 s").tag(2.0); Text("3 s").tag(3.0) }.labelsHidden().fixedSize()
+                Picker(name, selection: Binding(get: { v ?? 0 }, set: { to($0 == 0 ? nil : $0) })) { Text(tr("Aucun")).tag(0.0); Text("0,5 s").tag(0.5); Text("1 s").tag(1.0); Text("2 s").tag(2.0); Text("3 s").tag(3.0) }.labelsHidden().fixedSize()
             }
         }
         return VStack(alignment: .leading, spacing: 6) {
-            label("Fondu de l’image et du son")
-            pick("Au début", a) { set($0, b) }
-            pick("À la fin", b) { set(a, $0) }
+            label(tr("Fondu de l’image et du son"))
+            pick(tr("Au début"), a) { set($0, b) }
+            pick(tr("À la fin"), b) { set(a, $0) }
         }
     }
 
     @ViewBuilder private func zoom(_ z: Zoom) -> some View {
-        title("Zoom")
+        title(tr("Zoom"))
         VStack(alignment: .leading, spacing: 6) {
-            label("Agrandissement : \(Double(1 / z.area.width).formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "fr_FR"))))×")
-            Slider(value: Binding(get: { Double(1 / z.area.width) }, set: { v in var n = z; let s = CGFloat(1 / v); n.area = Zoom.tidy(CGRect(x: z.area.midX - s / 2, y: z.area.midY - s / 2, width: s, height: s)); videos.update(n) }), in: 1.1...Double(1 / Zoom.least)) { if !$0 { videos.commit("Régler le zoom") } }.accessibilityLabel("Agrandissement")
+            label(tr("Agrandissement : \(Double(1 / z.area.width).formatted(.number.precision(.fractionLength(1)).locale(Language.locale)))×"))
+            Slider(value: Binding(get: { Double(1 / z.area.width) }, set: { v in var n = z; let s = CGFloat(1 / v); n.area = Zoom.tidy(CGRect(x: z.area.midX - s / 2, y: z.area.midY - s / 2, width: s, height: s)); videos.update(n) }), in: 1.1...Double(1 / Zoom.least)) { if !$0 { videos.commit(tr("Régler le zoom")) } }.accessibilityLabel(tr("Agrandissement"))
         }
-        label("Glissez le cadre sur l’image, ou tirez un coin. La lecture montre le résultat.").fixedSize(horizontal: false, vertical: true)
-        label("Tirez sa barre dans la frise pour changer le moment et la durée.").fixedSize(horizontal: false, vertical: true)
-        Button("Supprimer le zoom") { videos.removePicked() }.buttonStyle(BoxButton())
+        label(tr("Glissez le cadre sur l’image, ou tirez un coin. La lecture montre le résultat.")).fixedSize(horizontal: false, vertical: true)
+        label(tr("Tirez sa barre dans la frise pour changer le moment et la durée.")).fixedSize(horizontal: false, vertical: true)
+        Button(tr("Supprimer le zoom")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
-    private func place(_ p: Piece, _ box: CGRect) { var q = p; q.box = box; videos.update(q); videos.commit("Placer la vidéo") }
+    private func place(_ p: Piece, _ box: CGRect) { var q = p; q.box = box; videos.update(q); videos.commit(tr("Placer la vidéo")) }
 
     @ViewBuilder private func track(_ id: UUID) -> some View {
         if let t = videos.state.track(id) {
             title(t.name)
             if !t.isVideo {
                 VStack(alignment: .leading, spacing: 6) {
-                    label("Enregistrer dessus")
-                    Picker("Enregistrer dessus", selection: Binding(get: { t.source }, set: { var n = t; n.source = $0; let on = videos.armed.contains(id); if on { videos.arm(id) }; videos.update(n); if on { videos.arm(id) }; videos.commit("Changer la source") })) {
-                        Text("Micro").tag(Track.Source.mic); Text("Son du Mac").tag(Track.Source.system)
+                    label(tr("Enregistrer dessus"))
+                    Picker(tr("Enregistrer dessus"), selection: Binding(get: { t.source }, set: { var n = t; n.source = $0; let on = videos.armed.contains(id); if on { videos.arm(id) }; videos.update(n); if on { videos.arm(id) }; videos.commit(tr("Changer la source")) })) {
+                        Text(tr("Micro")).tag(Track.Source.mic); Text(tr("Son du Mac")).tag(Track.Source.system)
                     }
                     .pickerStyle(.segmented).labelsHidden()
                 }
             }
             volume(t.volume) { var n = t; n.volume = $0; videos.update(n) }
-            Button(videos.armed.contains(id) ? "Ne plus enregistrer ici" : "Enregistrer sur cette piste") { videos.arm(id) }.buttonStyle(BoxButton())
-            label("L’enregistrement commence à la tête de lecture et remplace ce qui se trouve dessous.").fixedSize(horizontal: false, vertical: true)
-            Button("Supprimer la piste") { videos.removeTrack(id) }.buttonStyle(BoxButton())
+            Button(videos.armed.contains(id) ? tr("Ne plus enregistrer ici") : tr("Enregistrer sur cette piste")) { videos.arm(id) }.buttonStyle(BoxButton())
+            label(tr("L’enregistrement commence à la tête de lecture et remplace ce qui se trouve dessous.")).fixedSize(horizontal: false, vertical: true)
+            Button(tr("Supprimer la piste")) { videos.removeTrack(id) }.buttonStyle(BoxButton())
         } else {
-            title("Son de la vidéo")
+            title(tr("Son de la vidéo"))
             volume(videos.state.volume) { videos.state.volume = $0 }
         }
     }
@@ -330,25 +343,25 @@ private struct Inspector: View {
         let a = n.annotation
         title(VideoTool(a).label)
         if a.kind.isWritten || a.kind == .number {
-            TextField("Texte", text: Binding(get: { a.text }, set: { var m = n; m.annotation.text = $0; videos.update(m) }), axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(1...5).focused($writing).onSubmit { videos.commit("Modifier le texte") }
-                .onChange(of: writing) { _, on in if !on { videos.commit("Modifier le texte") } }
-                .onAppear { if a.text == "Votre texte" { writing = true } }
+            TextField(tr("Texte"), text: Binding(get: { a.text }, set: { var m = n; m.annotation.text = $0; videos.update(m) }), axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(1...5).focused($writing).onSubmit { videos.commit(tr("Modifier le texte")) }
+                .onChange(of: writing) { _, on in if !on { videos.commit(tr("Modifier le texte")) } }
+                .onAppear { if a.text == tr("Votre texte") { writing = true } }
         }
         if a.kind == .pixelate {
-            Picker("Façon de cacher", selection: Binding(get: { a.blur }, set: { b in videos.restyle(n) { $0.blur = b }; videos.commit("Changer le floutage") })) {
-                Text("Pavés").tag(BlurMode.mosaic); Text("Flou").tag(BlurMode.soft); Text("Cache").tag(BlurMode.solid)
+            Picker(tr("Façon de cacher"), selection: Binding(get: { a.blur }, set: { b in videos.restyle(n) { $0.blur = b }; videos.commit(tr("Changer le floutage")) })) {
+                Text(tr("Pavés")).tag(BlurMode.mosaic); Text(tr("Flou")).tag(BlurMode.soft); Text(tr("Cache")).tag(BlurMode.solid)
             }
             .pickerStyle(.segmented).labelsHidden()
-            Toggle("Forme ovale", isOn: Binding(get: { a.oval }, set: { o in videos.restyle(n) { $0.oval = o }; videos.commit("Changer le floutage") })).toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
-            if a.blur != .solid { slider("Force", a.strength, 0...1, n) { $0.strength = $1 } }
+            Toggle(tr("Forme ovale"), isOn: Binding(get: { a.oval }, set: { o in videos.restyle(n) { $0.oval = o }; videos.commit(tr("Changer le floutage")) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
+            if a.blur != .solid { slider(tr("Force"), a.strength, 0...1, n) { $0.strength = $1 } }
         }
         if a.kind != .pixelate || a.blur == .solid {
-            swatches(a.color) { c in videos.restyle(n) { $0.color = c }; videos.commit("Changer la couleur") }
+            swatches(a.color) { c in videos.restyle(n) { $0.color = c }; videos.commit(tr("Changer la couleur")) }
         }
-        if a.kind == .arrow || a.kind.isShape { slider("Épaisseur", a.lineWidth, 1...16, n) { $0.lineWidth = $1.rounded() } }
-        if a.kind.isShape { Toggle("Forme pleine", isOn: Binding(get: { a.filled }, set: { f in videos.restyle(n) { $0.filled = f }; videos.commit("Remplir") })).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)) }
-        if a.kind.isWritten || a.kind == .number { slider("Taille", a.fontSize, 10...96, n) { $0.fontSize = $1.rounded() } }
+        if a.kind == .arrow || a.kind.isShape { slider(tr("Épaisseur"), a.lineWidth, 1...16, n) { $0.lineWidth = $1.rounded() } }
+        if a.kind.isShape { Toggle(tr("Forme pleine"), isOn: Binding(get: { a.filled }, set: { f in videos.restyle(n) { $0.filled = f }; videos.commit(tr("Remplir")) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)) }
+        if a.kind.isWritten || a.kind == .number { slider(tr("Taille"), a.fontSize, 10...96, n) { $0.fontSize = $1.rounded() } }
         Divider()
         moment(n)
     }
@@ -362,12 +375,12 @@ private struct Inspector: View {
 
     /// Début et fin, réglés sur la tête de lecture.
     @ViewBuilder private func moment(_ n: Note) -> some View {
-        label("Visible \(clock(n.end - n.start, tenths: true)). Tirez sa barre dans la frise, ou :")
+        label(tr("Visible \(clock(n.end - n.start, tenths: true)). Tirez sa barre dans la frise, ou :"))
         HStack(spacing: 6) {
-            Button("Commence ici") { set(n) { $0.start = min($1, n.end - VideoEdit.least) } }.buttonStyle(BoxButton())
-            Button("Finit ici") { set(n) { $0.end = max($1, n.start + VideoEdit.least) } }.buttonStyle(BoxButton())
+            Button(tr("Commence ici")) { set(n) { $0.start = min($1, n.end - VideoEdit.least) } }.buttonStyle(BoxButton())
+            Button(tr("Finit ici")) { set(n) { $0.end = max($1, n.start + VideoEdit.least) } }.buttonStyle(BoxButton())
         }
-        Button("Pendant toute la vidéo") { var m = n; m.start = 0; m.end = record.media(n.media)?.duration ?? n.end; videos.update(m); videos.commit("Changer le moment") }.buttonStyle(BoxButton())
+        Button(tr("Pendant toute la vidéo")) { var m = n; m.start = 0; m.end = record.media(n.media)?.duration ?? n.end; videos.update(m); videos.commit(tr("Changer le moment")) }.buttonStyle(BoxButton())
     }
     /// Sans effet si la tête de lecture est sur un autre fichier.
     private func set(_ n: Note, _ change: (inout Note, Double) -> Void) {
@@ -375,6 +388,6 @@ private struct Inspector: View {
         var m = n
         change(&m, t)
         videos.update(m)
-        videos.commit("Changer le moment")
+        videos.commit(tr("Changer le moment"))
     }
 }

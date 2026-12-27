@@ -27,9 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ n: Notification) {
         _ = ScreenCapture.launched
+        let d = UserDefaults.standard
+        // La place de la fenêtre est gardée dès la première fois : elle dit si OneShoot a déjà servi ici.
+        Language.current = .initial(saved: d.string(forKey: "langue"), mac: Locale.preferredLanguages, known: d.object(forKey: "NSWindow Frame Principale") != nil)
+        d.set(Language.current.rawValue, forKey: "langue")
         do { model = AppModel(store: try CaptureStore(root: CaptureStore.defaultRoot), pasteboard: .general); model.cleanUp() } catch {
             let a = NSAlert()
-            a.messageText = "La bibliothèque n’a pas pu être ouverte."
+            a.messageText = tr("La bibliothèque n’a pas pu être ouverte.")
             a.informativeText = error.localizedDescription
             a.runModal()
             NSApp.terminate(nil)
@@ -40,13 +44,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         buildWindow()
         buildStatusItem()
         listenToShortcuts()
+        model.relabel = { [weak self] in
+            guard let self else { return }
+            buildMenu(); fillStatusMenu()
+            statusItem.button?.toolTip = recorder != nil ? tr("Clic : terminer la vidéo") : tr("Clic : panneau de capture. Clic droit : menu.")
+        }
         Task { await model.videos.recover() }
+        model.updater.start()
         if !LoginItem.openedAtLogin { window.makeKeyAndOrderFront(nil) } // sans forcer le premier plan : `open -g` reste discret
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return true }
-    func applicationWillTerminate(_ n: Notification) { model?.endTextEditing(); model?.videos.commit("Modifier") }
+    func applicationWillTerminate(_ n: Notification) { model?.endTextEditing(); model?.videos.commit(tr("Modifier")); model?.updater.finish() }
     /// Quitter pendant qu'on filme termine d'abord la vidéo.
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
         guard recorder != nil || stopping != nil else { return .terminateNow }
@@ -76,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShoot")
-        statusItem.button?.toolTip = "Clic : panneau de capture. Clic droit : menu."
+        statusItem.button?.toolTip = tr("Clic : panneau de capture. Clic droit : menu.")
         statusItem.button?.target = self
         statusItem.button?.action = #selector(clickIcon)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -116,8 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let m = NSMenu()
         captureItems().forEach(m.addItem)
         m.addItem(.separator())
-        m.addItem(item("Ouvrir OneShoot", #selector(showWindow)))
-        m.addItem(NSMenuItem(title: "Quitter OneShoot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+        m.addItem(item(tr("Ouvrir OneShoot"), #selector(showWindow)))
+        m.addItem(NSMenuItem(title: tr("Quitter OneShoot"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
         statusMenu = m
     }
 
@@ -126,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let k = model.shortcuts
         func title(_ c: Command) -> String { k.label(c).map { "\(c.label)  (\($0))" } ?? c.label }
         return [item(title(.captureRegion), #selector(captureInteractive)), item(title(.captureScreen), #selector(captureFullScreen)),
-                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item(title(.record), #selector(toggleFilm)), item("Widget de capture", #selector(toggleWidget)), item("Minuteur", #selector(toggleTimer)), item("Inclure OneShoot", #selector(toggleSelf))]
+                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item(title(.record), #selector(toggleFilm)), item(tr("Widget de capture"), #selector(toggleWidget)), item(tr("Minuteur"), #selector(toggleTimer)), item(tr("Inclure OneShoot"), #selector(toggleSelf))]
     }
 
     // MARK: Raccourcis
@@ -156,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let refused = keys.declareGlobals().compactMap(keys.label).sorted()
         if !refused.isEmpty {
-            model.error = "Raccourci déjà pris par une autre app : \(refused.joined(separator: ", ")). Vous pouvez en choisir un autre dans Options > Raccourcis."
+            model.error = tr("Raccourci déjà pris par une autre app : \(refused.joined(separator: ", ")). Vous pouvez en choisir un autre dans Options > Raccourcis.")
         }
         changes = keys.$map.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.buildMenu()
@@ -212,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else {
                     let windows = ScreenCapture.windows(includingSelf: shown)
                     NSApp.activate(ignoringOtherApps: true) // sinon le curseur en croix ne s'affiche pas
-                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, hint: mode == .scrolling ? "Glissez autour de la partie qui défile, ou cliquez sur une fenêtre   ·   Échap : annuler" : nil) { self.model.reticle = $0 }
+                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, hint: mode == .scrolling ? tr("Glissez autour de la partie qui défile, ou cliquez sur une fenêtre   ·   Échap : annuler") : nil) { self.model.reticle = $0 }
                 }
                 let mine = previous?.processIdentifier == getpid()
                 guard var choice else {
@@ -243,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.needsRelaunch = true
             } catch {
                 showWindow()
-                model.error = "La capture a échoué. \(error.localizedDescription)"
+                model.error = tr("La capture a échoué. \(error.localizedDescription)")
             }
         }
     }
@@ -284,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else {
                     NSApp.activate(ignoringOtherApps: true)
                     choice = await SelectionOverlay().run(shots: shots, windows: ScreenCapture.windows(includingSelf: shown), reticle: model.reticle,
-                                                          hint: "Glisser : zone à filmer   ·   Cliquer : fenêtre   ·   Espace : tout l’écran   ·   Échap : annuler") { self.model.reticle = $0 }
+                                                          hint: tr("Glisser : zone à filmer   ·   Cliquer : fenêtre   ·   Espace : tout l’écran   ·   Échap : annuler")) { self.model.reticle = $0 }
                 }
                 guard let choice else { if !mine { previous?.activate() }; return }
                 if !shown { NSApp.hide(nil) }
@@ -304,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.needsRelaunch = true
             } catch {
                 showWindow()
-                model.error = "L’enregistrement n’a pas pu commencer. \(error.localizedDescription)"
+                model.error = tr("L’enregistrement n’a pas pu commencer. \(error.localizedDescription)")
             }
         }
     }
@@ -344,8 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         model.videos.recording = true
         if choice == nil, let r = recorder, let began = await r.began(), let start = model.videos.playback?.playAlong() { self.take?.skip = start.seconds - began.seconds }
-        statusItem.button?.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "Terminer la vidéo")
-        statusItem.button?.toolTip = "Clic : terminer la vidéo"
+        statusItem.button?.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: tr("Terminer la vidéo"))
+        statusItem.button?.toolTip = tr("Clic : terminer la vidéo")
         filmClock = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
     }
     private func tick() {
@@ -365,7 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             filmClock?.invalidate(); filmClock = nil
             closeFilmPanels()
             statusItem.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShoot")
-            statusItem.button?.toolTip = "Clic : panneau de capture. Clic droit : menu."
+            statusItem.button?.toolTip = tr("Clic : panneau de capture. Clic droit : menu.")
             do {
                 _ = try await r.finish()
                 if let onto {
@@ -373,8 +383,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else { await model.videos.add(f.id, file: f.file, scale: r.size.scale, date: f.date) }
                 model.tab = .videos
                 if model.videos.records.contains(where: { $0.id == f.id }) { model.videos.open(f.id) }
-                if let problem { model.error = "L’enregistrement s’est arrêté. Ce qui était filmé est gardé. \(problem.localizedDescription)" }
-            } catch { model.error = "La vidéo n’a pas pu être terminée. \(error.localizedDescription)" }
+                if let problem { model.error = tr("L’enregistrement s’est arrêté. Ce qui était filmé est gardé. \(problem.localizedDescription)") }
+            } catch { model.error = tr("La vidéo n’a pas pu être terminée. \(error.localizedDescription)") }
             model.videos.recording = false
             showWindow()
         }
@@ -402,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let area = (choice.area ?? f).intersection(f)
         guard area.width >= 40, area.height >= 80 else {
             showWindow()
-            model.notice = "Cette zone est trop petite pour une page longue. Choisissez toute la partie qui défile."
+            model.notice = tr("Cette zone est trop petite pour une page longue. Choisissez toute la partie qui défile.")
             return
         }
         let rect = CGRect(x: area.minX - f.minX, y: f.maxY - area.maxY, width: area.width, height: area.height).integral
@@ -415,9 +425,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if back == nil { showWindow() } else { NSApp.unhideWithoutActivation() }
             return
         }
-        model.add(image: page.image, scale: page.scale, title: "Page longue", recipe: recipe)
+        model.add(image: page.image, scale: page.scale, title: tr("Page longue"), recipe: recipe)
         present(on: shot.screen, back: back)
-        if page.full { model.notice = "La page est très longue : la capture s’est arrêtée à la hauteur maximale." }
+        if page.full { model.notice = tr("La page est très longue : la capture s’est arrêtée à la hauteur maximale.") }
     }
 
     /// Même choix, sur l'écran tel qu'il est après le décompte.
@@ -435,10 +445,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func store(_ choice: Selection) async throws {
         switch choice {
         case .screen(let s):
-            model.add(image: s.image, scale: s.scale, title: "Plein écran", pointer: s.pointer?.annotation(in: s.bounds), recipe: recipe)
+            model.add(image: s.image, scale: s.scale, title: tr("Plein écran"), pointer: s.pointer?.annotation(in: s.bounds), recipe: recipe)
         case .region(let s, let r):
             guard let img = crop(s, r) else { return }
-            model.add(image: img, scale: s.scale, title: "Zone", pointer: s.pointer?.annotation(in: r.offsetBy(dx: s.bounds.minX, dy: s.bounds.minY)), recipe: recipe)
+            model.add(image: img, scale: s.scale, title: tr("Zone"), pointer: s.pointer?.annotation(in: r.offsetBy(dx: s.bounds.minX, dy: s.bounds.minY)), recipe: recipe)
             LastRegion(display: s.display, rect: r).save()
         case .window(let s, let w):
             // La fenêtre a pu se fermer entre-temps : on se rabat sur l'image figée.
@@ -482,30 +492,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             i.keyEquivalentModifierMask = m
             return i
         }
-        menu("OneShoot", [item("À propos de OneShoot", #selector(showAbout), ""), .separator(),
-                          free("Masquer OneShoot", #selector(NSApplication.hide(_:)), "h"),
-                          free("Quitter OneShoot", #selector(NSApplication.terminate(_:)), "q")])
-        menu("Capture", captureItems() + [.separator(),
+        menu("OneShoot", [item(tr("À propos de OneShoot"), #selector(showAbout), ""), item(tr("Rechercher une mise à jour…"), #selector(update), ""), .separator(),
+                          free(tr("Masquer OneShoot"), #selector(NSApplication.hide(_:)), "h"),
+                          free(tr("Quitter OneShoot"), #selector(NSApplication.terminate(_:)), "q")])
+        menu(tr("Capture"), captureItems() + [.separator(),
                          set(.export, #selector(exportCurrent)), set(.pin, #selector(pinCurrent)), set(.copyText, #selector(copyCurrentText)), set(.readCodes, #selector(readCurrentCodes)),
-                         item("Mettre la capture à la corbeille", #selector(trashCurrent), "\u{8}"), .separator(),
-                         free("Fermer la fenêtre", #selector(NSWindow.performClose(_:)), "w")])
-        menu("Édition", [free("Annuler", Selector(("undo:")), "z"), free("Rétablir", Selector(("redo:")), "z", [.command, .shift]), .separator(),
-                         free("Couper", #selector(NSText.cut(_:)), "x"), free("Copier", #selector(NSText.copy(_:)), "c"),
-                         free("Coller", #selector(NSText.paste(_:)), "v"), free("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), .separator(),
+                         item(tr("Mettre la capture à la corbeille"), #selector(trashCurrent), "\u{8}"), .separator(),
+                         free(tr("Fermer la fenêtre"), #selector(NSWindow.performClose(_:)), "w")])
+        menu(tr("Édition"), [free(tr("Annuler"), Selector(("undo:")), "z"), free(tr("Rétablir"), Selector(("redo:")), "z", [.command, .shift]), .separator(),
+                         free(tr("Couper"), #selector(NSText.cut(_:)), "x"), free(tr("Copier"), #selector(NSText.copy(_:)), "c"),
+                         free(tr("Coller"), #selector(NSText.paste(_:)), "v"), free(tr("Tout sélectionner"), #selector(NSText.selectAll(_:)), "a"), .separator(),
                          set(.duplicate, #selector(duplicateItem)), set(.copyItem, #selector(copyItems)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack)), .separator(),
                          set(.copyStyle, #selector(copyItemStyle)), set(.pasteStyle, #selector(pasteItemStyle)), .separator(),
                          set(.bold, #selector(toggleBold)), set(.italic, #selector(toggleItalic)), set(.underline, #selector(toggleUnderline)), .separator(),
                          set(.pickColor, #selector(pickAColor))])
-        menu("Outils", Tool.allCases.enumerated().map { i, t in
+        menu(tr("Outils"), Tool.allCases.enumerated().map { i, t in
             let m = set(.tool(t), #selector(pickTool(_:)))
             m.tag = i
             return m
         })
-        menu("Présentation", [set(.fit, #selector(zoomFit)), set(.actual, #selector(zoomActual)),
-                              item("Agrandir", #selector(zoomIn), "+"), item("Réduire", #selector(zoomOut), "-")])
-        let windows = NSMenuItem(title: "Fenêtre", action: nil, keyEquivalent: "")
-        let wm = NSMenu(title: "Fenêtre")
-        wm.addItem(free("Placer dans le Dock", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        menu(tr("Présentation"), [set(.fit, #selector(zoomFit)), set(.actual, #selector(zoomActual)),
+                              item(tr("Agrandir"), #selector(zoomIn), "+"), item(tr("Réduire"), #selector(zoomOut), "-"), .separator()] + Language.allCases.map { l in
+            let i = item(l.name, #selector(pickLanguage(_:)), "") // chacune dans sa langue
+            i.representedObject = l.rawValue
+            return i
+        })
+        let windows = NSMenuItem(title: tr("Fenêtre"), action: nil, keyEquivalent: "")
+        let wm = NSMenu(title: tr("Fenêtre"))
+        wm.addItem(free(tr("Placer dans le Dock"), #selector(NSWindow.performMiniaturize(_:)), "m"))
         windows.submenu = wm
         bar.addItem(windows)
         NSApp.windowsMenu = wm
@@ -519,23 +533,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func copyItems() { model.copyItems() }
     /// De même, ⌘V colle une image dans la capture ouverte.
     @objc func paste(_ sender: Any?) { model.paste() }
+    @objc private func update() { showWindow(); Task { await model.updater.run() } }
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [.credits: Self.credits])
     }
     /// Sous le nom et la version ; le copyright vient d'Info.plist.
-    static let credits: NSAttributedString = {
+    static var credits: NSAttributedString {
         let p = NSMutableParagraphStyle()
         p.alignment = .center; p.paragraphSpacing = 4
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor, .paragraphStyle: p]
-        let out = NSMutableAttributedString(string: "Logiciel gratuit et libre, sous licence MIT.\n", attributes: base)
+        let out = NSMutableAttributedString(string: tr("Logiciel gratuit et libre, sous licence MIT.\n"), attributes: base)
         let site = "https://github.com/shadowfid/OneShoot"
-        for (i, (name, url)) in [("Texte de la licence", "\(site)/blob/main/LICENSE"), ("Code de l’app", site)].enumerated() {
+        for (i, (name, url)) in [(tr("Texte de la licence"), "\(site)/blob/main/LICENSE"), (tr("Code de l’app"), site)].enumerated() {
             if i > 0 { out.append(NSAttributedString(string: "  ·  ", attributes: base)) }
             out.append(NSAttributedString(string: name, attributes: base.merging([.link: URL(string: url)!]) { $1 }))
         }
         return out
-    }()
+    }
     @objc private func exportCurrent() { model.export() }
     @objc private func copyCurrentText() { model.copyText() }
     @objc private func pinCurrent() { model.pin() }
@@ -551,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func pasteItemStyle() { model.pasteStyle() }
     @objc private func bringToFront() { model.reorder(front: true) }
     @objc private func sendToBack() { model.reorder(front: false) }
+    @objc private func pickLanguage(_ i: NSMenuItem) { if let l = (i.representedObject as? String).flatMap(Language.init) { model.language = l } }
     @objc private func zoomFit() { model.zoom(.fit) }
     @objc private func zoomActual() { model.zoom(.actual) }
     @objc private func zoomIn() { model.zoom(.zoomIn) }
@@ -574,16 +590,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             i.state = model.tab == .editor && model.tool == Tool.allCases[i.tag] ? .on : .off
             return model.current != nil && model.tab == .editor
         case #selector(toggleFilm):
-            i.title = recorder != nil ? "Terminer la vidéo" : model.shortcuts.label(.record).map { "\(Command.record.label)  (\($0))" } ?? Command.record.label
+            i.title = recorder != nil ? tr("Terminer la vidéo") : model.shortcuts.label(.record).map { "\(Command.record.label)  (\($0))" } ?? Command.record.label
             return !capturing
         case #selector(captureSameRegion): return LastRegion.load() != nil
         case #selector(toggleTimer):
-            i.title = "Minuteur (\(model.timer.seconds) s)"
+            i.title = tr("Minuteur (\(model.timer.seconds) s)")
             i.state = model.timer.on ? .on : .off
             return true
         case #selector(toggleWidget):
             i.state = model.widgetOpen ? .on : .off
             return !capturing
+        case #selector(pickLanguage(_:)):
+            i.state = i.representedObject as? String == model.language.rawValue ? .on : .off
+            return true
         case #selector(toggleSelf):
             i.state = model.includeSelf ? .on : .off
             return true

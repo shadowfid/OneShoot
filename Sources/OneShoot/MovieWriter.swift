@@ -1,3 +1,4 @@
+import OneShootCore
 import AVFoundation
 
 /// Écrit la vidéo au fil de l'enregistrement. Les temps reçus sont ceux de l'horloge du Mac ; les pauses en sont retirées.
@@ -6,7 +7,7 @@ final class MovieWriter: @unchecked Sendable {
     enum Sound: CaseIterable { case system, mic }
     enum Failure: LocalizedError {
         case empty
-        var errorDescription: String? { "Rien n’a été reçu de l’écran ou du micro." }
+        var errorDescription: String? { tr("Rien n’a été reçu de l’écran ou du micro.") }
     }
 
     private let writer: AVAssetWriter

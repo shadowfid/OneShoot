@@ -1,0 +1,4 @@
+"NSMicrophoneUsageDescription" = "OneShoot enregistre votre voix avec la vidéo, seulement quand vous allumez le micro.";
+"NSSpeechRecognitionUsageDescription" = "OneShoot écrit les sous-titres d’après la voix de vos vidéos, sur ce Mac, seulement quand vous le demandez.";
+"NSScreenCaptureUsageDescription" = "OneShoot a besoin d’enregistrer l’écran pour réaliser vos captures.";
+"NSHumanReadableCopyright" = "© 2026 Olorun Technologies. Licence MIT.";

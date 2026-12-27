@@ -341,13 +341,43 @@ struct VideoTests {
         // Clic droit : poser sur la vidéo, ou régler une étiquette.
         func menu(_ at: CGPoint) -> [String] { t.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: t.convert(at, to: nil), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)?.items.map(\.title) ?? [] }
         let onFilm = menu(CGPoint(x: t.x(0.5), y: t.clipFrame(0).midY)), onFlag = menu(CGPoint(x: t.flags()[0].frame.minX + 4, y: t.flags()[0].frame.midY))
-        #expect(onFilm == ["Poser un repère ici"] && onFlag.first == "Renommer" && onFlag.contains("Couleur"))
+        #expect(onFilm == ["Poser un repère ici", "Poser un début ici", "Poser une fin ici"] && onFlag.first == "Renommer" && onFlag.contains("Couleur"))
         // Supprimer la piste emporte ses repères ; ⌘Z les ramène.
         v.pick = .markers(second)
         step { key(t, 51) }
         #expect(v.state.markers.count == 1 && v.state.markerTracks.count == 1)
         v.undo.undo()
         #expect(v.state.markers.count == 2 && v.store.load()[0].edit == v.state)
+        p.stop()
+    }
+
+    @Test func startsAndEndsSurroundTheirPassage() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let p = Playback()
+        p.show(try #require(v.record), v.store); await p.settled()
+        let t = TimelineStrip(v, p), w = hold(t, CGSize(width: 628, height: 220))
+        func letter(_ s: String, _ code: UInt16) { t.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!) }
+        p.seek(0.5); letter("i", 34)
+        var start = try #require(v.pickedMarker)
+        #expect(start.kind == .start && start.label == "Début")
+        start.name = "Début de la voix"; start.color = .green; v.update(start)
+        v.closeStretch(start, at: 1.5)
+        let end = try #require(v.pickedMarker)
+        #expect(end.kind == .end && end.name == "Fin de la voix" && end.color == .green)
+        // L'étiquette du début part de son trait, celle de la fin s'y arrête.
+        let f = t.flags()
+        #expect(abs(f[0].frame.minX - t.x(0.5)) < 0.1 && abs(f[1].frame.maxX - t.x(1.5)) < 0.1 && f[0].frame.maxX <= f[1].frame.minX)
+        // O pose une fin seule.
+        p.seek(1.8); letter("o", 31)
+        #expect(v.pickedMarker?.kind == .end && v.state.stretches(on: start.track).count == 1)
+        // Seul le passage est écrit.
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-passage-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: out) }
+        await withCheckedContinuation { c in v.export(id, .full, part: 0.5...1.5, to: out) { c.resume() } }
+        let long = try await AVURLAsset(url: out).load(.duration).seconds
+        #expect(abs(long - 1) < 0.1)
         p.stop()
     }
 
@@ -848,6 +878,7 @@ struct VideoTests {
 
     @Test func screens() async throws {
         guard let paths = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").map(String.init), paths.count == 2 else { return }
+        if ProcessInfo.processInfo.environment["ONESHOOT_LANGUE"] == "en" { Language.current = .en } // à lancer seul : la langue vaut pour tous les essais
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
         let name = "oneshoot-vues-video", d = try #require(UserDefaults(suiteName: name))
         defer { try? FileManager.default.removeItem(at: root); d.removePersistentDomain(forName: name) }

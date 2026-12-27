@@ -121,7 +121,7 @@ extension VideoEdit {
     /// Sort le son d'un passage sur une piste à lui. Renvoie le morceau créé.
     @discardableResult public mutating func detachSound(_ clip: UUID) -> UUID? {
         guard let i = clips.firstIndex(where: { $0.id == clip }), clips[i].volume > 0 else { return nil }
-        let c = clips[i], at = offset(i), name = "Son détaché"
+        let c = clips[i], at = offset(i), name = tr("Son détaché")
         func fits(_ t: Track) -> Bool { !t.isVideo && t.name == name && abs(room(on: t.id, near: at, length: c.length) - at) < 0.001 }
         let track = tracks.first(where: fits) ?? Track(name: name, source: .system)
         if self.track(track.id) == nil { tracks.append(track) }
@@ -134,7 +134,7 @@ extension VideoEdit {
 
     /// Nom d'une nouvelle piste : « Voix », puis « Voix 2 ». La vidéo principale s'appelle déjà « Vidéo ».
     public func freshName(_ base: String) -> String {
-        let used = Set(tracks.map(\.name) + ["Vidéo"])
+        let used = Set(tracks.map(\.name) + [tr("Vidéo")])
         return used.contains(base) ? (2...).lazy.map { "\(base) \($0)" }.first { !used.contains($0) }! : base
     }
 }

@@ -7,8 +7,8 @@ public enum ExportFormat: String, Codable, CaseIterable, Sendable {
     public var type: UTType { self == .png ? .png : self == .jpeg ? .jpeg : .pdf }
     public var label: String {
         switch self {
-        case .png: return "PNG, qualité parfaite"
-        case .jpeg: return "JPEG, plus léger"
+        case .png: return tr("PNG, qualité parfaite")
+        case .jpeg: return tr("JPEG, plus léger")
         case .pdf: return "PDF"
         }
     }

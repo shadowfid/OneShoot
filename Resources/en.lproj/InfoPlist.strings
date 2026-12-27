@@ -1,0 +1,4 @@
+"NSMicrophoneUsageDescription" = "OneShoot records your voice with the video, only when you turn on the microphone.";
+"NSSpeechRecognitionUsageDescription" = "OneShoot writes captions from the voice in your videos, on this Mac, only when you ask.";
+"NSScreenCaptureUsageDescription" = "OneShoot needs to record the screen to take your captures.";
+"NSHumanReadableCopyright" = "© 2026 Olorun Technologies. MIT License.";

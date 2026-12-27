@@ -54,7 +54,7 @@ final class TimelineStrip: NSView {
     init(_ v: VideoModel, _ p: Playback) {
         videos = v; playback = p
         super.init(frame: CGRect(x: 0, y: 0, width: 600, height: 120))
-        setAccessibilityLabel("Frise du montage")
+        setAccessibilityLabel(tr("Frise du montage"))
     }
     required init?(coder: NSCoder) { fatalError("non utilisé") }
     override var isFlipped: Bool { true }
@@ -106,40 +106,71 @@ final class TimelineStrip: NSView {
         return videos.state.spans(videos.state.captions[i]).map { CGRect(x: x($0.lowerBound), y: l.y, width: max(6, CGFloat($0.upperBound - $0.lowerBound) * pace), height: l.height) }
     }
 
-    /// Étiquettes des repères, à droite de leur trait. Elles s'arrêtent avant la suivante de la même piste.
+    /// Étiquettes des repères. Un début s'étend à droite de son trait, une fin à gauche : elles entourent leur passage.
     func flags() -> [(marker: Marker, at: Double, frame: CGRect)] {
         let s = videos.state, lanes = lanes
         return s.markerTracks.flatMap { t -> [(marker: Marker, at: Double, frame: CGRect)] in
             guard let l = lanes.markers(t.id) else { return [] }
             let spots = s.spots(on: t.id)
+            let wide = spots.map { m in min(200, (m.marker.label as NSString).size(withAttributes: [.font: Self.flagFont]).width.rounded(.up) + (m.marker.kind == .point ? 13 : 25)) }
+            /// Place de l'étiquette `i` entre deux traits, partagée si les deux s'y étendent.
+            func room(_ i: Int, left: Bool) -> CGFloat {
+                let j = left ? i - 1 : i + 1
+                guard spots.indices.contains(j) else { return left ? x(spots[i].at) : .infinity }
+                let gap = abs(x(spots[j].at) - x(spots[i].at)) - 2, shares = left ? spots[j].marker.kind != .end : spots[j].marker.kind == .end
+                return shares ? max(gap / 2, gap - wide[j] - 2) : gap
+            }
             return spots.enumerated().map { i, m in
-                let wide = min(180, (m.marker.label as NSString).size(withAttributes: [.font: Self.flagFont]).width.rounded(.up) + 13)
-                let room = i + 1 < spots.count ? x(spots[i + 1].at) - x(m.at) - 2 : .infinity
-                return (m.marker, m.at, CGRect(x: x(m.at), y: l.y + 2, width: max(8, min(wide, room)), height: l.height - 4))
+                let left = m.marker.kind == .end, w = max(8, min(wide[i], room(i, left: left)))
+                return (m.marker, m.at, CGRect(x: x(m.at) - (left ? w : 0), y: l.y + 2, width: w, height: l.height - 4))
             }
         }
     }
     private static let flagFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     /// Étiquette sous ce point ; la dernière posée d'abord, si elles se touchent.
-    private func flag(at p: CGPoint) -> (marker: Marker, at: Double, frame: CGRect)? { flags().last { $0.frame.insetBy(dx: -2, dy: -2).contains(p) } }
+    private func flag(at p: CGPoint) -> (marker: Marker, at: Double, frame: CGRect)? { flags().last { $0.frame.contains(p) } ?? flags().last { $0.frame.insetBy(dx: -2, dy: -2).contains(p) } }
 
     private func draw(_ flags: [(marker: Marker, at: Double, frame: CGRect)], _ dirty: NSRect, _ ctx: CGContext) {
+        let s = videos.state, lanes = lanes
+        // Le passage entre un début et sa fin : une bande sur sa piste, et un voile léger sur les autres.
+        for t in s.markerTracks {
+            guard let l = lanes.markers(t.id) else { continue }
+            for r in s.stretches(on: t.id) {
+                let a = x(r.from), w = x(r.to) - a, color = r.start.color.nsColor
+                color.withAlphaComponent(0.32).setFill(); CGRect(x: a, y: l.y + 2, width: w, height: l.height - 4).fill(using: .sourceOver)
+                if t.on { color.withAlphaComponent(0.09).setFill(); CGRect(x: a, y: l.y + l.height, width: w, height: bounds.height).fill(using: .sourceOver) }
+            }
+        }
         for f in flags {
-            let on = videos.pick == .marker(f.marker.id), shown = videos.state.markerTracks.first { $0.id == f.marker.track }?.on == true
-            let color = f.marker.color.nsColor, wide: CGFloat = on ? 3 : 1.5
+            let on = videos.pick == .marker(f.marker.id), shown = s.markerTracks.first { $0.id == f.marker.track }?.on == true, kind = f.marker.kind
+            let color = f.marker.color.nsColor, wide: CGFloat = on ? 3 : kind == .point ? 1.5 : 2.5, at = x(f.at)
             if shown || on { // liseré clair : le trait se voit aussi sur une image de sa couleur
-                let line = CGRect(x: f.frame.minX - wide / 2, y: f.frame.minY, width: wide, height: bounds.height - f.frame.minY)
+                let line = CGRect(x: at - wide / 2, y: f.frame.minY, width: wide, height: bounds.height - f.frame.minY)
                 (f.marker.color == .white ? Theme.navyNS : NSColor.white).withAlphaComponent(0.6).setFill(); line.insetBy(dx: -1, dy: 0).fill(using: .sourceOver)
-                color.setFill(); line.fill()
+                color.setFill()
+                if kind == .end { for y in stride(from: line.minY, to: line.maxY, by: 9) { CGRect(x: line.minX, y: y, width: wide, height: 6).fill() } } else { line.fill() } // une fin est en pointillé
             }
             guard f.frame.insetBy(dx: -4, dy: -4).intersects(dirty) else { continue }
-            let b = NSBezierPath(roundedRect: f.frame, xRadius: 4, yRadius: 4)
-            color.setFill(); b.fill()
-            (on ? Theme.navyNS : Theme.navyNS.withAlphaComponent(0.3)).setStroke(); b.lineWidth = on ? 2 : 1; b.stroke()
+            let b = NSBezierPath(roundedRect: f.frame.insetBy(dx: kind == .end ? 1 : 0, dy: kind == .end ? 1 : 0), xRadius: 4, yRadius: 4)
+            (kind == .end ? NSColor.white : color).setFill(); b.fill()
+            // Début : fond plein. Fin : fond blanc et contour de couleur.
+            (on ? Theme.navyNS : kind == .end ? (f.marker.color == .white ? Theme.navyNS : color) : Theme.navyNS.withAlphaComponent(0.3)).setStroke(); b.lineWidth = on || kind == .end ? 2 : 1; b.stroke()
             guard f.frame.width > 16 else { continue }
+            let ink = kind == .end ? Theme.navyNS : f.marker.color.readableInk.nsColor
+            var text = CGRect(x: f.frame.minX + 6, y: f.frame.minY + 3, width: f.frame.width - 10, height: f.frame.height - 4)
+            ink.setFill()
+            switch kind {
+            case .start: // ▶ au pied du trait
+                let p = NSBezierPath(); p.move(to: CGPoint(x: f.frame.minX + 6, y: f.frame.midY - 4)); p.line(to: CGPoint(x: f.frame.minX + 13, y: f.frame.midY)); p.line(to: CGPoint(x: f.frame.minX + 6, y: f.frame.midY + 4)); p.close(); p.fill()
+                text.origin.x += 11; text.size.width -= 11
+            case .end: // ■ contre le trait
+                CGRect(x: f.frame.maxX - 13, y: f.frame.midY - 3.5, width: 7, height: 7).fill()
+                text.size.width -= 11
+            case .point: break
+            }
+            guard text.width > 8 else { continue }
             let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-            f.marker.label.draw(with: CGRect(x: f.frame.minX + 6, y: f.frame.minY + 3, width: f.frame.width - 10, height: f.frame.height - 4), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                attributes: [.font: Self.flagFont, .foregroundColor: f.marker.color.readableInk.nsColor, .paragraphStyle: p])
+            f.marker.label.draw(with: text, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: Self.flagFont, .foregroundColor: ink, .paragraphStyle: p])
         }
     }
 
@@ -167,7 +198,7 @@ final class TimelineStrip: NSView {
             guard f.insetBy(dx: 0, dy: -60).intersects(dirty) else { continue }
             block(f, on: videos.pick == .clip(c.id), dirty, ctx) {
                 images(c.media, f, c.start, c.speed, dirty)
-                tag((s.blend(i) > 0 ? ["transition"] : []) + (c.speed == 1 ? [] : [Self.times(c.speed)]) + (c.volume == 0 ? ["muet"] : []), f)
+                tag((s.blend(i) > 0 ? [tr("transition")] : []) + (c.speed == 1 ? [] : [Self.times(c.speed)]) + (c.volume == 0 ? [tr("muet")] : []), f)
             }
             let w = CGRect(x: f.minX, y: lanes.top + Lanes.film + Lanes.gap, width: f.width, height: Lanes.sound)
             wave(c.media, c.sounds, w, c.start, c.speed, c.volume * s.volume, dirty, ctx)
@@ -177,12 +208,12 @@ final class TimelineStrip: NSView {
             guard f.intersects(dirty), let t else { continue }
             block(f, on: videos.pick == .piece(p.id), dirty, ctx, dim: !t.on) {
                 if t.isVideo { images(p.media, f, p.start, p.speed, dirty) } else { NSColor.white.setFill(); f.fill(); wave(p.media, p.sounds, f, p.start, p.speed, p.volume * t.volume, dirty, ctx) }
-                tag((p.speed == 1 ? [] : [Self.times(p.speed)]) + (p.volume == 0 ? ["muet"] : []), f)
+                tag((p.speed == 1 ? [] : [Self.times(p.speed)]) + (p.volume == 0 ? [tr("muet")] : []), f)
             }
         }
         for (i, n) in s.notes.enumerated() {
             let on = videos.pick == .note(n.id), t = VideoTool(n.annotation)
-            let name = n.annotation.kind.isWritten || n.annotation.kind == .number ? "\(t.label) : \(n.annotation.text.replacingOccurrences(of: "\n", with: " "))" : t.label
+            let name = n.annotation.kind.isWritten || n.annotation.kind == .number ? tr("\(t.label) : \(n.annotation.text.replacingOccurrences(of: "\n", with: " "))") : t.label
             for r in bars(i) where r.intersects(dirty) {
                 let b = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
                 (n.hides ? Theme.navyNS : NSColor.white).setFill(); b.fill()
@@ -198,7 +229,7 @@ final class TimelineStrip: NSView {
                 NSColor.white.setFill(); b.fill(); Theme.blueNS.withAlphaComponent(0.2).setFill(); b.fill()
                 (on ? Theme.redNS : Theme.blueNS).setStroke(); b.lineWidth = on ? 2.5 : 1; b.stroke()
                 ctx.saveGState(); b.addClip()
-                "Zoom \(Self.times(Double((10 / z.area.width).rounded() / 10)))".draw(at: CGPoint(x: r.minX + 7, y: r.minY + 3), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Theme.navyNS])
+                tr("Zoom \(Self.times(Double((10 / z.area.width).rounded() / 10)))").draw(at: CGPoint(x: r.minX + 7, y: r.minY + 3), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Theme.navyNS])
                 ctx.restoreGState()
             }
         }
@@ -224,7 +255,7 @@ final class TimelineStrip: NSView {
     private func pickOf(_ r: Lanes.Row) -> VideoModel.Pick? {
         switch r { case .sound: .track(VideoEdit.main); case .track(let t): .track(t.id); case .markers(let t): .markers(t.id); default: nil }
     }
-    private static func times(_ v: Double) -> String { "\(v.formatted(.number.locale(Locale(identifier: "fr_FR"))))×" }
+    private static func times(_ v: Double) -> String { "\(v.formatted(.number.locale(Language.locale)))×" }
 
     /// Cadre arrondi, contour, et bords à saisir quand il est choisi.
     private func block(_ f: CGRect, on: Bool, _ dirty: NSRect, _ ctx: CGContext, dim: Bool = false, _ inside: () -> Void) {
@@ -412,15 +443,20 @@ final class TimelineStrip: NSView {
         let videos = videos, playback = playback
         if let f = flag(at: p) {
             videos.pick = .marker(f.marker.id)
-            _ = add("Renommer") { videos.naming = f.marker.id }
+            _ = add(tr("Renommer")) { videos.naming = f.marker.id }
+            let kinds = NSMenu(); kinds.autoenablesItems = false
+            for k in Marker.Kind.allCases { add(k.title, to: kinds) { var n = f.marker; n.chosen = k; videos.update(n); videos.commit(tr("Changer le repère")) }.state = f.marker.kind == k ? .on : .off }
+            let sort = NSMenuItem(title: tr("Sorte"), action: nil, keyEquivalent: ""); sort.submenu = kinds; m.addItem(sort)
             let colors = NSMenu(); colors.autoenablesItems = false
-            for (c, name) in Theme.inks { add(name, to: colors) { var n = f.marker; n.color = c; videos.update(n); videos.commit("Changer la couleur") }.state = f.marker.color == c ? .on : .off }
-            let i = NSMenuItem(title: "Couleur", action: nil, keyEquivalent: ""); i.submenu = colors; m.addItem(i)
+            for (c, name) in Theme.inks { add(name, to: colors) { var n = f.marker; n.color = c; videos.update(n); videos.commit(tr("Changer la couleur")) }.state = f.marker.color == c ? .on : .off }
+            let i = NSMenuItem(title: tr("Couleur"), action: nil, keyEquivalent: ""); i.submenu = colors; m.addItem(i)
             m.addItem(.separator())
-            _ = add("Supprimer le repère") { videos.pick = .marker(f.marker.id); videos.removePicked() }
+            _ = add(tr("Supprimer le repère")) { videos.pick = .marker(f.marker.id); videos.removePicked() }
         } else {
             let at = max(0, min(videos.state.length, time(p.x))), row = lanes.markers(at: p.y)
-            _ = add("Poser un repère ici") { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row) }
+            _ = add(tr("Poser un repère ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row) }
+            _ = add(tr("Poser un début ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, .start) }
+            _ = add(tr("Poser une fin ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, .end) }
         }
         return m
     }
@@ -429,14 +465,14 @@ final class TimelineStrip: NSView {
     override func mouseUp(with e: NSEvent) {
         defer { drag = nil; target = nil; held = nil; fit(); window?.invalidateCursorRects(for: self) }
         switch drag {
-        case .trim: videos.commit("Raccourcir")
-        case .piece(_, let part, _): videos.commit(part == .body ? "Déplacer le morceau" : "Raccourcir")
-        case .note, .zoom, .caption: videos.commit("Changer le moment")
-        case .marker: videos.commit("Déplacer le repère")
+        case .trim: videos.commit(tr("Raccourcir"))
+        case .piece(_, let part, _): videos.commit(part == .body ? tr("Déplacer le morceau") : tr("Raccourcir"))
+        case .note, .zoom, .caption: videos.commit(tr("Changer le moment"))
+        case .marker: videos.commit(tr("Déplacer le repère"))
         case .clip(let id, _):
             guard let target, let i = videos.state.clips.firstIndex(where: { $0.id == id }) else { return }
             videos.state.moveClip(id, to: target > i ? target - 1 : target)
-            videos.commit("Déplacer le passage")
+            videos.commit(tr("Déplacer le passage"))
         case .head, nil: break
         }
     }

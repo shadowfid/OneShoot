@@ -9,6 +9,8 @@ func studioKey(_ e: NSEvent, _ v: VideoModel, _ p: Playback) -> Bool {
     guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
     // D'après la lettre : la touche M n'est pas au même endroit sur tous les claviers.
     if e.charactersIgnoringModifiers?.lowercased() == "m" { v.addMarker(at: p.head.time, name: !p.head.playing); return true }
+    // Comme dans les logiciels de montage : I pour l'entrée, O pour la sortie.
+    if let k = ["i": Marker.Kind.start, "o": .end][e.charactersIgnoringModifiers?.lowercased() ?? ""] { v.addMarker(at: p.head.time, k, name: !p.head.playing); return true }
     switch e.keyCode {
     case 49: v.play(p)
     case 51, 117: v.removePicked()
@@ -44,7 +46,7 @@ final class StageView: NSView {
         top.frame = bounds
         top.autoresizingMask = [.width, .height]
         addSubview(top)
-        setAccessibilityLabel("Image de la vidéo")
+        setAccessibilityLabel(tr("Image de la vidéo"))
     }
     required init?(coder: NSCoder) { fatalError("non utilisé") }
 
@@ -242,7 +244,7 @@ final class StageView: NSView {
                 videos.zoom(CGRect(x: r.minX / s.width, y: r.minY / s.height, width: r.width / s.width, height: r.height / s.height), at: playback.head.time)
                 window?.invalidateCursorRects(for: self)
             } else if let made = make(a, inside, e, n.media) { videos.add(made, at: playback.head.time); window?.invalidateCursorRects(for: self) }
-        } else { videos.commit("Déplacer") }
+        } else { videos.commit(tr("Déplacer")) }
     }
     private func make(_ a: CGPoint, _ b: CGPoint, _ e: NSEvent, _ m: Media) -> Annotation? {
         let t = videos.tool, end = e.modifierFlags.contains(.shift) && t != .text && t != .callout ? constrained(b, from: a, arrow: t == .arrow) : b

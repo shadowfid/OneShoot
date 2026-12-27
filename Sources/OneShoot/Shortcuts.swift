@@ -1,3 +1,4 @@
+import OneShootCore
 import AppKit
 import Carbon.HIToolbox
 
@@ -30,13 +31,13 @@ struct Shortcut: Codable, Hashable {
                          kVK_ANSI_5: "5", kVK_ANSI_6: "6", kVK_ANSI_7: "7", kVK_ANSI_8: "8", kVK_ANSI_9: "9"]
     private static let functions = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
                                     kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20]
-    private static let named = [kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_Space: "Espace",
+    private static var named: [Int: String] { [kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_Space: tr("Espace"),
                                 kVK_Return: "↩", kVK_ANSI_KeypadEnter: "⌤", kVK_Tab: "⇥", kVK_Escape: "⎋", kVK_Delete: "⌫",
-                                kVK_ForwardDelete: "⌦", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟"]
+                                kVK_ForwardDelete: "⌦", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟"] }
     var isFunctionKey: Bool { Self.functions.contains(key) }
     var keyLabel: String {
         if let i = Self.functions.firstIndex(of: key) { return "F\(i + 1)" }
-        return Self.digits[key] ?? Self.named[key] ?? Self.character(key)?.uppercased() ?? "Touche \(key)"
+        return Self.digits[key] ?? Self.named[key] ?? Self.character(key)?.uppercased() ?? tr("Touche \(key)")
     }
 
     /// Pour l'affichage dans un menu.
@@ -69,7 +70,7 @@ struct Shortcut: Codable, Hashable {
 
     /// Raccourcis de base de tous les logiciels Mac, qu'on ne laisse pas remplacer.
     var isReserved: Bool {
-        if modifiers == .command { return ["C", "V", "X", "Z", "A", "Q", "W", "H", "M", "⇥", "Espace", "⌫", "+", "-"].contains(keyLabel) }
+        if modifiers == .command { return ["C", "V", "X", "Z", "A", "Q", "W", "H", "M", "⇥", tr("Espace"), "⌫", "+", "-"].contains(keyLabel) }
         return modifiers == [.command, .shift] && keyLabel == "Z"
     }
 
@@ -108,29 +109,29 @@ enum Command: Hashable, CaseIterable {
     }
     var label: String {
         switch self {
-        case .captureRegion: return "Zone ou fenêtre"
-        case .captureScreen: return "Plein écran"
-        case .captureAgain: return "Même zone"
-        case .captureScroll: return "Page longue"
-        case .record: return "Enregistrer une vidéo"
+        case .captureRegion: return tr("Zone ou fenêtre")
+        case .captureScreen: return tr("Plein écran")
+        case .captureAgain: return tr("Même zone")
+        case .captureScroll: return tr("Page longue")
+        case .record: return tr("Enregistrer une vidéo")
         case .tool(let t): return t.label
-        case .preset: return "Un préréglage de capture"
-        case .duplicate: return "Dupliquer"
-        case .copyItem: return "Copier l’élément"
-        case .copyStyle: return "Copier le style"
-        case .pasteStyle: return "Coller le style"
-        case .front: return "Mettre devant"
-        case .back: return "Mettre derrière"
-        case .bold: return "Gras"
-        case .italic: return "Italique"
-        case .underline: return "Souligné"
-        case .pickColor: return "Relever une couleur"
-        case .readCodes: return "Lire un QR code"
-        case .export: return "Exporter"
-        case .copyText: return "Copier le texte de l’image"
-        case .pin: return "Épingler à l’écran"
-        case .fit: return "Ajuster à la fenêtre"
-        case .actual: return "Taille réelle"
+        case .preset: return tr("Un préréglage de capture")
+        case .duplicate: return tr("Dupliquer")
+        case .copyItem: return tr("Copier l’élément")
+        case .copyStyle: return tr("Copier le style")
+        case .pasteStyle: return tr("Coller le style")
+        case .front: return tr("Mettre devant")
+        case .back: return tr("Mettre derrière")
+        case .bold: return tr("Gras")
+        case .italic: return tr("Italique")
+        case .underline: return tr("Souligné")
+        case .pickColor: return tr("Relever une couleur")
+        case .readCodes: return tr("Lire un QR code")
+        case .export: return tr("Exporter")
+        case .copyText: return tr("Copier le texte de l’image")
+        case .pin: return tr("Épingler à l’écran")
+        case .fit: return tr("Ajuster à la fenêtre")
+        case .actual: return tr("Taille réelle")
         }
     }
     var standard: Shortcut? {
@@ -219,10 +220,10 @@ final class Shortcuts: ObservableObject {
         guard let c = recording else { return }
         if s.modifiers.isEmpty, s.key == kVK_Escape { stopRecording(); return }
         if s.modifiers.isEmpty, s.key == kVK_Delete || s.key == kVK_ForwardDelete { assign(nil, to: c); return }
-        if s.modifiers.subtracting(.shift).isEmpty, !s.isFunctionKey { message = "Ajoutez ⌘, ⌥ ou ⌃ à la touche."; return }
-        if s.isReserved { message = "\(s.label) sert déjà dans tous les logiciels Mac."; return }
-        if let other = command(for: s), other != c { message = "\(s.label) sert déjà à « \(other.label) »."; return }
-        if s.isTakenBySystem { message = "\(s.label) est pris par macOS."; return }
+        if s.modifiers.subtracting(.shift).isEmpty, !s.isFunctionKey { message = tr("Ajoutez ⌘, ⌥ ou ⌃ à la touche."); return }
+        if s.isReserved { message = tr("\(s.label) sert déjà dans tous les logiciels Mac."); return }
+        if let other = command(for: s), other != c { message = tr("\(s.label) sert déjà à « \(other.label) »."); return }
+        if s.isTakenBySystem { message = tr("\(s.label) est pris par macOS."); return }
         assign(s, to: c)
     }
 
@@ -231,7 +232,7 @@ final class Shortcuts: ObservableObject {
         map[c] = s
         if c.isGlobal, declareGlobals().contains(c) {
             map[c] = old
-            message = "\(s?.label ?? "") est déjà pris par une autre app."
+            message = tr("\(s?.label ?? "") est déjà pris par une autre app.")
             _ = declare([:])
             return
         }

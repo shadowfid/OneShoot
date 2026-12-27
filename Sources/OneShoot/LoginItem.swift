@@ -1,3 +1,4 @@
+import OneShootCore
 import AppKit
 import ServiceManagement
 
@@ -10,10 +11,10 @@ enum LoginItem {
     static func set(_ on: Bool) -> String? {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-        } catch { return "L’ouverture au démarrage n’a pas pu être changée. \(error.localizedDescription)" }
+        } catch { return tr("L’ouverture au démarrage n’a pas pu être changée. \(error.localizedDescription)") }
         if on, SMAppService.mainApp.status == .requiresApproval {
             SMAppService.openSystemSettingsLoginItems()
-            return "Autorisez OneShoot dans Réglages Système > Général > Ouverture."
+            return tr("Autorisez OneShoot dans Réglages Système > Général > Ouverture.")
         }
         return nil
     }

@@ -17,7 +17,7 @@ APP="$STAGE/disque/OneShoot.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
 lipo -create "$(bin arm64-apple-macosx14.0 .build/arm)" "$(bin x86_64-apple-macosx14.0 .build/intel)" -output "$APP/Contents/MacOS/OneShoot"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/olorun-logo.png Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
+cp -R Resources/olorun-logo.png Resources/AppIcon.icns Resources/fr.lproj Resources/en.lproj LICENSE "$APP/Contents/Resources/"
 
 # Toujours la même signature : macOS garde alors l'autorisation de capture d'une version à l'autre.
 if [[ -n "${ONESHOOT_ADHOC:-}" ]]; then IDENTITY="-"; else

@@ -9,14 +9,14 @@ enum Listener {
         case language, stopped, old, refused
         var errorDescription: String? {
             switch self {
-            case .language: "Cette langue n’est pas proposée par ce Mac."
-            case .stopped: "La langue n’a pas été téléchargée."
-            case .refused: "Autorisez OneShoot dans Réglages Système > Confidentialité et sécurité > Reconnaissance vocale."
-            case .old: "Il faut macOS 26 ou plus récent."
+            case .language: tr("Cette langue n’est pas proposée par ce Mac.")
+            case .stopped: tr("La langue n’a pas été téléchargée.")
+            case .refused: tr("Autorisez OneShoot dans Réglages Système > Confidentialité et sécurité > Reconnaissance vocale.")
+            case .old: tr("Il faut macOS 26 ou plus récent.")
             }
         }
     }
-    static let languages = [("fr_FR", "Français"), ("en_US", "Anglais"), ("es_ES", "Espagnol"), ("de_DE", "Allemand"), ("it_IT", "Italien"), ("pt_PT", "Portugais")]
+    static var languages: [(String, String)] { [("fr_FR", tr("Français")), ("en_US", tr("Anglais")), ("es_ES", tr("Espagnol")), ("de_DE", tr("Allemand")), ("it_IT", tr("Italien")), ("pt_PT", tr("Portugais"))] }
     static var available: Bool { if #available(macOS 26, *) { SpeechTranscriber.isAvailable } else { false } }
 
     static func words(_ url: URL, language: String) async throws -> [Word] {
@@ -55,9 +55,9 @@ enum Listener {
 
     @MainActor private static func agrees() -> Bool {
         let a = NSAlert()
-        a.messageText = "Télécharger cette langue ?"
-        a.informativeText = "macOS doit d’abord la télécharger chez Apple, une seule fois. Ensuite, votre voix est lue sur ce Mac, sans Internet."
-        a.addButton(withTitle: "Télécharger"); a.addButton(withTitle: "Annuler")
+        a.messageText = tr("Télécharger cette langue ?")
+        a.informativeText = tr("macOS doit d’abord la télécharger chez Apple, une seule fois. Ensuite, votre voix est lue sur ce Mac, sans Internet.")
+        a.addButton(withTitle: tr("Télécharger")); a.addButton(withTitle: tr("Annuler"))
         return a.runModal() == .alertFirstButtonReturn
     }
 }

@@ -70,6 +70,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.31** Studio : pistes de repères avec étiquettes. Le trait de chaque repère traverse toutes les pistes, et les morceaux s'y accrochent.
 
+**0.32** Repères de début et de fin bien distincts, passage coloré entre les deux, export d'un seul passage. Interface en français ou en anglais. Bouton de mise à jour, et mise à jour automatique au choix.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

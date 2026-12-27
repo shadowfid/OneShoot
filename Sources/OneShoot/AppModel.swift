@@ -8,19 +8,19 @@ enum Tool: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .select: return "Sélection"
-        case .shape: return "Formes"
-        case .arrow: return "Flèche"
-        case .text: return "Texte"
-        case .callout: return "Bulle"
-        case .number: return "Numéro"
-        case .highlight: return "Surligneur"
-        case .pixelate: return "Flouter"
-        case .crop: return "Recadrer"
-        case .stamp: return "Tampon"
-        case .pen: return "Crayon"
-        case .loupe: return "Loupe"
-        case .fill: return "Remplir"
+        case .select: return tr("Sélection")
+        case .shape: return tr("Formes")
+        case .arrow: return tr("Flèche")
+        case .text: return tr("Texte")
+        case .callout: return tr("Bulle")
+        case .number: return tr("Numéro")
+        case .highlight: return tr("Surligneur")
+        case .pixelate: return tr("Flouter")
+        case .crop: return tr("Recadrer")
+        case .stamp: return tr("Tampon")
+        case .pen: return tr("Crayon")
+        case .loupe: return tr("Loupe")
+        case .fill: return tr("Remplir")
         }
     }
     var symbol: String {
@@ -66,7 +66,7 @@ struct Style: Equatable, Codable {
     var arrow = ArrowStyle.classic
     var look = TextLook.label
     var font = FontStyle.system
-    var stamp = Stamp.words("Validé")
+    var stamp = Stamp.words(tr("Validé"))
     var opacity: CGFloat = 1
     var tilted = true
     var badge = Badge.disc
@@ -95,7 +95,7 @@ extension Style {
         self.init(color: a.color, lineWidth: a.lineWidth, fontSize: a.fontSize, filled: a.filled,
                   callout: a.callout, blur: a.blur, area: a.points.isEmpty || a.kind != .pixelate ? (a.oval ? .oval : .rectangle) : .brush, outside: a.outside, strength: a.strength,
                   dashed: a.dashed, tinted: a.tinted, rounded: a.rounded, arrow: a.arrow, look: a.look, font: a.fontStyle,
-                  stamp: a.stamp ?? .words("Validé"), opacity: a.opacity, tilted: a.tilted, badge: a.badge,
+                  stamp: a.stamp ?? .words(tr("Validé")), opacity: a.opacity, tilted: a.tilted, badge: a.badge,
                   family: a.family, bold: a.bold, italic: a.italic, underline: a.underline, strike: a.strike, align: a.align, zoom: a.zoom)
     }
 
@@ -261,6 +261,20 @@ final class AppModel: ObservableObject {
     private let pasteboard: NSPasteboard
 
     /// Le presse-papiers est toujours donné : un essai ne doit jamais écrire dans celui de l'utilisateur.
+    let updater: Updater
+    /// Langue de l'interface. Les panneaux de macOS (ouvrir, enregistrer) la suivent à la prochaine ouverture.
+    @Published var language = Language.current {
+        didSet {
+            guard language != oldValue else { return }
+            endTextEditing(); videos.commit(tr("Modifier"))
+            Language.current = language
+            defaults.set(language.rawValue, forKey: "langue"); defaults.set([language.rawValue], forKey: "AppleLanguages")
+            relabel()
+        }
+    }
+    /// Refait les menus dans la nouvelle langue.
+    var relabel: () -> Void = {}
+
     init(store: CaptureStore, defaults: UserDefaults = .standard, pasteboard: NSPasteboard) {
         self.pasteboard = pasteboard
         self.store = store
@@ -269,6 +283,7 @@ final class AppModel: ObservableObject {
         keepDays = defaults.integer(forKey: "garderJours")
         shortcuts = Shortcuts(defaults: defaults)
         videos = VideoModel(store: VideoStore(root: store.root.appendingPathComponent("videos", isDirectory: true)), defaults: defaults)
+        updater = Updater(defaults: defaults)
         timer = CaptureTimer.saved(defaults)
         reticle = Reticle.saved(defaults)
         showPointer = defaults.bool(forKey: "pointeur")
@@ -287,6 +302,9 @@ final class AppModel: ObservableObject {
         stampFiles = store.stamps()
         undo.levelsOfUndo = 200
         videos.fail = { [weak self] in self?.error = $0 }
+        updater.fail = { [weak self] in self?.error = $0 }
+        updater.tell = { [weak self] in self?.notice = $0 }
+        updater.busy = { [weak self] in self.map { $0.videos.recording || $0.videos.importing || $0.videos.progress != nil } ?? false }
         videos.captures = { [weak self] in self?.captures.sorted { $0.createdAt > $1.createdAt }.prefix(12).map { ($0.id, $0.title) } ?? [] }
         videos.picture = { [weak self] id in self?.rendered(id).map { ($0.0, $0.1.scale) } }
         readTexts()
@@ -319,14 +337,14 @@ final class AppModel: ObservableObject {
         let list = picked.filter { !$0.isFixed }
         guard list.count >= how.minimum else { return }
         for (a, d) in zip(list, how.moves(list.map(\.frame))) { update(a.moved(dx: d.dx, dy: d.dy)) }
-        commit(how.minimum == 3 ? "Répartir" : "Aligner")
+        commit(how.minimum == 3 ? tr("Répartir") : tr("Aligner"))
     }
     /// Opacité commune des éléments choisis ; un floutage reste toujours opaque.
     var groupOpacity: CGFloat { picked.first { $0.kind != .pixelate }?.opacity ?? 1 }
     func setGroupOpacity(_ v: CGFloat) { for var a in picked where a.kind != .pixelate { a.opacity = v; update(a) } }
     func colorGroup(_ c: RGBA) {
         for var a in picked { a.color = c; update(a) }
-        commit("Changer la couleur")
+        commit(tr("Changer la couleur"))
     }
 
     // MARK: Bibliothèque
@@ -347,7 +365,7 @@ final class AppModel: ObservableObject {
             }
             readTexts()
             cleanUp()
-        } catch { self.error = "La capture n’a pas pu être enregistrée. \(error.localizedDescription)" }
+        } catch { self.error = tr("La capture n’a pas pu être enregistrée. \(error.localizedDescription)") }
     }
 
     func open(_ id: UUID) {
@@ -355,7 +373,7 @@ final class AppModel: ObservableObject {
         tab = .editor
         guard id != current, let rec = captures.first(where: { $0.id == id }) else { return }
         guard let img = store.original(id) else {
-            error = "L’image de cette capture est introuvable ou illisible."
+            error = tr("L’image de cette capture est introuvable ou illisible.")
             return
         }
         undo.removeAllActions()
@@ -376,7 +394,7 @@ final class AppModel: ObservableObject {
 
     func delete(_ id: UUID) {
         do { try bin(id) } catch {
-            self.error = "La capture n’a pas pu être mise à la corbeille. \(error.localizedDescription)"
+            self.error = tr("La capture n’a pas pu être mise à la corbeille. \(error.localizedDescription)")
             return
         }
         captures.removeAll { $0.id == id }
@@ -421,11 +439,11 @@ final class AppModel: ObservableObject {
         if id == current, tool == .crop { pick(.select) } // garde la feuille réglée
         // Une lecture en cours porte sur l'ancienne image : son texte ne doit pas être écrit après coup.
         while let t = readingTask { await t.value; if readingTask == t { break } }
-        guard !reading else { notice = "OneShoot lit encore l’image. Réessayez dans un instant."; return }
+        guard !reading else { notice = tr("OneShoot lit encore l’image. Réessayez dans un instant."); return }
         guard let i = captures.firstIndex(where: { $0.id == id }), hides(captures[i]) else { return }
         if id == current { captures[i].state = state }
         do { captures[i] = try store.eraseHidden(captures[i]) } catch {
-            self.error = "L’original n’a pas pu être effacé. Rien n’a changé. \(error.localizedDescription)"
+            self.error = tr("L’original n’a pas pu être effacé. Rien n’a changé. \(error.localizedDescription)")
             return
         }
         texts[id] = nil
@@ -437,7 +455,7 @@ final class AppModel: ObservableObject {
             tab = place
         }
         readTexts()
-        notice = "Ce qui était caché est effacé de cette capture. Les copies déjà exportées et vos sauvegardes ne changent pas."
+        notice = tr("Ce qui était caché est effacé de cette capture. Les copies déjà exportées et vos sauvegardes ne changent pas.")
     }
 
     /// Choisit l'âge du nettoyage. S'il faut mettre des captures à la corbeille tout de suite, on demande d'abord.
@@ -528,7 +546,7 @@ final class AppModel: ObservableObject {
         Task {
             let r = await Task.detached(priority: .userInitiated) { store.read(rec) }.value
             reading = false
-            guard let r else { error = "Le texte de cette capture n’a pas pu être lu."; return }
+            guard let r else { error = tr("Le texte de cette capture n’a pas pu être lu."); return }
             // L'état a pu changer pendant la lecture.
             if let now = captures.first(where: { $0.id == rec.id }) { use(r, now) }
         }
@@ -538,11 +556,11 @@ final class AppModel: ObservableObject {
         endTextEditing()
         withReading(id ?? current) { [weak self] r, rec in
             let text = r.visibleText(rec.state)
-            guard !text.isEmpty else { self?.notice = "Aucun texte n’a été trouvé dans cette capture."; return }
+            guard !text.isEmpty else { self?.notice = tr("Aucun texte n’a été trouvé dans cette capture."); return }
             self?.pasteboard.clearContents()
             self?.pasteboard.setString(text, forType: .string)
             let n = text.split(separator: "\n").count
-            self?.notice = n == 1 ? "1 ligne de texte copiée." : "\(n) lignes de texte copiées."
+            self?.notice = n == 1 ? tr("1 ligne de texte copiée.") : tr("\(n) lignes de texte copiées.")
         }
     }
 
@@ -559,8 +577,8 @@ final class AppModel: ObservableObject {
         let blurs = state.annotations.filter { $0.kind == .pixelate && !$0.outside && $0.blur != .shade }
         let new = boxes.filter { b in !blurs.contains { $0.frame.contains(b.insetBy(dx: 2, dy: 2)) } }
         guard !new.isEmpty else {
-            notice = boxes.isEmpty ? "Aucun e-mail, téléphone, IBAN ou numéro de carte n’a été trouvé. Regardez tout de même l’image avant de l’envoyer."
-                : "Les données trouvées sont déjà floutées."
+            notice = boxes.isEmpty ? tr("Aucun e-mail, téléphone, IBAN ou numéro de carte n’a été trouvé. Regardez tout de même l’image avant de l’envoyer.")
+                : tr("Les données trouvées sont déjà floutées.")
             return
         }
         var s = style(for: .pixelate)
@@ -568,13 +586,13 @@ final class AppModel: ObservableObject {
         if s.blur == .shade { s.blur = .solid } // une ombre ne cache rien
         state.annotations += new.map { s.applied(to: Annotation(kind: .pixelate, start: $0.origin, end: CGPoint(x: $0.maxX, y: $0.maxY))) }
         selection = nil
-        commit("Flouter les données")
-        notice = (new.count == 1 ? "1 donnée floutée." : "\(new.count) données floutées.") + " Vérifiez l’image avant de l’envoyer : la lecture peut en manquer."
+        commit(tr("Flouter les données"))
+        notice = (new.count == 1 ? tr("1 donnée floutée.") : tr("\(new.count) données floutées.")) + tr(" Vérifiez l’image avant de l’envoyer : la lecture peut en manquer.")
     }
 
     private func save(_ rec: CaptureRecord) {
         do { try store.save(rec) } catch {
-            self.error = "Les modifications n’ont pas pu être enregistrées. \(error.localizedDescription)"
+            self.error = tr("Les modifications n’ont pas pu être enregistrées. \(error.localizedDescription)")
         }
     }
 
@@ -659,7 +677,7 @@ final class AppModel: ObservableObject {
         zone = nil
         state.annotations.append(a)
         selection = a.id
-        commit(kind == .pixelate ? "Flouter la zone" : "Encadrer la zone")
+        commit(kind == .pixelate ? tr("Flouter la zone") : tr("Encadrer la zone"))
     }
     /// Ne garde de la capture que la zone tracée ; ⌘Z revient en arrière.
     func cropToZone() {
@@ -667,7 +685,7 @@ final class AppModel: ObservableObject {
         endTextEditing()
         zone = nil
         state.crop = z == fullRect ? nil : z
-        commit("Recadrer")
+        commit(tr("Recadrer"))
     }
     /// Pixels de la zone dans l'image rendue, dont l'origine est le coin de la feuille et de son fond.
     private func cut(_ img: CGImage, _ rec: CaptureRecord) -> CGImage? {
@@ -717,8 +735,8 @@ final class AppModel: ObservableObject {
             }.value
             reading = false
             guard rec.id == current else { return }
-            guard let found else { error = "Cette capture n’a pas pu être lue."; return }
-            if found.isEmpty { notice = "Aucun QR code ni code-barres n’a été trouvé dans cette capture." }
+            guard let found else { error = tr("Cette capture n’a pas pu être lue."); return }
+            if found.isEmpty { notice = tr("Aucun QR code ni code-barres n’a été trouvé dans cette capture.") }
             codes = found
             if !found.isEmpty, tool != .select || selected != nil { pick(.select); selection = nil } // le résultat s'affiche là
         }
@@ -735,19 +753,19 @@ final class AppModel: ObservableObject {
         // La feuille en cours de réglage sert à la nouvelle capture.
         if let c = pendingCrop { from.crop = c == fullRect ? nil : c }
         guard let r = Cut.band(image: image, scale: rec.scale, state: from, from: band.lowerBound, to: band.upperBound) else {
-            error = "Il ne resterait presque rien de l’image. Choisissez une bande moins haute."
+            error = tr("Il ne resterait presque rien de l’image. Choisissez une bande moins haute.")
             return
         }
         state.paper = committed.paper // la couleur essayée sur la feuille ne reste pas sur la capture de départ
-        add(image: r.image, scale: rec.scale, title: "\(rec.title) – raccourcie", state: r.state)
+        add(image: r.image, scale: rec.scale, title: tr("\(rec.title) – raccourcie"), state: r.state)
         if let p = rec.project, let id = current { file([id], in: p) }
-        notice = "Bande retirée dans une nouvelle capture. Celle de départ reste entière dans la bibliothèque."
+        notice = tr("Bande retirée dans une nouvelle capture. Celle de départ reste entière dans la bibliothèque.")
     }
 
     private func keepSheet() {
         guard let c = pendingCrop?.intersection(limit), c.width >= 4, c.height >= 4 else { return }
         state.crop = c == fullRect ? nil : c
-        commit(fullRect.contains(c) ? "Recadrer" : "Agrandir la feuille")
+        commit(fullRect.contains(c) ? tr("Recadrer") : tr("Agrandir la feuille"))
     }
 
     func resetCrop() { pendingCrop = fullRect; makeRoom(around: fullRect) }
@@ -788,7 +806,7 @@ final class AppModel: ObservableObject {
     func setBackdrop(_ b: Backdrop?, final: Bool = true) {
         endTextEditing()
         state.backdrop = b
-        if final { commit("Changer le fond") }
+        if final { commit(tr("Changer le fond")) }
     }
 
     /// Le projecteur assombrit autour de la zone tracée ; les autres modes cachent la zone elle-même.
@@ -805,7 +823,7 @@ final class AppModel: ObservableObject {
         let ids = Set(picked.map(\.id))
         guard !ids.isEmpty else { return }
         state.annotations.removeAll { ids.contains($0.id) }
-        commit("Supprimer")
+        commit(tr("Supprimer"))
     }
 
     func duplicateSelection() {
@@ -819,7 +837,7 @@ final class AppModel: ObservableObject {
         }
         guard !ids.isEmpty else { return }
         choose(ids)
-        commit("Dupliquer")
+        commit(tr("Dupliquer"))
     }
 
     /// Les floutages restent sous le reste : chacun ne change de place que parmi les siens.
@@ -835,7 +853,7 @@ final class AppModel: ObservableObject {
         guard canReorder(front: front), let a = selected else { return }
         state.annotations.removeAll { $0.id == a.id }
         state.annotations.insert(a, at: front ? state.annotations.count : 0)
-        commit(front ? "Mettre devant" : "Mettre derrière")
+        commit(front ? tr("Mettre devant") : tr("Mettre derrière"))
     }
 
     func update(_ a: Annotation) {
@@ -856,7 +874,7 @@ final class AppModel: ObservableObject {
         if var a = selected, a.kind.isShape {
             a.kind = kind
             update(a)
-            commit("Changer la forme")
+            commit(tr("Changer la forme"))
         }
     }
 
@@ -893,7 +911,7 @@ final class AppModel: ObservableObject {
     /// Remplit la surface sous `p` avec les réglages de l'outil. Les clics rapprochés sont traités l'un après l'autre.
     func fill(at p: CGPoint) {
         guard sheet.contains(p) else { return }
-        guard !state.hides(p) else { notice = "Une zone floutée ne se remplit pas : ce qu’elle cache pourrait se deviner."; return }
+        guard !state.hides(p) else { notice = tr("Une zone floutée ne se remplit pas : ce qu’elle cache pourrait se deviner."); return }
         let id = current, before = fillTask, s = style(for: .fill)
         selection = nil
         fillTask = Task {
@@ -903,7 +921,7 @@ final class AppModel: ObservableObject {
             guard let done = await poured(new, from: p, on: state), id == current else { return }
             state.annotations.append(done)
             if tool == .fill { selection = done.id }
-            commit("Remplir")
+            commit(tr("Remplir"))
         }
     }
     /// Recommence le remplissage choisi avec ses nouveaux réglages, depuis le même point.
@@ -915,21 +933,21 @@ final class AppModel: ObservableObject {
             guard id == current, let i = state.annotations.firstIndex(where: { $0.id == a.id }) else { return }
             let now = state.annotations[i]
             // Sans point de départ, après le retrait d'une bande, la forme reste comme elle est.
-            guard let seed = now.seed else { commit("Modifier le style"); return }
+            guard let seed = now.seed else { commit(tr("Modifier le style")); return }
             var under = state
             under.annotations = Array(state.annotations[..<i]) // ce qui se voyait avant lui
             guard var done = await poured(now, from: seed, on: under), id == current,
                   let last = state.annotations.first(where: { $0.id == a.id }) else { return }
             done.color = last.color; done.opacity = last.opacity // réglés pendant le calcul
             update(done)
-            commit("Modifier le style")
+            commit(tr("Modifier le style"))
         }
     }
     private func poured(_ a: Annotation, from p: CGPoint, on state: EditState) async -> Annotation? {
         guard let image else { return nil }
         let k = scale
         let done = await Task.detached(priority: .userInitiated) { a.filled(from: p, image: image, scale: k, state: state) }.value
-        if done == nil { error = "Cette surface n’a pas pu être remplie." }
+        if done == nil { error = tr("Cette surface n’a pas pu être remplie.") }
         return done
     }
 
@@ -951,15 +969,15 @@ final class AppModel: ObservableObject {
     func chooseLogo() {
         let p = NSOpenPanel()
         p.allowedContentTypes = [.image, .pdf]
-        p.message = "Choisissez votre logo. Une image à fond transparent rend mieux."
-        p.prompt = "Ajouter"
+        p.message = tr("Choisissez votre logo. Une image à fond transparent rend mieux.")
+        p.prompt = tr("Ajouter")
         if p.runModal() == .OK, let u = p.url { importLogo(u) }
     }
     /// Garde une copie du logo dans OneShoot, prête à poser.
     func importLogo(_ url: URL) {
-        guard let d = Stamp.picture(from: url) else { error = "Cette image n’a pas pu être ouverte."; return }
+        guard let d = Stamp.picture(from: url) else { error = tr("Cette image n’a pas pu être ouverte."); return }
         do { try store.addLogo(d) } catch {
-            self.error = "Le logo n’a pas pu être enregistré. \(error.localizedDescription)"
+            self.error = tr("Le logo n’a pas pu être enregistré. \(error.localizedDescription)")
             return
         }
         logos = store.logos()
@@ -973,8 +991,8 @@ final class AppModel: ObservableObject {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.allowsMultipleSelection = true
         p.allowedContentTypes = [.image, .pdf, .folder]
-        p.message = "Choisissez des images, ou un dossier entier : son nom devient la catégorie."
-        p.prompt = "Importer"
+        p.message = tr("Choisissez des images, ou un dossier entier : son nom devient la catégorie.")
+        p.prompt = tr("Importer")
         if p.runModal() == .OK { importStamps(p.urls) }
     }
 
@@ -991,42 +1009,42 @@ final class AppModel: ObservableObject {
             importing = false
             stampFiles = store.stamps()
             switch r {
-            case .failure(let e): error = "Les tampons n’ont pas tous été importés. \(e.localizedDescription)"
+            case .failure(let e): error = tr("Les tampons n’ont pas tous été importés. \(e.localizedDescription)")
             case .success(let r): notice = Self.report(r)
             }
         }
     }
     static func report(_ r: CaptureStore.ImportResult) -> String {
-        guard r != .init() else { return "Aucune image n’a été trouvée. Si vos icônes sont dans un fichier .zip, ouvrez-le d’abord, puis importez le dossier." }
-        var t = [r.added == 0 ? "Aucun nouveau tampon." : r.added == 1 ? "1 tampon importé." : "\(r.added) tampons importés."]
-        if r.known > 0 { t.append(r.known == 1 ? "1 était déjà là." : "\(r.known) étaient déjà là.") }
-        if r.unreadable > 0 { t.append(r.unreadable == 1 ? "1 fichier est illisible." : "\(r.unreadable) fichiers sont illisibles.") }
-        if r.left > 0 { t.append("\(r.left) restent à importer : relancez avec moins de dossiers à la fois.") }
+        guard r != .init() else { return tr("Aucune image n’a été trouvée. Si vos icônes sont dans un fichier .zip, ouvrez-le d’abord, puis importez le dossier.") }
+        var t = [r.added == 0 ? tr("Aucun nouveau tampon.") : r.added == 1 ? tr("1 tampon importé.") : tr("\(r.added) tampons importés.")]
+        if r.known > 0 { t.append(r.known == 1 ? tr("1 était déjà là.") : tr("\(r.known) étaient déjà là.")) }
+        if r.unreadable > 0 { t.append(r.unreadable == 1 ? tr("1 fichier est illisible.") : tr("\(r.unreadable) fichiers sont illisibles.")) }
+        if r.left > 0 { t.append(tr("\(r.left) restent à importer : relancez avec moins de dossiers à la fois.")) }
         return t.joined(separator: " ")
     }
 
     func use(_ s: StampFile) {
-        guard let d = try? Data(contentsOf: s.url) else { error = "Ce tampon est introuvable ou illisible."; stampFiles = store.stamps(); return }
+        guard let d = try? Data(contentsOf: s.url) else { error = tr("Ce tampon est introuvable ou illisible."); stampFiles = store.stamps(); return }
         setStamp(.picture(d))
     }
     func remove(_ s: StampFile) {
-        do { try store.trash(s) } catch { self.error = "Le tampon n’a pas pu être mis à la corbeille. \(error.localizedDescription)" }
+        do { try store.trash(s) } catch { self.error = tr("Le tampon n’a pas pu être mis à la corbeille. \(error.localizedDescription)") }
         stampFiles = store.stamps()
     }
     func removeStamps(category: String) {
-        do { try store.trashStamps(category: category) } catch { self.error = "La catégorie n’a pas pu être mise à la corbeille. \(error.localizedDescription)" }
+        do { try store.trashStamps(category: category) } catch { self.error = tr("La catégorie n’a pas pu être mise à la corbeille. \(error.localizedDescription)") }
         stampFiles = store.stamps()
     }
 
     func removeLogo(_ l: Logo) {
-        do { try store.trash(l) } catch { self.error = "Le logo n’a pas pu être mis à la corbeille. \(error.localizedDescription)" }
+        do { try store.trash(l) } catch { self.error = tr("Le logo n’a pas pu être mis à la corbeille. \(error.localizedDescription)") }
         logos = store.logos()
     }
 
     func placeInCorner(_ g: Grip) {
         guard let a = selected, a.kind == .stamp else { return }
         update(a.inCorner(g, of: sheet))
-        commit("Placer dans un coin")
+        commit(tr("Placer dans un coin"))
     }
 
     static let textSizes: [CGFloat] = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96, 120, 144]
@@ -1043,7 +1061,7 @@ final class AppModel: ObservableObject {
         guard var a = selected, !a.via.isEmpty else { return }
         a.via = []
         update(a)
-        commit("Redresser")
+        commit(tr("Redresser"))
     }
 
     func setNumber(_ n: Int) {
@@ -1051,7 +1069,7 @@ final class AppModel: ObservableObject {
         a.text = String(n)
         update(a)
         lastNumber = a.id
-        commit("Changer le numéro")
+        commit(tr("Changer le numéro"))
     }
 
     /// Dernière pastille posée ou renumérotée : la suivante continue après elle.
@@ -1080,7 +1098,7 @@ final class AppModel: ObservableObject {
         if writing != nil { writing = restyleWriting(s); return }
         if let a = selected {
             update(s.applied(to: a))
-            if final { commit("Modifier le style") }
+            if final { commit(tr("Modifier le style")) }
         }
     }
 
@@ -1091,7 +1109,7 @@ final class AppModel: ObservableObject {
         c.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: c) { _, error in
             DispatchQueue.main.async {
-                if let error { self.error = "OneShoot n’a pas pu se rouvrir. \(error.localizedDescription)" } else { NSApp.terminate(nil) }
+                if let error { self.error = tr("OneShoot n’a pas pu se rouvrir. \(error.localizedDescription)") } else { NSApp.terminate(nil) }
             }
         }
     }
@@ -1105,7 +1123,7 @@ final class AppModel: ObservableObject {
         endTextEditing()
         guard canPasteStyle, let (s, kind) = copiedStyle else { return }
         for a in picked { update(s.pasted(on: a, from: kind)) }
-        commit("Coller le style")
+        commit(tr("Coller le style"))
     }
 
     func styles(for kind: AnnotationKind) -> [Style] { myStyles[kind.styleKey.rawValue] ?? [] }
@@ -1137,7 +1155,7 @@ final class AppModel: ObservableObject {
         if var a = selected {
             a.kind = q.kind
             update(s.applied(to: a))
-            commit("Modifier le style")
+            commit(tr("Modifier le style"))
         }
     }
 
@@ -1149,7 +1167,7 @@ final class AppModel: ObservableObject {
         guard let rec = captures.first(where: { $0.id == id }) else { return nil }
         let base = id == current ? image : store.original(rec.id)
         guard let img = base.flatMap({ Renderer.render(image: $0, scale: rec.scale, state: rec.state) }) else {
-            error = "L’image de cette capture est introuvable ou illisible."
+            error = tr("L’image de cette capture est introuvable ou illisible.")
             return nil
         }
         return (img, rec)
@@ -1178,7 +1196,7 @@ final class AppModel: ObservableObject {
             guard let data = Renderer.exportData(img, scale: rec.scale, format: panel.choice.format, reduced: panel.choice.reduced) else { throw StoreError.encoding }
             try data.write(to: url, options: .atomic)
         } catch {
-            self.error = "L’export a échoué. \(error.localizedDescription)"
+            self.error = tr("L’export a échoué. \(error.localizedDescription)")
         }
     }
 
@@ -1191,17 +1209,17 @@ final class AppModel: ObservableObject {
         if ids.count == 1 { copy(ids.first); return }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("OneShoot-copie-\(UUID().uuidString)")
         do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch {
-            self.error = "Les images n’ont pas pu être copiées. \(error.localizedDescription)"
+            self.error = tr("Les images n’ont pas pu être copiées. \(error.localizedDescription)")
             return
         }
-        run(ids, "Copie", to: dir, ExportChoice()) { [weak self] r in
+        run(ids, tr("Copie"), to: dir, ExportChoice()) { [weak self] r in
             guard let self, !r.files.isEmpty else { return }
             self.pasteboard.clearContents()
             self.pasteboard.writeObjects(r.files as [NSURL])
             // Les fichiers de la copie d'avant ne servent plus : le presse-papiers vient de changer.
             if let old = self.copied { try? FileManager.default.removeItem(at: old) }
             self.copied = dir
-            if r.failed == 0 { self.notice = "\(r.files.count) images copiées. Collez-les dans un e-mail, une discussion ou un dossier." }
+            if r.failed == 0 { self.notice = tr("\(r.files.count) images copiées. Collez-les dans un e-mail, une discussion ou un dossier.") }
         }
     }
 
@@ -1214,7 +1232,7 @@ final class AppModel: ObservableObject {
         export(ids, to: dir, panel.choice) { NSWorkspace.shared.activateFileViewerSelecting($0) }
     }
     func export(_ ids: Set<UUID>, to dir: URL, _ choice: ExportChoice, done: @escaping ([URL]) -> Void = { _ in }) {
-        run(ids, "Export", to: dir, choice) { if !$0.files.isEmpty { done($0.files) } }
+        run(ids, tr("Export"), to: dir, choice) { if !$0.files.isEmpty { done($0.files) } }
     }
 
     private func run(_ ids: Set<UUID>, _ verb: String, to dir: URL, _ choice: ExportChoice, then: @escaping (Batch.Result) -> Void) {
@@ -1227,14 +1245,14 @@ final class AppModel: ObservableObject {
         work = "\(verb)…"
         workTask = Task { [weak self] in
             let r = await Task.detached(priority: .userInitiated) {
-                await Batch.write(list, from: store, to: dir, choice) { n in await MainActor.run { self?.work = "\(verb) : image \(n) sur \(all)" } }
+                await Batch.write(list, from: store, to: dir, choice) { n in await MainActor.run { self?.work = tr("\(verb) : image \(n) sur \(all)") } }
             }.value
             guard let self else { return }
             self.work = nil
             then(r)
             if r.failed > 0 {
-                self.error = r.files.isEmpty ? "\(verb) impossible : aucune des \(all) images n’a pu être écrite."
-                    : "\(r.failed) image\(r.failed > 1 ? "s" : "") sur \(all) n’\(r.failed > 1 ? "ont" : "a") pas pu être écrite\(r.failed > 1 ? "s" : ""). Les autres sont prêtes."
+                self.error = r.files.isEmpty ? tr("\(verb) impossible : aucune des \(all) images n’a pu être écrite.")
+                    : r.failed == 1 ? tr("1 image sur \(all) n’a pas pu être écrite. Les autres sont prêtes.") : tr("\(r.failed) images sur \(all) n’ont pas pu être écrites. Les autres sont prêtes.")
             }
         }
     }
@@ -1269,10 +1287,10 @@ final class AppModel: ObservableObject {
         guard (2...Montage.most).contains(list.count) else { return }
         let scale = list.map(\.scale).max()!, sizes = list.map { $0.state.outer($0.size).size }
         let letters = Self.titleSize(Montage.grid(sizes, scale: scale).size.width), grid = Montage.grid(sizes, scale: scale, title: letters)
-        guard let page = Montage.page(grid.size, scale: scale) else { error = "Le plan de travail n’a pas pu être créé."; return }
+        guard let page = Montage.page(grid.size, scale: scale) else { error = tr("Le plan de travail n’a pas pu être créé."); return }
         var made: CaptureRecord?
         do {
-            var rec = try store.add(image: page, scale: scale, title: "Plan de travail")
+            var rec = try store.add(image: page, scale: scale, title: tr("Plan de travail"))
             made = rec
             for (one, frame) in zip(list, grid.frames) {
                 guard let (img, _) = rendered(one.id) else { throw StoreError.encoding }
@@ -1289,7 +1307,7 @@ final class AppModel: ObservableObject {
             readTexts()
         } catch {
             if let made { try? FileManager.default.removeItem(at: store.folder(made.id)) } // la page inachevée, rien d'autre
-            self.error = "Le plan de travail n’a pas pu être créé. \(error.localizedDescription)"
+            self.error = tr("Le plan de travail n’a pas pu être créé. \(error.localizedDescription)")
         }
     }
 
@@ -1340,7 +1358,7 @@ final class AppModel: ObservableObject {
                 guard let (img, k) = c.pictures[f].flatMap(Renderer.open) else { throw StoreError.encoding }
                 items[i].file = try store.addPicture(img, scale: k, to: home)
             }
-        } catch { self.error = "L’élément n’a pas pu être collé. \(error.localizedDescription)"; return }
+        } catch { self.error = tr("L’élément n’a pas pu être collé. \(error.localizedDescription)"); return }
         let all = items.dropFirst().reduce(first.frame) { $0.union($1.frame) }
         var d = CGVector.zero
         if let p { d = CGVector(dx: p.x - all.midX, dy: p.y - all.midY) }
@@ -1356,14 +1374,14 @@ final class AppModel: ObservableObject {
             ids.insert(n.id)
         }
         choose(ids)
-        commit("Coller")
+        commit(tr("Coller"))
     }
     /// Pose l'image copiée, d'ici ou d'une autre app : sous le clic droit, ou au milieu de la capture ouverte avec ⌘V.
     func paste(at p: CGPoint? = nil) {
         guard canPaste else { return }
         if let c = pasteboard.data(forType: Self.carried).flatMap({ try? JSONDecoder().decode(Carried.self, from: $0) }) { paste(c, at: p); return }
         let found = Self.images(in: pasteboard)
-        guard !found.isEmpty else { error = "Cette image n’a pas pu être ouverte."; return }
+        guard !found.isEmpty else { error = tr("Cette image n’a pas pu être ouverte."); return }
         put(found, at: p)
     }
 
@@ -1387,10 +1405,10 @@ final class AppModel: ObservableObject {
             }
             state.annotations += new
             selection = new.last?.id
-            commit(new.count == 1 ? "Poser une image" : "Poser des images")
-            if images.count > new.count { notice = "Seules les \(Montage.most) premières images ont été posées." }
+            commit(new.count == 1 ? tr("Poser une image") : tr("Poser des images"))
+            if images.count > new.count { notice = tr("Seules les \(Montage.most) premières images ont été posées.") }
             return true
-        } catch { self.error = "L’image n’a pas pu être posée. \(error.localizedDescription)"; return false }
+        } catch { self.error = tr("L’image n’a pas pu être posée. \(error.localizedDescription)"); return false }
     }
 
     /// Taille des titres, selon la largeur de la page.
@@ -1399,12 +1417,12 @@ final class AppModel: ObservableObject {
         let t = String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
         guard let i = state.annotations.firstIndex(where: { $0.id == id && $0.kind == .picture }), state.annotations[i].text != t else { return }
         state.annotations[i].text = t
-        commit("Titre de la capture")
+        commit(tr("Titre de la capture"))
     }
     func removeTitles() {
         guard state.pictures.contains(where: { !$0.text.isEmpty }) else { return }
         for i in state.annotations.indices where state.annotations[i].kind == .picture { state.annotations[i].text = "" }
-        commit("Retirer les titres")
+        commit(tr("Retirer les titres"))
     }
 
     /// Crée une capture de plus ; les deux premières ne changent pas.
@@ -1412,11 +1430,11 @@ final class AppModel: ObservableObject {
         let pair = inOrder(ids)
         let homes = Set(captures.filter { ids.contains($0.id) }.map(\.project))
         guard pair.count == 2, let (a, first) = rendered(pair[0]), let (b, second) = rendered(pair[1]) else { return }
-        guard let m = Montage.sideBySide((a, first.scale), (b, second.scale), titles: ("Avant", "Après")) else {
-            error = "Le montage n’a pas pu être créé."
+        guard let m = Montage.sideBySide((a, first.scale), (b, second.scale), titles: (tr("Avant"), tr("Après"))) else {
+            error = tr("Le montage n’a pas pu être créé.")
             return
         }
-        add(image: m.image, scale: m.scale, title: "Avant / après", annotations: m.annotations)
+        add(image: m.image, scale: m.scale, title: tr("Avant / après"), annotations: m.annotations)
         if homes.count == 1, let p = homes.first ?? nil, let id = current { file([id], in: p) }
     }
 
@@ -1427,23 +1445,23 @@ final class AppModel: ObservableObject {
             out.append(s)
         }
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Guide.pdf(title: t.isEmpty ? "Guide" : t, steps: out, logo: Theme.logo?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        return Guide.pdf(title: t.isEmpty ? tr("Guide") : t, steps: out, logo: Theme.logo?.cgImage(forProposedRect: nil, context: nil, hints: nil))
     }
 
     func exportGuide(title: String, steps: [(UUID, String)]) {
         guard let data = guide(title: title, steps: steps) else {
-            error = error ?? "Le guide n’a pas pu être créé."
+            error = error ?? tr("Le guide n’a pas pu être créé.")
             return
         }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         let name = title.components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: "-").trimmingCharacters(in: .whitespaces)
-        panel.nameFieldStringValue = "\(name.isEmpty ? "Guide" : String(name.prefix(80))).pdf"
+        panel.nameFieldStringValue = "\(name.isEmpty ? tr("Guide") : String(name.prefix(80))).pdf"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try data.write(to: url, options: .atomic)
             NSWorkspace.shared.activateFileViewerSelecting([url])
-        } catch { self.error = "Le guide n’a pas pu être enregistré. \(error.localizedDescription)" }
+        } catch { self.error = tr("Le guide n’a pas pu être enregistré. \(error.localizedDescription)") }
     }
 
     func pin(_ id: UUID? = nil) {

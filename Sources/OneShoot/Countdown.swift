@@ -1,3 +1,4 @@
+import OneShootCore
 import AppKit
 
 /// Entoure la zone choisie et affiche le décompte juste à côté, le temps de préparer l'écran.
@@ -70,7 +71,7 @@ final class Countdown {
 }
 
 final class CountdownView: NSView {
-    let number = NSTextField(labelWithString: ""), hint = NSTextField(labelWithString: "Cliquer pour annuler")
+    let number = NSTextField(labelWithString: ""), hint = NSTextField(labelWithString: tr("Cliquer pour annuler"))
     private let cancel: () -> Void
 
     init(frame: CGRect, cancel: @escaping () -> Void) {
@@ -94,7 +95,7 @@ final class CountdownView: NSView {
 
     func show(_ seconds: Int) {
         number.stringValue = "\(seconds)"
-        number.setAccessibilityLabel("Capture dans \(seconds) secondes")
+        number.setAccessibilityLabel(tr("Capture dans \(seconds) secondes"))
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }

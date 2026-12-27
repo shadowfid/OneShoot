@@ -1,3 +1,4 @@
+import OneShootCore
 import AppKit
 
 /// Capture épinglée : une petite fenêtre qui reste au-dessus des autres apps.
@@ -36,13 +37,13 @@ final class Pin: NSPanel {
         backgroundColor = .white
         let v = PinView(image)
         v.menu = NSMenu()
-        for (t, s) in [("Copier l’image", #selector(copyIt)), ("Fermer", #selector(closeIt)), ("Fermer toutes les images épinglées", #selector(closeAll))] {
+        for (t, s) in [(tr("Copier l’image"), #selector(copyIt)), (tr("Fermer"), #selector(closeIt)), (tr("Fermer toutes les images épinglées"), #selector(closeAll))] {
             let i = NSMenuItem(title: t, action: s, keyEquivalent: "")
             i.target = self
             v.menu?.addItem(i)
         }
-        v.toolTip = "Glissez pour déplacer, molette pour agrandir, double-clic pour fermer."
-        v.setAccessibilityLabel("Capture épinglée : \(title)")
+        v.toolTip = tr("Glissez pour déplacer, molette pour agrandir, double-clic pour fermer.")
+        v.setAccessibilityLabel(tr("Capture épinglée : \(title)"))
         contentView = v
     }
 

@@ -22,7 +22,7 @@ if [[ ! -f Resources/AppIcon.icns ]]; then
   swift scripts/make-icon.swift "$ICONSET"
   iconutil -c icns "$ICONSET" -o Resources/AppIcon.icns
 fi
-cp Resources/olorun-logo.png LICENSE "$APP/Contents/Resources/"
+cp -R Resources/olorun-logo.png Resources/fr.lproj Resources/en.lproj LICENSE "$APP/Contents/Resources/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # Certificat local s'il existe (scripts/make-certificate.sh), sinon signature « ad hoc ».

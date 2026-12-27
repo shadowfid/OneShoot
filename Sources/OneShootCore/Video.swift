@@ -242,5 +242,5 @@ public func recordingSize(_ points: CGSize, scale: CGFloat, longest: CGFloat = 3
 public func clock(_ t: Double, tenths: Bool = false) -> String {
     let all = Int((max(0, t) * 10 + 0.001).rounded(.down)), s = all / 10
     let base = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
-    return tenths ? base + ",\(all % 10)" : base
+    return tenths ? base + Language.comma + "\(all % 10)" : base
 }

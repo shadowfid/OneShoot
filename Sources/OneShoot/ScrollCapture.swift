@@ -47,7 +47,7 @@ final class ScrollCapture {
 
 final class ScrollBar: NSView {
     static let size = CGSize(width: 430, height: 52)
-    let label = NSTextField(labelWithString: "Faites défiler doucement vers le bas")
+    let label = NSTextField(labelWithString: tr("Faites défiler doucement vers le bas"))
     let count = NSTextField(labelWithString: "")
     private let finish: () -> Void, cancel: () -> Void
 
@@ -65,8 +65,8 @@ final class ScrollBar: NSView {
         count.textColor = NSColor.white.withAlphaComponent(0.8)
         count.frame = CGRect(x: 14, y: 9, width: 236, height: 15)
         addSubview(label); addSubview(count)
-        button("Annuler", CGRect(x: 254, y: 11, width: 76, height: 30), NSColor.white.withAlphaComponent(0.16), #selector(cancelIt))
-        button("Terminer", CGRect(x: 338, y: 11, width: 82, height: 30), Theme.redNS, #selector(finishIt))
+        button(tr("Annuler"), CGRect(x: 254, y: 11, width: 76, height: 30), NSColor.white.withAlphaComponent(0.16), #selector(cancelIt))
+        button(tr("Terminer"), CGRect(x: 338, y: 11, width: 82, height: 30), Theme.redNS, #selector(finishIt))
     }
     required init?(coder: NSCoder) { fatalError("non utilisé") }
 
@@ -86,10 +86,10 @@ final class ScrollBar: NSView {
 
     func show(_ step: Stitcher.Step, height: Int) {
         // « Immobile » garde le dernier message : on peut s'arrêter juste après un défilement trop rapide.
-        if step == .moved { label.stringValue = "Faites défiler doucement vers le bas" }
-        if step == .lost { label.stringValue = "Trop vite : remontez un peu" }
+        if step == .moved { label.stringValue = tr("Faites défiler doucement vers le bas") }
+        if step == .lost { label.stringValue = tr("Trop vite : remontez un peu") }
         label.textColor = step == .lost ? .systemYellow : step == .moved ? .white : label.textColor
-        count.stringValue = "Hauteur : \(height) px"
+        count.stringValue = tr("Hauteur : \(height) px")
     }
 }
 

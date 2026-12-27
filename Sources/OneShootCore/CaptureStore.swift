@@ -29,7 +29,7 @@ public struct CaptureRecord: Codable, Identifiable, Equatable, Sendable {
 
 public enum StoreError: LocalizedError {
     case encoding
-    public var errorDescription: String? { "L’image n’a pas pu être encodée en PNG." }
+    public var errorDescription: String? { tr("L’image n’a pas pu être encodée en PNG.") }
 }
 
 /// Bibliothèque sur disque : un dossier par capture, avec `original.png` et `capture.json`.

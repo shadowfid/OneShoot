@@ -2099,8 +2099,10 @@ struct SelectionTests {
     /// Écrans de l'app à regarder : ONESHOOT_VUES=bibliothèque:dossier
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_VUES"] != nil)) func writeScreens() async throws {
         let paths = try #require(ProcessInfo.processInfo.environment["ONESHOOT_VUES"]).split(separator: ":").map(String.init)
-        let defaults = try #require(UserDefaults(suiteName: "oneshoot-vues"))
-        defer { defaults.removePersistentDomain(forName: "oneshoot-vues") }
+        let english = ProcessInfo.processInfo.environment["ONESHOOT_LANGUE"] == "en", suite = "oneshoot-vues" + (english ? "-en" : "")
+        if english { Language.current = .en } // à lancer seul : la langue vaut pour tous les essais
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let model = AppModel(store: try CaptureStore(root: URL(fileURLWithPath: paths[0])), defaults: defaults, pasteboard: testBoard)
         func shoot(_ name: String, _ view: some View, _ size: CGSize) async throws {
             let host = NSHostingView(rootView: view)
@@ -2118,6 +2120,7 @@ struct SelectionTests {
         }
         let size = CGSize(width: 1240, height: 820)
         if let first = model.captures.first, !first.isFavorite { model.toggleFavorite(first.id) }
+        try await shoot("options-general", CaptureOptions(model: model, keys: model.shortcuts, page: .general) { _ in }.background(Color.white), CGSize(width: 420, height: 520))
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
         if let c = model.captures.first {
             model.open(c.id); model.pick(.select)

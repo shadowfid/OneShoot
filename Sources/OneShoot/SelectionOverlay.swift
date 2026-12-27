@@ -1,3 +1,4 @@
+import OneShootCore
 import AppKit
 
 enum Selection {
@@ -163,7 +164,7 @@ final class OverlayView: NSView {
     }
 
     private func addHint(_ hint: String?) {
-        let s = Self.text(hint ?? "Glisser : zone   ·   Cliquer : fenêtre   ·   Espace : plein écran   ·   Flèches : ajuster   ·   M : autre mire   ·   Échap : annuler")
+        let s = Self.text(hint ?? tr("Glisser : zone   ·   Cliquer : fenêtre   ·   Espace : plein écran   ·   Flèches : ajuster   ·   M : autre mire   ·   Échap : annuler"))
         let size = s.size()
         let box = CALayer()
         box.backgroundColor = Theme.navyNS.cgColor

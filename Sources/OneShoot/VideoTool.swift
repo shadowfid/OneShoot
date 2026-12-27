@@ -10,8 +10,8 @@ enum VideoTool: String, CaseIterable {
     var kind: AnnotationKind { self == .blur ? .pixelate : AnnotationKind(rawValue: rawValue) ?? .rectangle }
     var label: String {
         switch self {
-        case .select: "Sélection"; case .text: "Texte"; case .callout: "Bulle"; case .arrow: "Flèche"; case .rectangle: "Rectangle"
-        case .ellipse: "Ellipse"; case .highlight: "Surligneur"; case .number: "Numéro"; case .blur: "Flouter"; case .zoom: "Zoom"
+        case .select: tr("Sélection"); case .text: tr("Texte"); case .callout: tr("Bulle"); case .arrow: tr("Flèche"); case .rectangle: tr("Rectangle")
+        case .ellipse: tr("Ellipse"); case .highlight: tr("Surligneur"); case .number: tr("Numéro"); case .blur: tr("Flouter"); case .zoom: tr("Zoom")
         }
     }
     var symbol: String {
@@ -34,10 +34,10 @@ enum VideoTool: String, CaseIterable {
         let long = hypot(b.x - a.x, b.y - a.y) >= 6
         switch self {
         case .select, .zoom: return nil
-        case .text: n.text = "Votre texte"; n.end = a
+        case .text: n.text = tr("Votre texte"); n.end = a
         case .number: n.text = String(number); n.end = a
         case .callout: // la pointe reste là où le geste a commencé
-            n.text = "Votre texte"; n.start = b; n.end = a
+            n.text = tr("Votre texte"); n.start = b; n.end = a
             return n.settled(in: CGRect(origin: .zero, size: size))
         default: return long ? n : nil
         }

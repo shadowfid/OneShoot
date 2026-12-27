@@ -5,7 +5,7 @@ import OneShootCore
 enum Copies: String, Codable, CaseIterable {
     case none, image, text
     var label: String {
-        switch self { case .none: return "Rien"; case .image: return "L’image"; case .text: return "Le texte lu dedans" }
+        switch self { case .none: return tr("Rien"); case .image: return tr("L’image"); case .text: return tr("Le texte lu dedans") }
     }
 }
 
@@ -35,9 +35,9 @@ extension Recipe {
     /// Nom proposé pour un préréglage.
     var title: String {
         var t = mode.label
-        if copies == .text { t += " + copier le texte" }
-        if timer.on { t += " dans \(timer.seconds) s" }
-        if let backdrop { t += ", fond \(backdrop.label.lowercased())" }
+        if copies == .text { t += tr(" + copier le texte") }
+        if timer.on { t += tr(" dans \(timer.seconds) s") }
+        if let backdrop { t += tr(", fond \(backdrop.label.lowercased())") }
         return t
     }
 }
@@ -48,15 +48,16 @@ struct Preset: Codable, Equatable, Identifiable {
     var name: String
     var recipe: Recipe
 
-    static let starters = [
-        Preset(name: "Zone + copier le texte", recipe: Recipe(copies: .text)),
-        Preset(name: "Zone avec fond marine", recipe: Recipe(backdrop: .navy)),
-        Preset(name: "Plein écran dans 5 s", recipe: Recipe(mode: .fullScreen, timer: CaptureTimer(on: true, seconds: 5))),
-        Preset(name: "Page longue", recipe: Recipe(mode: .scrolling)),
+    /// Lus une seule fois : chacun garde son identifiant.
+    static let starters: [Preset] = [
+        Preset(name: tr("Zone + copier le texte"), recipe: Recipe(copies: .text)),
+        Preset(name: tr("Zone avec fond marine"), recipe: Recipe(backdrop: .navy)),
+        Preset(name: tr("Plein écran dans 5 s"), recipe: Recipe(mode: .fullScreen, timer: CaptureTimer(on: true, seconds: 5))),
+        Preset(name: tr("Page longue"), recipe: Recipe(mode: .scrolling)),
     ]
     static let most = 20
 }
 
 extension Backdrop.Tint {
-    var label: String { switch self { case .navy: "Marine"; case .red: "Rouge"; case .blue: "Bleu"; case .light: "Gris clair"; case .white: "Blanc" } }
+    var label: String { switch self { case .navy: tr("Marine"); case .red: tr("Rouge"); case .blue: tr("Bleu"); case .light: tr("Gris clair"); case .white: tr("Blanc") } }
 }

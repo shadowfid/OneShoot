@@ -15,28 +15,28 @@ struct TrackNames: View {
             ForEach(Array(lanes.rows.enumerated()), id: \.offset) { _, l in
                 switch l.row {
                 case .markers(let t): markers(t).frame(height: l.height).offset(y: l.y)
-                case .film: line("Vidéo", "film", VideoEdit.main, on: nil, arm: "Enregistrer à la suite").frame(height: l.height).offset(y: l.y)
-                case .sound: line("Son de la vidéo", "waveform", nil, on: videos.state.volume > 0, arm: nil).frame(height: l.height).offset(y: l.y)
+                case .film: line(tr("Vidéo"), "film", VideoEdit.main, on: nil, arm: tr("Enregistrer à la suite")).frame(height: l.height).offset(y: l.y)
+                case .sound: line(tr("Son de la vidéo"), "waveform", nil, on: videos.state.volume > 0, arm: nil).frame(height: l.height).offset(y: l.y)
                 case .track(let t):
-                    line(t.name, Self.symbol(t.source), t.id, on: t.on, arm: "Enregistrer sur cette piste").frame(height: l.height).offset(y: l.y)
+                    line(t.name, Self.symbol(t.source), t.id, on: t.on, arm: tr("Enregistrer sur cette piste")).frame(height: l.height).offset(y: l.y)
                         .contextMenu { items(t) }
                 case .caption:
-                    Label("Sous-titres", systemImage: "captions.bubble").font(.system(size: 12, weight: .semibold)).labelStyle(.titleAndIcon)
+                    Label(tr("Sous-titres"), systemImage: "captions.bubble").font(.system(size: 12, weight: .semibold)).labelStyle(.titleAndIcon)
                         .padding(.leading, 8).frame(width: Self.width, height: l.height, alignment: .leading).offset(y: l.y)
                 case .note, .zoom: EmptyView()
                 }
             }
         }
         .frame(width: Self.width, height: lanes.height)
-        .alert("Renommer la piste", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Nom", text: $name)
-            Button("Renommer") {
+        .alert(tr("Renommer la piste"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField(tr("Nom"), text: $name)
+            Button(tr("Renommer")) {
                 let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let id = renaming, !n.isEmpty else { return }
                 if var t = videos.state.track(id) { t.name = n; videos.update(t) } else if var t = videos.state.markerTracks.first(where: { $0.id == id }) { t.name = n; videos.update(t) }
-                videos.commit("Renommer la piste")
+                videos.commit(tr("Renommer la piste"))
             }
-            Button("Annuler", role: .cancel) {}
+            Button(tr("Annuler"), role: .cancel) {}
         }
     }
     static func symbol(_ s: Track.Source) -> String { switch s { case .image: "rectangle.on.rectangle"; case .mic: "mic"; case .system: "speaker.wave.2" } }
@@ -51,15 +51,15 @@ struct TrackNames: View {
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("\(t.name) : voir la liste")
-            icon(t.on ? "eye" : "eye.slash", t.on ? "Cacher les traits de ces repères" : "Montrer les traits de ces repères") { var n = t; n.on.toggle(); videos.update(n); videos.commit("Montrer ou cacher les repères") }
-            icon("plus", "Poser un repère à la tête de lecture (M)") { videos.playback?.pause(); videos.addMarker(at: videos.playback?.head.time ?? 0, on: t.id) }
+            .buttonStyle(.plain).help(tr("\(t.name) : voir la liste"))
+            icon(t.on ? "eye" : "eye.slash", t.on ? tr("Cacher les traits de ces repères") : tr("Montrer les traits de ces repères")) { var n = t; n.on.toggle(); videos.update(n); videos.commit(tr("Montrer ou cacher les repères")) }
+            icon("plus", tr("Poser un repère à la tête de lecture (M)")) { videos.playback?.pause(); videos.addMarker(at: videos.playback?.head.time ?? 0, on: t.id) }
         }
         .padding(.leading, 8).padding(.trailing, 6).frame(width: Self.width)
         .contextMenu {
-            Button("Renommer…") { name = t.name; renaming = t.id }
+            Button(tr("Renommer…")) { name = t.name; renaming = t.id }
             Divider()
-            Button("Supprimer la piste", role: .destructive) { videos.pick = .markers(t.id); videos.removePicked() }
+            Button(tr("Supprimer la piste"), role: .destructive) { videos.pick = .markers(t.id); videos.removePicked() }
         }
     }
     private func icon(_ symbol: String, _ help: String, _ run: @escaping () -> Void) -> some View {
@@ -82,28 +82,28 @@ struct TrackNames: View {
             .buttonStyle(.plain).help(title)
             if let on {
                 Button { toggle(id) } label: { Image(systemName: isMain || videos.state.track(id!)?.isVideo == false ? (on ? "speaker.wave.2.fill" : "speaker.slash.fill") : (on ? "eye" : "eye.slash")).font(.system(size: 12)).foregroundStyle(on ? Theme.navy : Theme.slate).frame(width: 24, height: 24).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).help(on ? "Éteindre la piste" : "Allumer la piste").accessibilityLabel(on ? "Éteindre \(title)" : "Allumer \(title)")
+                    .buttonStyle(.plain).help(on ? tr("Éteindre la piste") : tr("Allumer la piste")).accessibilityLabel(on ? tr("Éteindre \(title)") : tr("Allumer \(title)"))
             }
             if let id, let arm {
                 Button { videos.arm(id) } label: {
                     Image(systemName: armed ? "record.circle.fill" : "record.circle").font(.system(size: 15)).foregroundStyle(armed ? Theme.deepRed : Theme.slate).frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help(armed ? "Choisie : le prochain enregistrement ira ici" : arm).accessibilityLabel("\(arm) : \(title)").accessibilityAddTraits(armed ? .isSelected : [])
+                .buttonStyle(.plain).help(armed ? tr("Choisie : le prochain enregistrement ira ici") : arm).accessibilityLabel(tr("\(arm) : \(title)")).accessibilityAddTraits(armed ? .isSelected : [])
             }
         }
         .padding(.leading, 8).padding(.trailing, 6).frame(width: Self.width).background(armed ? Theme.deepRed.opacity(0.08) : .clear)
     }
     private func toggle(_ id: UUID?) {
         if let id, var t = videos.state.track(id) { t.on.toggle(); videos.update(t) } else { videos.state.volume = videos.state.volume > 0 ? 0 : 1 }
-        videos.commit("Allumer ou éteindre la piste")
+        videos.commit(tr("Allumer ou éteindre la piste"))
     }
     @ViewBuilder private func items(_ t: Track) -> some View {
-        Button("Renommer…") { name = t.name; renaming = t.id }
-        if t.isVideo { Button("Poser une vidéo du Mac…") { if let u = videos.chooseFile() { Task { await videos.append(file: u, onto: t.id) } } } } else {
-            Button("Poser un son du Mac…") { if let u = videos.chooseFile(sound: true) { Task { await videos.append(file: u, onto: t.id) } } }
+        Button(tr("Renommer…")) { name = t.name; renaming = t.id }
+        if t.isVideo { Button(tr("Poser une vidéo du Mac…")) { if let u = videos.chooseFile() { Task { await videos.append(file: u, onto: t.id) } } } } else {
+            Button(tr("Poser un son du Mac…")) { if let u = videos.chooseFile(sound: true) { Task { await videos.append(file: u, onto: t.id) } } }
         }
         Divider()
-        Button("Supprimer la piste", role: .destructive) { videos.removeTrack(t.id) }
+        Button(tr("Supprimer la piste"), role: .destructive) { videos.removeTrack(t.id) }
     }
 }
 
@@ -114,36 +114,40 @@ struct AddMenu: View {
     private var others: [VideoRecord] { videos.records.filter { $0.id != record.id } }
     var body: some View {
         Menu {
-            Button("Un sous-titre ici", systemImage: "captions.bubble") { videos.playback?.pause(); videos.addCaption(at: videos.playback?.head.time ?? 0) }
-            Button("Un repère ici", systemImage: "flag") { videos.playback?.pause(); videos.addMarker(at: videos.playback?.head.time ?? 0) }
+            Button(tr("Un sous-titre ici"), systemImage: "captions.bubble") { videos.playback?.pause(); videos.addCaption(at: videos.playback?.head.time ?? 0) }
+            Button(tr("Un repère ici"), systemImage: "flag") { videos.playback?.pause(); videos.addMarker(at: videos.playback?.head.time ?? 0) }
             if Listener.available {
-                Menu("Sous-titres d’après la voix", systemImage: "waveform.and.mic") {
+                Menu(tr("Sous-titres d’après la voix"), systemImage: "waveform.and.mic") {
                     ForEach(Listener.languages, id: \.0) { l in Button(l.1) { videos.playback?.pause(); Task { await videos.hearCaptions(l.0) } } }
                 }
             }
-            Section("Nouvelle piste") {
-                Button("Voix (micro)", systemImage: "mic") { videos.addTrack(.mic) }
-                Button("Son du Mac", systemImage: "speaker.wave.2") { videos.addTrack(.system) }
-                Button("Vidéo par-dessus", systemImage: "rectangle.on.rectangle") { videos.addTrack(.image) }
-                Button("Musique ou son du Mac…", systemImage: "music.note") { if let u = videos.chooseFile(sound: true) { Task { await videos.append(file: u, onto: videos.addTrack(.mic, named: "Musique")) } } }
+            Section(tr("Nouvelle piste")) {
+                Button(tr("Voix (micro)"), systemImage: "mic") { videos.addTrack(.mic) }
+                Button(tr("Son du Mac"), systemImage: "speaker.wave.2") { videos.addTrack(.system) }
+                Button(tr("Vidéo par-dessus"), systemImage: "rectangle.on.rectangle") { videos.addTrack(.image) }
+                Button(tr("Musique ou son du Mac…"), systemImage: "music.note") { if let u = videos.chooseFile(sound: true) { Task { await videos.append(file: u, onto: videos.addTrack(.mic, named: tr("Musique"))) } } }
             }
-            Button("Nouvelle piste de repères", systemImage: "flag") { videos.addMarkerTrack() }
-            Section("À la suite") {
+            Button(tr("Nouvelle piste de repères"), systemImage: "flag") { videos.addMarkerTrack() }
+            Section(tr("À la suite")) {
                 ForEach(others) { r in Button("\(r.title)  (\(clock(r.edit.length)))") { Task { await videos.append(r) } } }
-                Button("Un fichier vidéo…") { if let u = videos.chooseFile() { Task { await videos.append(file: u) } } }
+                Button(tr("Un fichier vidéo…")) { if let u = videos.chooseFile() { Task { await videos.append(file: u) } } }
             }
-            Section("Image fixe, pendant 4 secondes") {
-                Menu("Dans la vidéo, ici") { pictures(over: false) }
-                Menu("Par-dessus") { pictures(over: true) }
+            Section(tr("Image fixe, pendant 4 secondes")) {
+                Menu(tr("Dans la vidéo, ici")) { pictures(over: false) }
+                Menu(tr("Par-dessus")) { pictures(over: true) }
             }
             if !others.isEmpty {
-                Section("Vidéo par-dessus") {
+                Section(tr("Vidéo par-dessus")) {
                     ForEach(others) { r in Button("\(r.title)  (\(clock(r.edit.length)))") { Task { await videos.append(r, onto: videos.addTrack(.image, armed: false)) } } }
                 }
             }
-        } label: { Label("Ajouter", systemImage: "plus") }
-            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help("Un sous-titre, un repère, une piste, un son, une image ou une autre vidéo")
+        } label: { Label(tr("Ajouter"), systemImage: "plus") }
+            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help(tr("Un sous-titre, un repère, une piste, un son, une image ou une autre vidéo"))
     }
+}
+
+extension Marker.Kind {
+    var title: String { switch self { case .point: tr("Simple"); case .start: tr("Début"); case .end: tr("Fin") } }
 }
 
 /// Les repères, à portée de main quel que soit ce qui est choisi.
@@ -152,8 +156,10 @@ struct MarkerMenu: View {
     let playback: Playback
     var body: some View {
         Menu {
-            Button("Poser un repère ici (M)") { playback.pause(); videos.addMarker(at: playback.head.time) }
-            Button("Nouvelle piste de repères") { videos.addMarkerTrack() }
+            Button(tr("Poser un repère ici (M)")) { playback.pause(); videos.addMarker(at: playback.head.time) }
+            Button(tr("Poser un début ici (I)")) { playback.pause(); videos.addMarker(at: playback.head.time, .start) }
+            Button(tr("Poser une fin ici (O)")) { playback.pause(); videos.addMarker(at: playback.head.time, .end) }
+            Button(tr("Nouvelle piste de repères")) { videos.addMarkerTrack() }
             ForEach(videos.state.markerTracks) { t in
                 let spots = videos.state.spots(on: t.id)
                 if !spots.isEmpty {
@@ -163,7 +169,7 @@ struct MarkerMenu: View {
                 }
             }
         } label: { Image(systemName: "flag") }
-            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().help("Repères : en poser un, ou aller à l’un d’eux (touches ↑ et ↓)").accessibilityLabel("Repères")
+            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().help(tr("Repères : en poser un, ou aller à l’un d’eux (touches ↑ et ↓)")).accessibilityLabel(tr("Repères"))
     }
 }
 
@@ -171,7 +177,7 @@ private extension AddMenu {
     @ViewBuilder func pictures(over: Bool) -> some View {
         ForEach(videos.captures(), id: \.id) { c in Button(c.title) { Task { await videos.append(capture: c.id, over: over) } } }
         Divider()
-        Button("Un fichier image…") { if let u = videos.chooseImage() { Task { await videos.append(imageFile: u, over: over) } } }
+        Button(tr("Un fichier image…")) { if let u = videos.chooseImage() { Task { await videos.append(imageFile: u, over: over) } } }
     }
 }
 
@@ -179,16 +185,16 @@ private extension AddMenu {
 struct TargetMenu: View {
     @ObservedObject var videos: VideoModel
     var body: some View {
-        Menu(videos.target.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Une nouvelle vidéo") {
-            Toggle("À la suite de la vidéo", isOn: on(VideoEdit.main))
+        Menu(videos.target.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? tr("Une nouvelle vidéo")) {
+            Toggle(tr("À la suite de la vidéo"), isOn: on(VideoEdit.main))
             ForEach(videos.state.tracks) { t in Toggle(t.name, isOn: on(t.id)) }
             Divider()
-            Button("Nouvelle piste : voix (micro)") { videos.addTrack(.mic) }
-            Button("Nouvelle piste : son du Mac") { videos.addTrack(.system) }
-            Button("Nouvelle piste : vidéo par-dessus") { videos.addTrack(.image) }
-            if !videos.armed.isEmpty { Divider(); Button("Faire une nouvelle vidéo") { videos.disarm() } }
+            Button(tr("Nouvelle piste : voix (micro)")) { videos.addTrack(.mic) }
+            Button(tr("Nouvelle piste : son du Mac")) { videos.addTrack(.system) }
+            Button(tr("Nouvelle piste : vidéo par-dessus")) { videos.addTrack(.image) }
+            if !videos.armed.isEmpty { Divider(); Button(tr("Faire une nouvelle vidéo")) { videos.disarm() } }
         }
-        .accessibilityLabel("Enregistrer sur")
+        .accessibilityLabel(tr("Enregistrer sur"))
     }
     private func on(_ id: UUID) -> Binding<Bool> { Binding(get: { videos.armed.contains(id) }, set: { _ in videos.arm(id) }) }
 }

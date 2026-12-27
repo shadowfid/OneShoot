@@ -8,18 +8,18 @@ struct FontList: View {
     let choose: (String?, FontStyle?) -> Void
     @ViewState private var search = ""
 
-    static let own: [(FontStyle, String)] = [(.system, "Moderne"), (.rounded, "Ronde"), (.serif, "Classique"), (.mono, "Code"), (.hand, "Manuscrite")]
+    static var own: [(FontStyle, String)] { [(.system, tr("Moderne")), (.rounded, tr("Ronde")), (.serif, tr("Classique")), (.mono, tr("Code")), (.hand, tr("Manuscrite"))] }
     /// Les noms qui commencent par un point sont réservés à macOS.
     private static let families = NSFontManager.shared.availableFontFamilies.filter { !$0.hasPrefix(".") }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
 
-    static func name(_ s: Style) -> String { s.family ?? own.first { $0.0 == s.font }?.1 ?? "Moderne" }
+    static func name(_ s: Style) -> String { s.family ?? own.first { $0.0 == s.font }?.1 ?? tr("Moderne") }
     static func sample(_ family: String?, _ style: FontStyle, _ size: CGFloat) -> Font { family.map { .custom($0, size: size) } ?? Font(style.font(size) as CTFont) }
     static func matching(_ q: String) -> [String] { q.isEmpty ? families : families.filter { $0.localizedStandardContains(q) } }
 
     var body: some View {
         let q = search.trimmingCharacters(in: .whitespaces)
         VStack(spacing: 0) {
-            TextField("Chercher une police", text: $search).textFieldStyle(.roundedBorder).padding(10)
+            TextField(tr("Chercher une police"), text: $search).textFieldStyle(.roundedBorder).padding(10)
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -28,7 +28,7 @@ struct FontList: View {
                         Divider().padding(.vertical, 4)
                     }
                     ForEach(Self.matching(q), id: \.self) { f in row(f, .custom(f, size: 15), current.family == f) { choose(f, nil) } }
-                    if Self.matching(q).isEmpty { Text("Aucune police de ce nom").font(.system(size: 13)).foregroundStyle(Theme.slate).padding(12) }
+                    if Self.matching(q).isEmpty { Text(tr("Aucune police de ce nom")).font(.system(size: 13)).foregroundStyle(Theme.slate).padding(12) }
                 }
                 .padding(6)
             }

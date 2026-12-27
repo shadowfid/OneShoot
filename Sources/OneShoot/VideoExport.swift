@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 enum VideoFormat: String, CaseIterable, Codable {
     case full, light, gif
     var label: String {
-        switch self { case .full: "MP4, qualité d’origine"; case .light: "MP4 léger, 1280 pixels"; case .gif: "GIF animé, sans son" }
+        switch self { case .full: tr("MP4, qualité d’origine"); case .light: tr("MP4 léger, 1280 pixels"); case .gif: tr("GIF animé, sans son") }
     }
     var type: UTType { self == .gif ? .gif : .mpeg4Movie }
     /// Un GIF plus long pèserait trop lourd pour servir.
