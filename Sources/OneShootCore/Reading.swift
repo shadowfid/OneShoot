@@ -1,5 +1,7 @@
 import CoreGraphics
+import CoreML
 import Foundation
+import os
 import Vision
 
 /// Texte lu dans une capture. La lecture se fait sur le Mac : rien n'est envoyé ailleurs.
@@ -20,14 +22,58 @@ public struct Reading: Codable, Equatable, Sendable {
 
     public var text: String { lines.map(\.text).joined(separator: "\n") }
 
-    /// Texte visible : dans la feuille, et pas sous un floutage.
-    public func visibleText(_ state: EditState) -> String {
+    /// Texte visible : dans la feuille, et pas sous un floutage. Avec une zone, seulement ce qu'elle contient.
+    public func visibleText(_ state: EditState, in zone: CGRect? = nil) -> String {
+        visibleLines(state, in: zone).map(\.text).joined(separator: "\n")
+    }
+
+    func visibleLines(_ state: EditState, in zone: CGRect? = nil) -> [Line] {
         let blurs = state.annotations.filter { $0.kind == .pixelate && $0.blur != .shade }, around = blurs.filter(\.outside)
-        return lines.filter { l in
+        let seen = lines.filter { l in
             let c = CGPoint(x: l.box.midX, y: l.box.midY)
             return state.crop?.contains(c) != false && !blurs.contains { !$0.outside && $0.blurArea.contains(c) }
                 && (around.isEmpty || around.contains { $0.blurArea.contains(c) })
-        }.map(\.text).joined(separator: "\n")
+        }
+        guard let zone else { return seen }
+        // Une ligne compte si la zone en couvre la moitié ; sinon, on prend celles qu'elle touche.
+        let touched = seen.filter { $0.box.midY >= zone.minY && $0.box.midY <= zone.maxY && $0.box.intersects(zone) }
+        let most = touched.filter { $0.box.intersection(zone).width >= $0.box.width / 2 }
+        return most.isEmpty ? touched : most
+    }
+
+    /// Le texte visible, rangé en lignes et en colonnes. `nil` s'il ne forme pas un tableau.
+    public func table(_ state: EditState, in zone: CGRect? = nil) -> [[String]]? {
+        let all = visibleLines(state, in: zone).sorted { $0.box.midY < $1.box.midY }
+        guard all.count >= 4 else { return nil }
+        // Colonnes : les textes qui se chevauchent en largeur vont ensemble.
+        var columns: [ClosedRange<CGFloat>] = []
+        for b in all.map(\.box).sorted(by: { $0.minX < $1.minX }) {
+            if let last = columns.last, b.minX <= last.upperBound { columns[columns.count - 1] = last.lowerBound...max(last.upperBound, b.maxX) }
+            else { columns.append(b.minX...b.maxX) }
+        }
+        guard columns.count >= 2 else { return nil }
+        // Rangées de texte : tout ce qui est à la même hauteur.
+        var rows: [(lines: [Line], box: CGRect)] = []
+        for l in all {
+            if let last = rows.last, let first = last.lines.first, l.box.midY - first.box.midY < min(l.box.height, first.box.height) / 2 {
+                rows[rows.count - 1] = (last.lines + [l], last.box.union(l.box))
+            } else { rows.append(([l], l.box)) }
+        }
+        // Un tableau aéré a des textes sur plusieurs lignes : seul un grand écart y sépare deux rangées.
+        let height = all.map(\.box.height).sorted()[all.count / 2]
+        let wide = zip(rows, rows.dropFirst()).map { $1.box.minY - $0.box.maxY > height * 0.6 }
+        let far = wide.filter { $0 }.count, partial = rows.filter { $0.lines.count < columns.count }.count
+        let airy = far * 4 >= wide.count || (far > 0 && partial * 3 >= rows.count)
+        var groups: [[Line]] = []
+        for (i, r) in rows.enumerated() {
+            if i > 0, airy, !wide[i - 1] { groups[groups.count - 1] += r.lines } else { groups.append(r.lines) }
+        }
+        guard groups.count >= 2 else { return nil }
+        return groups.map { g in
+            columns.map { c in
+                g.filter { c.contains($0.box.midX) }.map { $0.text.replacingOccurrences(of: "\t", with: " ") }.joined(separator: " ")
+            }
+        }
     }
 
     public static func read(_ image: CGImage, scale: CGFloat) throws -> Reading {
@@ -51,12 +97,36 @@ public struct Reading: Codable, Equatable, Sendable {
         return out
     }
 
+    enum Way: CaseIterable { case processor, system, fast }
+
+    /// Le processeur d'abord : la puce neuronale prépare son modèle à la première lecture, parfois pendant plus d'une minute,
+    /// et peut échouer. Si une façon de lire échoue, on essaie la suivante.
+    static func recognize(_ image: CGImage, ways: [Way] = Way.allCases, perform: (VNRecognizeTextRequest, Way) throws -> Void = { _, _ in }) throws -> VNRecognizeTextRequest {
+        var failure: Error = CocoaError(.featureUnsupported)
+        for way in ways {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = way == .fast ? .fast : .accurate
+            request.usesLanguageCorrection = true
+            request.recognitionLanguages = ["fr-FR", "en-US"]
+            do {
+                if way == .processor {
+                    for (stage, devices) in try request.supportedComputeStageDevices {
+                        if let cpu = devices.first(where: { if case .cpu = $0 { true } else { false } }) { request.setComputeDevice(cpu, for: stage) }
+                    }
+                }
+                try perform(request, way)
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                return request
+            } catch {
+                failure = error
+                Logger(subsystem: "local.oneshoot.app", category: "lecture").error("Lecture du texte (\(String(describing: way), privacy: .public)) : \(String(describing: error), privacy: .public)")
+            }
+        }
+        throw failure
+    }
+
     private static func readPart(_ image: CGImage, scale: CGFloat) throws -> Reading {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["fr-FR", "en-US"]
-        try VNImageRequestHandler(cgImage: image).perform([request])
+        let request = try recognize(image)
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         // Vision compte de 0 à 1, depuis le bas.
         func points(_ r: CGRect) -> CGRect {

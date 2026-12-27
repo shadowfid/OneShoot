@@ -524,8 +524,15 @@ private struct Properties: View {
                     }
                     if !model.group.isEmpty { EmptyView() } else if model.cutting { cut } else if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
                         Text(tr("Tracez un cadre sur l’image pour copier cette zone. Cliquez sur une annotation pour la modifier ; avec Maj, choisissez-en plusieurs.")).font(.system(size: 13)).foregroundStyle(Theme.slate)
-                        Button(model.reading ? tr("Lecture de l’image…") : tr("Copier le texte")) { model.copyText() }.buttonStyle(BoxButton()).disabled(model.reading)
-                            .help(model.shortcuts.hint(tr("Copier le texte lu dans l’image"), .copyText))
+                        section(model.zone == nil ? tr("Texte de l’image") : tr("Texte de la zone")) {
+                            HStack(spacing: 6) {
+                                Button(model.reading ? tr("Lecture de l’image…") : tr("Copier le texte")) { model.copyText() }.buttonStyle(BoxButton()).disabled(model.reading)
+                                    .help(model.shortcuts.hint(tr("Copier le texte lu dans l’image"), .copyText))
+                                if !model.reading {
+                                    Button(tr("En tableau")) { model.copyTable() }.buttonStyle(BoxButton()).help(tr("Copier un tableau en lignes et colonnes, pour Numbers ou Excel"))
+                                }
+                            }
+                        }
                         codes
                         Button(model.picking ? tr("Cliquez sur une couleur…") : tr("Relever une couleur")) { model.togglePicking() }.buttonStyle(BoxButton())
                             .help(model.shortcuts.hint(tr("Relever une couleur dans l’image"), .pickColor))

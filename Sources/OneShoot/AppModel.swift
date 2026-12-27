@@ -552,15 +552,28 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Avec une zone tracée, seul son texte est copié.
     func copyText(_ id: UUID? = nil) {
         endTextEditing()
+        let area = id == nil ? zone : nil
         withReading(id ?? current) { [weak self] r, rec in
-            let text = r.visibleText(rec.state)
-            guard !text.isEmpty else { self?.notice = tr("Aucun texte n’a été trouvé dans cette capture."); return }
+            let text = r.visibleText(rec.state, in: area)
+            guard !text.isEmpty else { self?.notice = area == nil ? tr("Aucun texte n’a été trouvé dans cette capture.") : tr("Aucun texte n’a été trouvé dans cette zone."); return }
             self?.pasteboard.clearContents()
             self?.pasteboard.setString(text, forType: .string)
             let n = text.split(separator: "\n").count
             self?.notice = n == 1 ? tr("1 ligne de texte copiée.") : tr("\(n) lignes de texte copiées.")
+        }
+    }
+
+    /// Copie le texte en lignes et colonnes, à coller dans Numbers ou Excel.
+    func copyTable() {
+        endTextEditing()
+        let area = zone
+        withReading(current) { [weak self] r, rec in
+            guard let t = r.table(rec.state, in: area) else { self?.notice = tr("Aucun tableau n’a été trouvé. Tracez un cadre autour du tableau, sans son titre, puis recommencez."); return }
+            self?.copyText(t.map { $0.joined(separator: "\t") }.joined(separator: "\n"))
+            self?.notice = tr("Tableau copié : \(t.count) lignes, \(t[0].count) colonnes. Collez-le dans Numbers ou Excel.")
         }
     }
 

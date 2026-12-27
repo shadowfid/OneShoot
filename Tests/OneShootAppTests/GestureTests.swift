@@ -659,6 +659,25 @@ struct GestureTests {
         #expect(m.picked.isEmpty)
     }
 
+    @Test func copiesTheTextOfTheArea() async throws {
+        let e = try Editor(), m = e.model
+        func text(_ s: String, _ x: CGFloat, _ y: CGFloat) -> Annotation { Annotation(kind: .text, start: CGPoint(x: x, y: y), end: .zero, color: .white, text: s, fontSize: 20) }
+        let img = try #require(Renderer.render(image: blank(800, 600), scale: 2, state: EditState(annotations: [
+            text("Ville", 20, 30), text("Pays", 220, 30), text("Paris", 20, 90), text("France", 220, 90), text("Abidjan", 20, 150), text("Maroc", 220, 150)])))
+        m.add(image: img, scale: 2, title: "Tableau")
+        await m.finishReading()
+        func wait() async throws { for _ in 0..<200 where m.reading { try await Task.sleep(for: .milliseconds(20)) } }
+        m.copyTable(); try await wait()
+        #expect(testBoard.string(forType: .string) == "Ville\tPays\nParis\tFrance\nAbidjan\tMaroc")
+        e.canvas.refresh(); m.pick(.select)
+        e.driver.drag(CGPoint(x: 5, y: 80), CGPoint(x: 180, y: 190))
+        #expect(m.zone != nil)
+        m.copyText(); try await wait()
+        #expect(testBoard.string(forType: .string) == "Paris\nAbidjan")
+        m.copyTable(); try await wait() // une seule colonne : rien n'est copié
+        #expect(testBoard.string(forType: .string) == "Paris\nAbidjan" && m.notice?.isEmpty == false)
+    }
+
     @Test func highlighterSticksToTheTextRead() async throws {
         let e = try Editor(), m = e.model
         let text = Annotation(kind: .text, start: CGPoint(x: 20, y: 40), end: .zero, color: .white, text: "Total du devis Kouassi", fontSize: 24)

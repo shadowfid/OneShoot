@@ -164,6 +164,15 @@ Déplacer⇥Move
 Courber⇥Curve
 Redimensionner⇥Resize
 Copier la zone⇥Copy Area
+Copier le texte de la zone⇥Copy Text in Area
+Copier la zone en tableau⇥Copy Area as Table
+Aucun texte n’a été trouvé dans cette zone.⇥No text was found in this area.
+Aucun tableau n’a été trouvé. Tracez un cadre autour du tableau, sans son titre, puis recommencez.⇥No table was found. Draw a frame around the table, without its title, then try again.
+Tableau copié : {1} lignes, {2} colonnes. Collez-le dans Numbers ou Excel.⇥Table copied: {1} rows, {2} columns. Paste it into Numbers or Excel.
+Texte de l’image⇥Text in the image
+Texte de la zone⇥Text in the area
+En tableau⇥As a table
+Copier un tableau en lignes et colonnes, pour Numbers ou Excel⇥Copy a table in rows and columns, for Numbers or Excel
 Copier toute l’image⇥Copy Whole Image
 Recadrer à la zone⇥Crop to Area
 Copier l’image⇥Copy Image

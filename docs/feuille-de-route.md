@@ -74,6 +74,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.33** Signature Apple et validation par Apple : l'app s'ouvre sans blocage sur les autres Mac.
 
+**0.34** Lecture du texte plus rapide, avec d'autres essais si le premier échoue. Copier le texte d'une zone seulement. Copier un tableau vers Numbers ou Excel.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

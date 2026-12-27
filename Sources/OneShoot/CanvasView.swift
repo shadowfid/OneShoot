@@ -697,6 +697,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
     /// ⌘A, sauf pendant la saisie d'un texte, où le champ répond avant.
     // MARK: Clic droit
 
+    @objc private func copyWords() { model.copyText() }
+    @objc private func copyCells() { model.copyTable() }
     override func menu(for e: NSEvent) -> NSMenu? {
         guard model.image != nil, model.current != nil, model.tool != .crop, !model.picking, !model.cutting else { return nil }
         endTextEditing()
@@ -715,6 +717,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         if model.zone != nil {
             add(tr("Copier la zone"), #selector(copyImage), "c")
             add(tr("Copier toute l’image"), #selector(copyWhole))
+            add(tr("Copier le texte de la zone"), #selector(copyWords), on: !model.reading)
+            add(tr("Copier la zone en tableau"), #selector(copyCells), on: !model.reading)
             add(tr("Recadrer à la zone"), #selector(cropToZone))
             add(tr("Flouter la zone"), #selector(blurZone))
             add(tr("Encadrer la zone"), #selector(boxZone))

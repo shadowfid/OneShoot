@@ -254,6 +254,55 @@ private func isRed(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 90 && p[2] < 90 }
     #expect(r.visibleText(EditState(crop: CGRect(x: 0, y: 0, width: 400, height: 80))) == "Bonjour Paul")
 }
 
+/// Si une façon de lire échoue, la suivante prend le relais ; si toutes échouent, l'erreur remonte.
+@Test func readingSurvivesAFailure() throws {
+    let t = Annotation(kind: .text, start: CGPoint(x: 20, y: 20), end: .zero, color: .white, text: "Bonjour Paul", fontSize: 24)
+    let img = try #require(Renderer.render(image: image(800, 400), scale: 2, state: EditState(annotations: [t])))
+    var tried: [Reading.Way] = []
+    let r = try Reading.recognize(img) { _, way in tried.append(way); if way != .fast { throw CocoaError(.featureUnsupported) } }
+    #expect(tried == [.processor, .system, .fast] && r.results?.isEmpty == false)
+    tried = []
+    _ = try Reading.recognize(img) { _, way in tried.append(way) }
+    #expect(tried == [.processor])
+    var failed = false
+    do { _ = try Reading.recognize(img) { _, _ in throw CocoaError(.featureUnsupported) } } catch { failed = true }
+    #expect(failed)
+}
+
+private func words(_ list: [(String, CGFloat, CGFloat, CGFloat, CGFloat)]) -> Reading {
+    var r = Reading()
+    r.lines = list.map { .init(text: $0.0, box: CGRect(x: $0.1, y: $0.2, width: $0.3, height: $0.4)) }
+    return r
+}
+
+@Test func textOfAnAreaOnly() {
+    let r = words([("Titre", 40, 20, 400, 20), ("gauche", 40, 100, 100, 14), ("droite", 300, 100, 100, 14), ("bas", 40, 200, 100, 14)])
+    #expect(r.visibleText(EditState(), in: CGRect(x: 30, y: 90, width: 120, height: 40)) == "gauche")
+    #expect(r.visibleText(EditState(), in: CGRect(x: 30, y: 90, width: 400, height: 40)) == "gauche\ndroite")
+    // Un bout de ligne seul donne la ligne ; un endroit vide ne donne rien.
+    #expect(r.visibleText(EditState(), in: CGRect(x: 30, y: 10, width: 60, height: 40)) == "Titre")
+    #expect(r.visibleText(EditState(), in: CGRect(x: 30, y: 140, width: 400, height: 30)).isEmpty)
+}
+
+@Test func readsATable() throws {
+    // Des textes sur plusieurs lignes, avec des colonnes de hauteurs différentes.
+    let airy = words([("Où", 40, 20, 20, 14), ("Français", 190, 20, 60, 14), ("Anglais", 420, 20, 90, 14),
+                      ("Aide du réglage 1,", 40, 60, 90, 11), ("Quand la liste est repliée, à", 190, 60, 180, 14), ("When the list is hidden", 420, 60, 170, 14),
+                      ("ordinateur", 40, 74, 50, 11), ("l’ordinateur.", 190, 77, 180, 14),
+                      ("Réglage 2", 40, 120, 50, 11), ("Ouvrir", 190, 120, 80, 14), ("Open the list", 420, 120, 150, 14), ("sentence", 420, 137, 60, 14)])
+    #expect(airy.table(EditState()) == [["Où", "Français", "Anglais"], ["Aide du réglage 1, ordinateur", "Quand la liste est repliée, à l’ordinateur.", "When the list is hidden"],
+                                        ["Réglage 2", "Ouvrir", "Open the list sentence"]])
+    // Deux rangées seulement, l'une de trois lignes.
+    let few = words([("Aide 1", 40, 60, 90, 11), ("Quand la liste", 190, 60, 180, 14), ("ordinateur", 40, 74, 50, 11), ("est repliée,", 190, 77, 180, 14), ("seul.", 190, 94, 40, 14),
+                     ("Aide 2", 40, 134, 90, 11), ("Pour le", 190, 134, 180, 14), ("téléphone", 40, 148, 50, 11), ("reste.", 190, 151, 60, 14)])
+    #expect(few.table(EditState()) == [["Aide 1 ordinateur", "Quand la liste est repliée, seul."], ["Aide 2 téléphone", "Pour le reste."]])
+    // Un tableur serré : chaque ligne reste une ligne, et une case vide garde sa place.
+    let tight = words([("Mois", 10, 10, 40, 14), ("Total", 100, 10, 40, 14), ("Mai", 10, 28, 30, 14), ("12", 124, 28, 16, 14), ("Juin", 10, 46, 30, 14), ("Juillet", 10, 64, 40, 14), ("150", 116, 64, 24, 14)])
+    #expect(tight.table(EditState()) == [["Mois", "Total"], ["Mai", "12"], ["Juin", ""], ["Juillet", "150"]])
+    let plain = words([("une ligne", 10, 10, 200, 14), ("deux lignes", 10, 28, 220, 14), ("trois lignes", 10, 46, 210, 14), ("quatre", 10, 64, 90, 14)])
+    #expect(plain.table(EditState()) == nil && Reading().table(EditState()) == nil)
+}
+
 private func shade(_ img: CGImage, _ x: Int, _ y: Int) -> [Int] {
     var p = [UInt8](repeating: 0, count: 4)
     let ctx = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
