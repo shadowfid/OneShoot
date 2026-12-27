@@ -145,7 +145,9 @@ final class AppModel: ObservableObject {
     let undo = UndoManager()
     @Published var tab = Tab.library
     @Published private(set) var captures: [CaptureRecord]
-    @Published private(set) var current: UUID?
+    @Published private(set) var current: UUID? { didSet { if zone != nil { zone = nil } } }
+    /// Zone tracée avec l'outil Sélection : « Copier » ne prend qu'elle.
+    @Published private(set) var zone: CGRect?
     @Published private(set) var image: CGImage?
     /// État affiché ; il devient définitif (et annulable) à l'appel de `commit`.
     @Published var state = EditState()
@@ -605,6 +607,7 @@ final class AppModel: ObservableObject {
         stopPicking()
         if tool == .crop, t != .crop { keepSheet() } // changer d'outil garde la feuille réglée ; ⌘Z l'annule
         tool = t
+        if zone != nil { zone = nil }
         if t != .select { selection = nil }
         pendingCrop = t == .crop ? sheet : nil
         if t == .crop { makeRoom(around: sheet) }
@@ -640,6 +643,27 @@ final class AppModel: ObservableObject {
     }
 
     func applyCrop() { pick(.select) }
+
+    /// Garde la zone tracée ; un simple clic, donc un cadre minuscule, n'en laisse aucune.
+    func setZone(_ r: CGRect?) {
+        let r = r.map { $0.intersection(outer) }.flatMap { $0.width >= 4 && $0.height >= 4 ? $0 : nil }
+        if zone != r { zone = r }
+    }
+    /// Ne garde de la capture que la zone tracée ; ⌘Z revient en arrière.
+    func cropToZone() {
+        guard let z = zone?.intersection(sheet).integral.intersection(sheet), z.width >= 4, z.height >= 4 else { return }
+        endTextEditing()
+        zone = nil
+        state.crop = z == fullRect ? nil : z
+        commit("Recadrer")
+    }
+    /// Pixels de la zone dans l'image rendue, dont l'origine est le coin de la feuille et de son fond.
+    private func cut(_ img: CGImage, _ rec: CaptureRecord) -> CGImage? {
+        guard let zone else { return nil }
+        let o = outer, k = rec.scale, x = (o.minX * k).rounded(.down), y = (o.minY * k).rounded(.down)
+        let px = CGRect(x: (zone.minX * k).rounded() - x, y: (zone.minY * k).rounded() - y, width: (zone.width * k).rounded(), height: (zone.height * k).rounded())
+        return img.cropping(to: px)
+    }
 
     /// La saisie en cours, la sélection et l'outil restent : la couleur leur est destinée.
     func togglePicking() {
@@ -1119,9 +1143,12 @@ final class AppModel: ObservableObject {
         return (img, rec)
     }
 
+    /// Copie la capture donnée. Sans précision, dans l'éditeur, copie la zone tracée s'il y en a une.
     func copy(_ id: UUID? = nil) {
         if id == nil, !targets.isEmpty { copy(targets); return }
-        guard let (img, rec) = rendered(id ?? current), let png = Renderer.pngData(img, scale: rec.scale) else { return }
+        guard let (whole, rec) = rendered(id ?? current) else { return }
+        let img = id == nil && tab == .editor ? cut(whole, rec) ?? whole : whole
+        guard let png = Renderer.pngData(img, scale: rec.scale) else { return }
         pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)

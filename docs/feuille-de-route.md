@@ -62,7 +62,7 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.27** Pistes dans le studio : son de la vidéo avec son onde, voix, musique, vidéos par-dessus. Enregistrement directement sur les pistes choisies. Enregistrement vidéo dans le widget.
 
-**0.28** Studio : zoom sur une zone, images fixes de la bibliothèque ou du Mac, fondus de l'image et du son. Les pistes suivent quand on coupe la vidéo principale. En 0.28.1, une image copiée se colle dans la capture ouverte, avec ⌘V ou le clic droit.
+**0.28** Studio : zoom sur une zone, images fixes de la bibliothèque ou du Mac, fondus de l'image et du son. Les pistes suivent quand on coupe la vidéo principale. En 0.28.1, une image copiée se colle dans la capture ouverte, avec ⌘V ou le clic droit. En 0.28.2, l'outil Sélection garde la zone tracée, et « Copier » ne prend qu'elle.
 
 ## Plus tard, dans une version avancée
 

@@ -123,7 +123,7 @@ private struct Header: View {
             }
             .frame(maxWidth: .infinity)
             if model.tab != .videos {
-                Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image (⌘C). Pour la mettre dans une autre capture, ouvrez-la et faites ⌘V.")
+                Button { model.copy() } label: { Label("Copier", systemImage: "doc.on.doc") }.buttonStyle(BoxButton()).help("Copier l’image, ou la zone tracée (⌘C). Pour la mettre dans une autre capture, ouvrez-la et faites ⌘V.")
                 Button { model.export() } label: { Label("Exporter", systemImage: "square.and.arrow.up") }.buttonStyle(BoxButton()).help(keys.hint("Exporter en PNG, JPEG ou PDF", .export))
             }
         }
@@ -455,6 +455,14 @@ private struct Properties: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     // En premier : ces actions doivent rester visibles sans faire défiler.
+                    if let z = model.zone {
+                        section("Zone de \(Int((z.width * model.scale).rounded())) × \(Int((z.height * model.scale).rounded())) pixels") {
+                            HStack(spacing: 6) {
+                                Button("Copier la zone") { model.copy() }.buttonStyle(BoxButton(filled: true)).help("Copier la zone (⌘C)")
+                                Button("Recadrer") { model.cropToZone() }.buttonStyle(BoxButton()).help("Ne garder que la zone")
+                            }
+                        }
+                    }
                     if !model.group.isEmpty { several } else if model.selected != nil {
                         HStack(spacing: 6) {
                             if model.selected?.isFixed == false { small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() } }
@@ -468,7 +476,7 @@ private struct Properties: View {
                         }
                     }
                     if !model.group.isEmpty { EmptyView() } else if model.cutting { cut } else if model.tool == .crop { crop } else if let kind = model.styledKind { controls(kind) } else {
-                        Text("Cliquez sur une annotation pour la modifier. Tracez un cadre, ou cliquez avec Maj, pour en choisir plusieurs.").font(.system(size: 13)).foregroundStyle(Theme.slate)
+                        Text("Tracez un cadre sur l’image pour copier cette zone. Cliquez sur une annotation pour la modifier ; avec Maj, choisissez-en plusieurs.").font(.system(size: 13)).foregroundStyle(Theme.slate)
                         Button(model.reading ? "Lecture de l’image…" : "Copier le texte") { model.copyText() }.buttonStyle(BoxButton()).disabled(model.reading)
                             .help(model.shortcuts.hint("Copier le texte lu dans l’image", .copyText))
                         codes

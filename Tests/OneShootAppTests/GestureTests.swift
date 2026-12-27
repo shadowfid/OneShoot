@@ -1159,6 +1159,58 @@ struct GestureTests {
         #expect(m.state.pictures.isEmpty)
         m.copyText("bonjour")
         #expect(try menu(CGPoint(x: 100, y: 120)).items[1].isEnabled == false)
+        // Une zone tracée survit au clic droit, qui propose de la copier.
+        m.pick(.select)
+        e.driver.drag(CGPoint(x: 40, y: 40), CGPoint(x: 140, y: 90))
+        let third = try menu(CGPoint(x: 80, y: 60))
+        #expect(third.items.first?.title == "Copier la zone" && third.items.first?.keyEquivalent == "c" && m.zone != nil)
+        try press(third, "Copier la zone")
+        #expect(testBoard.data(forType: .png).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 200)
+        try press(third, "Copier toute l’image")
+        #expect(testBoard.data(forType: .png).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 800)
+        #expect(AppDelegate.instancesRespond(to: #selector(NSText.copy(_:)))) // ⌘C, comme le bouton, appelle copy()
+    }
+
+    @Test func aTracedZoneStaysAndIsCopied() throws {
+        let e = try Editor(), m = e.model
+        // Moitié gauche rouge, moitié droite bleue, sur 400 × 300 points.
+        let ctx = CGContext(data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 600))
+        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 400, y: 0, width: 400, height: 600))
+        m.add(image: ctx.makeImage()!, scale: 2, title: "Deux couleurs"); e.canvas.refresh()
+        func copied() throws -> NSBitmapImageRep { m.copy(); return try #require(testBoard.data(forType: .png).flatMap(NSBitmapImageRep.init(data:))) }
+        func colour(_ r: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> [Int] {
+            let c = try #require(r.colorAt(x: x, y: y)); return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+        }
+        m.pick(.select)
+        e.driver.drag(CGPoint(x: 180, y: 50), CGPoint(x: 260, y: 110))
+        #expect(m.zone == CGRect(x: 180, y: 50, width: 80, height: 60)) // encore là, souris relâchée
+        let a = try copied()
+        #expect(a.pixelsWide == 160 && a.pixelsHigh == 120)
+        #expect(try colour(a, 20, 60)[0] > 200 && colour(a, 60, 60)[2] > 200) // rouge puis bleu, la limite à 40 pixels
+        // Collée dans une autre capture, à sa taille.
+        let other = try #require(m.captures.first { $0.id != m.current }).id
+        m.open(other)
+        #expect(m.zone == nil)
+        e.step { m.paste() }
+        #expect(m.state.pictures.first?.frame.size == CGSize(width: 80, height: 60))
+        // Un clic ailleurs, Échap ou un autre outil l'efface ; « Copier » reprend alors toute l'image.
+        m.undo.undo(); e.canvas.refresh()
+        e.driver.drag(CGPoint(x: 20, y: 20), CGPoint(x: 100, y: 90)); #expect(m.zone != nil)
+        e.driver.click(CGPoint(x: 200, y: 200)); #expect(m.zone == nil)
+        #expect(try copied().pixelsWide == 800)
+        e.driver.drag(CGPoint(x: 100, y: 90), CGPoint(x: 20, y: 20)); #expect(m.zone == CGRect(x: 20, y: 20, width: 80, height: 70))
+        m.pick(.arrow); #expect(m.zone == nil)
+        // Recadrer à la zone, puis copier une zone de l'image recadrée.
+        m.pick(.select)
+        e.driver.drag(CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 200))
+        e.step { m.cropToZone() }
+        #expect(m.sheet == CGRect(x: 100, y: 100, width: 200, height: 100) && m.zone == nil)
+        m.setZone(CGRect(x: 280, y: 150, width: 200, height: 200)) // ramenée dans la feuille
+        let b = try copied()
+        #expect(b.pixelsWide == 40 && b.pixelsHigh == 100)
+        m.undo.undo()
+        #expect(m.sheet == m.fullRect)
     }
 
     @Test func boardTitlesCanBeChanged() async throws {
@@ -2001,6 +2053,13 @@ struct SelectionTests {
         let size = CGSize(width: 1240, height: 820)
         if let first = model.captures.first, !first.isFavorite { model.toggleFavorite(first.id) }
         try await shoot("bibliotheque", RootView(model: model) { _ in }, size)
+        if let c = model.captures.first {
+            model.open(c.id); model.pick(.select)
+            let f = model.sheet
+            model.setZone(CGRect(x: f.minX + f.width * 0.2, y: f.minY + f.height * 0.25, width: f.width * 0.4, height: f.height * 0.35))
+            try await shoot("zone", RootView(model: model) { _ in }, size)
+            model.setZone(nil); model.tab = .library
+        }
         model.timer.on = true
         try await shoot("options", CaptureOptions(model: model, keys: model.shortcuts) { _ in }.background(Color.white), CGSize(width: 320, height: 560))
         model.recipe = Recipe(timer: CaptureTimer(on: true, seconds: 5))

@@ -270,10 +270,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
             ctx.setLineDash(phase: 0, lengths: [])
         }
         if case .choose(let a, let b, _) = drag {
-            let box = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
-            ctx.setFillColor(Theme.navyNS.withAlphaComponent(0.1).cgColor); ctx.fill(box)
-            ctx.setStrokeColor(Theme.navyNS.cgColor); ctx.setLineWidth(1 / mag); ctx.stroke(box)
-        }
+            drawZone(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)), ctx)
+        } else if let z = model.zone { drawZone(z, ctx) }
         if let snap {
             ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(1 / mag)
             for x in snap.xs { ctx.move(to: CGPoint(x: x, y: visible.minY)); ctx.addLine(to: CGPoint(x: x, y: visible.maxY)) }
@@ -319,6 +317,16 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     // MARK: Souris
+
+    /// Le reste de l'image est assombri ; blanc et bleu nuit alternés se voient sur tous les fonds.
+    private func drawZone(_ z: CGRect, _ ctx: CGContext) {
+        guard z.width > 0, z.height > 0 else { return }
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.3)); ctx.addRect(visible); ctx.addRect(z); ctx.fillPath(using: .evenOdd)
+        ctx.setLineWidth(2 / mag)
+        ctx.setStrokeColor(.white); ctx.stroke(z)
+        ctx.setStrokeColor(Theme.navyNS.cgColor); ctx.setLineDash(phase: 0, lengths: [6 / mag, 6 / mag]); ctx.stroke(z)
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
 
     private func point(_ e: NSEvent) -> CGPoint {
         let p = convert(e.locationInWindow, from: nil)
@@ -415,6 +423,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         switch model.tool {
         case .select:
             let a = hit(p)
+            model.setZone(nil)
             if e.modifierFlags.contains(.shift) || e.modifierFlags.contains(.command) {
                 if let a { model.toggle(a.id) } else { drag = .choose(from: p, to: p, with: Set(model.picked.map(\.id))) }
                 needsDisplay = true
@@ -630,6 +639,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
             if let a = model.selected, a.kind == .stamp { model.stampSide = a.stampSide }
             if let a = model.selected, a.kind == .loupe { model.loupeSide = a.loupeSide }
             model.commit("Redimensionner")
+        case .choose(let a, let b, _): model.setZone(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
         case .newCrop, .moveCrop, .resizeCrop: if let c = model.pendingCrop { model.makeRoom(around: c) }
         case .resizeWriting: window?.makeFirstResponder(editor) // on continue d'écrire
         default: break
@@ -652,7 +662,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
         case 49: handHeld = true
         case 51, 117: model.deleteSelection()
         case 36, 76: if model.tool == .crop { model.applyCrop() }
-        case 53: if model.picking { model.stopPicking() } else if model.cutting { model.stopCut() } else if model.tool == .crop { model.cancelCrop() } else { model.selection = nil }
+        case 53: if model.picking { model.stopPicking() } else if model.cutting { model.stopCut() } else if model.tool == .crop { model.cancelCrop() } else { model.setZone(nil); model.selection = nil }
         case 123: nudge(-step, 0)
         case 124: nudge(step, 0)
         case 125: nudge(0, step)
@@ -679,7 +689,11 @@ final class CanvasView: NSView, NSTextViewDelegate {
             i.keyEquivalentModifierMask = mods; i.target = self; i.isEnabled = on; i.representedObject = NSValue(point: p)
             m.addItem(i)
         }
-        add("Copier l’image", #selector(copyImage), "c")
+        if model.zone != nil {
+            add("Copier la zone", #selector(copyImage), "c")
+            add("Copier toute l’image", #selector(copyWhole))
+            add("Recadrer à la zone", #selector(cropToZone))
+        } else { add("Copier l’image", #selector(copyImage), "c") }
         add("Coller l’image ici", #selector(pasteHere(_:)), "v", on: model.canPaste)
         if !model.picked.isEmpty {
             m.addItem(.separator())
@@ -693,6 +707,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         return m
     }
     @objc private func copyImage() { model.copy() }
+    @objc private func copyWhole() { model.copy(model.current) }
+    @objc private func cropToZone() { model.cropToZone(); refresh() }
     @objc private func pasteHere(_ i: NSMenuItem) { model.paste(at: (i.representedObject as? NSValue)?.pointValue); refresh() }
     @objc private func duplicatePicked() { model.duplicateSelection(); refresh() }
     @objc private func raise() { model.reorder(front: true); refresh() }

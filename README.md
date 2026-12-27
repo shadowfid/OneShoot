@@ -75,6 +75,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌃ + molette | Zoomer sous le pointeur (⌘ + molette aussi) |
 | ⌘0 / ⌥⌘0 | Ajuster à la fenêtre / taille réelle |
 | ⌘D | Dupliquer ce qui est choisi |
+| Cadre tracé, puis ⌘C | Copier cette zone de l'image (outil Sélection) |
 | Maj + clic, ou cadre tracé | Choisir plusieurs éléments (outil Sélection) |
 | ⌘A | Choisir tous les éléments |
 | ⌘ pendant un déplacement | Déplacer sans aimant |
