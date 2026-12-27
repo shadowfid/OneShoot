@@ -1198,6 +1198,59 @@ struct GestureTests {
         window.contentView = nil
     }
 
+    @Test func severalImagesAreExportedAndCopiedTogether() async throws {
+        let e = try Editor(), m = e.model, fm = FileManager.default
+        for _ in 1...3 { m.add(image: blank(200, 100), scale: 2, title: "Même titre") }
+        let open = try #require(m.current), ids = Set(m.captures.filter { $0.title == "Même titre" }.map(\.id))
+        let dir = e.root.appendingPathComponent("sortie")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        func files() throws -> [URL] { try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) }
+        // Même titre et même seconde : trois fichiers tout de même, et rien n'est remplacé au deuxième export.
+        m.export(ids, to: dir, ExportChoice())
+        #expect(m.work != nil)
+        await m.finishWork()
+        #expect(try files().count == 3 && m.work == nil && m.error == nil)
+        m.export(ids, to: dir, ExportChoice(format: .jpeg, reduced: true))
+        await m.finishWork()
+        m.export(ids, to: dir, ExportChoice())
+        await m.finishWork()
+        let all = try files(), jpeg = all.filter { $0.pathExtension == "jpeg" }
+        #expect(all.count == 9 && jpeg.count == 3)
+        #expect(try NSBitmapImageRep(data: Data(contentsOf: #require(jpeg.first)))?.pixelsWide == 100)
+
+        // Dans la bibliothèque, ⌘C prend les images choisies ; dans l'éditeur, celle qui est ouverte.
+        m.chosen = ids
+        #expect(m.targets.isEmpty)
+        m.tab = .library
+        #expect(m.targets == ids)
+        m.copy()
+        await m.finishWork()
+        func pasted() -> [URL] { testBoard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [] }
+        let first = pasted()
+        #expect(first.count == 3 && first.allSatisfy { fm.fileExists(atPath: $0.path) } && m.notice?.hasPrefix("3 images") == true)
+        m.copy()
+        await m.finishWork()
+        let second = pasted()
+        #expect(second.count == 3 && second.allSatisfy { fm.fileExists(atPath: $0.path) } && !first.contains { fm.fileExists(atPath: $0.path) })
+        m.chosen = [open]
+        m.copy()
+        #expect(testBoard.data(forType: .png) != nil && pasted().isEmpty)
+        try? fm.removeItem(at: second[0].deletingLastPathComponent())
+
+        // Une image illisible n'empêche pas les autres, et on le dit.
+        let bad = try #require(ids.first { $0 != open })
+        try fm.removeItem(at: m.store.originalURL(bad))
+        m.export(ids, to: dir, ExportChoice())
+        await m.finishWork()
+        #expect(try files().count == 11 && m.error?.hasPrefix("1 image sur 3 n’a") == true)
+
+        m.toggleFavorite(open)
+        m.toggleFavorites(ids)
+        #expect(m.allFavorites(ids))
+        m.toggleFavorites(ids)
+        #expect(!m.captures.contains { $0.isFavorite })
+    }
+
     @Test func severalImagesAreDeletedTogether() throws {
         let e = try Editor(), m = e.model
         for n in 1...4 { m.add(image: blank(100, 80), scale: 1, title: "Image \(n)") }

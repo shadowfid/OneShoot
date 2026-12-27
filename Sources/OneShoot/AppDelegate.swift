@@ -401,7 +401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
-        case #selector(copy(_:)), #selector(exportCurrent), #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil
+        case #selector(copy(_:)), #selector(exportCurrent): return model.current != nil || !model.targets.isEmpty
+        case #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil
         case #selector(readCurrentCodes): return model.tab == .editor && model.current != nil && !model.reading
         case #selector(pickAColor): return model.tab == .editor && model.current != nil && model.tool != .crop
         case #selector(toggleBold), #selector(toggleItalic), #selector(toggleUnderline): return model.tab == .editor && model.styledKind?.isWritten == true

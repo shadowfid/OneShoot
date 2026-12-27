@@ -184,6 +184,13 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     /// Information à montrer, sans gravité.
     @Published var notice: String?
+    /// Images choisies dans la bibliothèque, tant qu'elle est affichée.
+    @Published var chosen: Set<UUID> = []
+    /// Avancement d'une copie ou d'un export de plusieurs images.
+    @Published private(set) var work: String?
+    private var workTask: Task<Void, Never>?
+    /// Dossier temporaire des images copiées ensemble.
+    private var copied: URL?
     /// Texte des captures déjà lues.
     @Published private(set) var texts: [UUID: String] = [:]
     @Published private(set) var reading = false
@@ -603,7 +610,7 @@ final class AppModel: ObservableObject {
         let editing = tab == .editor && current != nil
         switch c {
         case .captureRegion, .captureScreen, .captureAgain, .captureScroll, .preset: return false
-        case .export: guard current != nil else { return false }; export()
+        case .export: guard current != nil || !targets.isEmpty else { return false }; export()
         case .copyText: guard current != nil else { return false }; copyText()
         case .pin: guard current != nil else { return false }; pin()
         case .readCodes: guard editing else { return false }; readCodes()
@@ -1107,6 +1114,7 @@ final class AppModel: ObservableObject {
     }
 
     func copy(_ id: UUID? = nil) {
+        if id == nil, !targets.isEmpty { copy(targets); return }
         guard let (img, rec) = rendered(id ?? current), let png = Renderer.pngData(img, scale: rec.scale) else { return }
         pasteboard.clearContents()
         let item = NSPasteboardItem()
@@ -1116,6 +1124,7 @@ final class AppModel: ObservableObject {
     }
 
     func export(_ id: UUID? = nil) {
+        if id == nil, !targets.isEmpty { export(targets); return }
         guard let (img, rec) = rendered(id ?? current) else { return }
         let panel = ExportPanel(name: Self.fileName(rec), choice: ExportChoice.saved(defaults))
         guard let url = panel.run() else { return }
@@ -1129,6 +1138,73 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: Plusieurs captures
+
+    /// Images choisies dans la bibliothèque : copier et exporter portent sur elles, pas sur la capture ouverte dans l'éditeur.
+    var targets: Set<UUID> { tab == .library ? chosen : [] }
+
+    func copy(_ ids: Set<UUID>) {
+        if ids.count == 1 { copy(ids.first); return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("OneShoot-copie-\(UUID().uuidString)")
+        do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch {
+            self.error = "Les images n’ont pas pu être copiées. \(error.localizedDescription)"
+            return
+        }
+        run(ids, "Copie", to: dir, ExportChoice()) { [weak self] r in
+            guard let self, !r.files.isEmpty else { return }
+            self.pasteboard.clearContents()
+            self.pasteboard.writeObjects(r.files as [NSURL])
+            // Les fichiers de la copie d'avant ne servent plus : le presse-papiers vient de changer.
+            if let old = self.copied { try? FileManager.default.removeItem(at: old) }
+            self.copied = dir
+            if r.failed == 0 { self.notice = "\(r.files.count) images copiées. Collez-les dans un e-mail, une discussion ou un dossier." }
+        }
+    }
+
+    func export(_ ids: Set<UUID>) {
+        if ids.count == 1 { export(ids.first); return }
+        guard work == nil else { return }
+        let panel = ExportPanel(name: nil, count: ids.count, choice: ExportChoice.saved(defaults))
+        guard let dir = panel.run() else { return }
+        panel.choice.save(defaults)
+        export(ids, to: dir, panel.choice) { NSWorkspace.shared.activateFileViewerSelecting($0) }
+    }
+    func export(_ ids: Set<UUID>, to dir: URL, _ choice: ExportChoice, done: @escaping ([URL]) -> Void = { _ in }) {
+        run(ids, "Export", to: dir, choice) { if !$0.files.isEmpty { done($0.files) } }
+    }
+
+    private func run(_ ids: Set<UUID>, _ verb: String, to dir: URL, _ choice: ExportChoice, then: @escaping (Batch.Result) -> Void) {
+        guard work == nil else { return }
+        endTextEditing()
+        if tool == .crop { applyCrop() } // comme pour une seule image : ce qu'on voit
+        let list = inOrder(ids).compactMap { id in captures.first { $0.id == id } }.map { (rec: $0, name: String(Self.fileName($0).dropLast(4))) }
+        guard !list.isEmpty else { return }
+        let store = store, all = list.count
+        work = "\(verb)…"
+        workTask = Task { [weak self] in
+            let r = await Task.detached(priority: .userInitiated) {
+                await Batch.write(list, from: store, to: dir, choice) { n in await MainActor.run { self?.work = "\(verb) : image \(n) sur \(all)" } }
+            }.value
+            guard let self else { return }
+            self.work = nil
+            then(r)
+            if r.failed > 0 {
+                self.error = r.files.isEmpty ? "\(verb) impossible : aucune des \(all) images n’a pu être écrite."
+                    : "\(r.failed) image\(r.failed > 1 ? "s" : "") sur \(all) n’\(r.failed > 1 ? "ont" : "a") pas pu être écrite\(r.failed > 1 ? "s" : ""). Les autres sont prêtes."
+            }
+        }
+    }
+    /// Pour les tests : attend la fin de la copie ou de l'export.
+    func finishWork() async { await workTask?.value }
+
+    /// Toutes en favoris, ou plus aucune si elles le sont déjà.
+    func toggleFavorites(_ ids: Set<UUID>) {
+        let on = !allFavorites(ids)
+        for i in captures.indices where ids.contains(captures[i].id) && captures[i].isFavorite != on {
+            captures[i].favorite = on ? true : nil
+            save(captures[i])
+        }
+    }
+    func allFavorites(_ ids: Set<UUID>) -> Bool { captures.filter { ids.contains($0.id) }.allSatisfy(\.isFavorite) }
 
     /// De la plus ancienne à la plus récente : l'ordre dans lequel elles ont été prises.
     func inOrder(_ ids: Set<UUID>) -> [UUID] { captures.filter { ids.contains($0.id) }.reversed().map(\.id) }

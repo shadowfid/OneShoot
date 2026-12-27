@@ -1,7 +1,7 @@
 import AppKit
 import OneShootCore
 
-struct ExportChoice: Codable, Equatable {
+struct ExportChoice: Codable, Equatable, Sendable {
     var format = ExportFormat.png
     var reduced = false
 
@@ -15,13 +15,21 @@ struct ExportChoice: Codable, Equatable {
 /// Fenêtre d'enregistrement, avec le format et la taille.
 @MainActor
 final class ExportPanel: NSObject {
-    private let panel = NSSavePanel()
+    private let panel: NSSavePanel
     private let format = NSPopUpButton()
     private let reduced = NSButton(checkboxWithTitle: "Taille réduite, pour un e-mail", target: nil, action: nil)
     private(set) var choice: ExportChoice
 
-    init(name: String, choice: ExportChoice) {
+    /// `name` : nom proposé. `nil` : on choisit un dossier, pour `count` images.
+    init(name: String?, count: Int = 1, choice: ExportChoice) {
         self.choice = choice
+        if name == nil {
+            let open = NSOpenPanel()
+            open.canChooseDirectories = true; open.canChooseFiles = false; open.canCreateDirectories = true
+            open.prompt = "Exporter"
+            open.message = "Dans quel dossier exporter ces \(count) images ?"
+            panel = open
+        } else { panel = NSSavePanel() }
         super.init()
         format.addItems(withTitles: ExportFormat.allCases.map(\.label))
         format.selectItem(at: ExportFormat.allCases.firstIndex(of: choice.format)!)
@@ -32,13 +40,14 @@ final class ExportPanel: NSObject {
         row.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         row.setFrameSize(row.fittingSize)
         panel.accessoryView = row
-        panel.nameFieldStringValue = name
+        if let name { panel.nameFieldStringValue = name }
+        (panel as? NSOpenPanel)?.isAccessoryViewDisclosed = true // sinon le format reste caché
         changed()
     }
 
     @objc private func changed() {
         choice = ExportChoice(format: ExportFormat.allCases[format.indexOfSelectedItem], reduced: reduced.state == .on)
-        panel.allowedContentTypes = [choice.format.type] // corrige aussi l'extension du nom
+        if !(panel is NSOpenPanel) { panel.allowedContentTypes = [choice.format.type] } // corrige aussi l'extension du nom
     }
 
     func run() -> URL? { panel.runModal() == .OK ? panel.url : nil }

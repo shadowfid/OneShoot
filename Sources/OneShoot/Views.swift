@@ -1384,19 +1384,26 @@ struct LibraryView: View {
         HStack(spacing: 8) {
             Text(ids.isEmpty ? "Cliquez sur les images, ou tracez un cadre autour" : ids.count == 1 ? "1 image choisie" : "\(ids.count) images choisies")
                 .font(.system(size: 13, weight: .semibold))
+            if let w = model.work { ProgressView().controlSize(.small); Text(w).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.slate).lineLimit(1) }
             Spacer()
+            Button { model.copy(ids) } label: { Label("Copier", systemImage: "doc.on.doc") }
+                .buttonStyle(BoxButton()).disabled(ids.isEmpty || model.work != nil).help("Copier les images choisies (⌘C)")
+            Button { model.export(ids) } label: { Label("Exporter…", systemImage: "square.and.arrow.up") }
+                .buttonStyle(BoxButton()).disabled(ids.isEmpty || model.work != nil).help("Exporter les images choisies dans un dossier")
             Menu {
                 FolderMenu(model: model, ids: ids, ask: ask) { picking.stop() }
             } label: { Label("Dossier", systemImage: "folder") }
                 .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(ids.isEmpty).help("Ranger dans un dossier, par client ou par projet")
-            Button { guide = GuideDraft(steps: model.inOrder(ids)) } label: { Label("Guide PDF…", systemImage: "list.number") }
-                .buttonStyle(BoxButton()).disabled(ids.isEmpty).help("Un guide pas à pas, une étape par image")
-            Button { model.gather(ids); picking.stop() } label: { Label("Plan de travail", systemImage: "rectangle.3.group") }
-                .buttonStyle(BoxButton()).disabled(!(2...Montage.most).contains(ids.count)).help("Réunit de 2 à \(Montage.most) images sur une page")
-            Button { model.compare(ids); picking.stop() } label: { Label("Avant / après", systemImage: "rectangle.split.2x1") }
-                .buttonStyle(BoxButton()).disabled(ids.count != 2).help("Choisissez deux images : la plus ancienne devient « Avant »")
+            Menu {
+                Button { guide = GuideDraft(steps: model.inOrder(ids)) } label: { Label("Guide PDF, une étape par image…", systemImage: "list.number") }
+                Button { model.gather(ids); picking.stop() } label: { Label("Plan de travail, de 2 à \(Montage.most) images", systemImage: "rectangle.3.group") }
+                    .disabled(!(2...Montage.most).contains(ids.count))
+                Button { model.compare(ids); picking.stop() } label: { Label("Avant / après, avec 2 images", systemImage: "rectangle.split.2x1") }
+                    .disabled(ids.count != 2)
+            } label: { Label("Réunir", systemImage: "rectangle.3.group") }
+                .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(ids.isEmpty).help("Guide PDF, plan de travail ou avant / après")
             Button { delete(ids) } label: { Label(ids.count > 1 ? "Supprimer (\(ids.count))" : "Supprimer", systemImage: "trash") }
-                .buttonStyle(BoxButton(filled: true)).disabled(ids.isEmpty).help("Mettre à la corbeille du Mac (⌘⌫)")
+                .buttonStyle(BoxButton(filled: true)).disabled(ids.isEmpty || model.work != nil).help("Mettre à la corbeille du Mac (⌘⌫)")
                 .keyboardShortcut(searching ? nil : KeyboardShortcut(.delete))
             Button("Annuler") { picking.stop() }.buttonStyle(BoxButton()).keyboardShortcut(.cancelAction)
         }
@@ -1473,6 +1480,8 @@ struct LibraryView: View {
             if let ids = picked { pickBar(ids) }
             }
             .onChange(of: order) { _, shown in picking.keep(shown) }
+            .onChange(of: picked, initial: true) { _, now in model.chosen = now ?? [] }
+            .onDisappear { model.chosen = [] }
             .alert("Supprimer \(doomed?.count ?? 0) images ?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } })) {
                 Button("Supprimer", role: .destructive) { if let ids = doomed { model.delete(ids); picking.stop() } }
                 Button("Annuler", role: .cancel) {}
@@ -1602,6 +1611,24 @@ private struct Cell: View {
         .onHover { hovering = $0 }
         .onDrag { model.dragItem(rec) }
         .contextMenu {
+            if picked == true, many.count > 1 {
+                Section("\(many.count) images choisies") {
+                    Button("Copier les images") { model.copy(many) }.disabled(model.work != nil)
+                    Button("Exporter les images…") { model.export(many) }.disabled(model.work != nil)
+                    Button(model.allFavorites(many) ? "Retirer des favoris" : "Ajouter aux favoris") { model.toggleFavorites(many) }
+                    Menu("Dossier") { FolderMenu(model: model, ids: many, ask: ask) }
+                    Button("Supprimer les images", role: .destructive) { delete(many) }.disabled(model.work != nil)
+                }
+            } else { menu }
+        }
+        .alert("Renommer la capture", isPresented: $renaming) {
+            TextField("Titre", text: $name)
+            Button("Renommer") { model.rename(rec.id, to: name) }
+            Button("Annuler", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
             Button("Ouvrir dans l’éditeur") { model.open(rec.id) }
             Button("Copier l’image") { model.copy(rec.id) }
             Button("Copier le texte") { model.copyText(rec.id) }
@@ -1613,14 +1640,7 @@ private struct Cell: View {
             if inLibrary { Menu("Dossier") { FolderMenu(model: model, ids: [rec.id], ask: ask) } }
             Divider()
             if model.hides(rec) { Button("Effacer l’original…") { model.askErase(rec.id) } }
-            if picked == true, many.count > 1 { Button("Supprimer les \(many.count) images choisies", role: .destructive) { delete(many) } }
-            Button(many.count > 1 && picked == true ? "Mettre seulement celle-ci à la corbeille" : "Mettre à la corbeille", role: .destructive) { model.delete(rec.id) }
-        }
-        .alert("Renommer la capture", isPresented: $renaming) {
-            TextField("Titre", text: $name)
-            Button("Renommer") { model.rename(rec.id, to: name) }
-            Button("Annuler", role: .cancel) {}
-        }
+            Button("Mettre à la corbeille", role: .destructive) { model.delete(rec.id) }
     }
 }
 

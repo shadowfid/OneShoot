@@ -54,6 +54,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.23** Bibliothèque : choisir plusieurs images en traçant un cadre à la souris, avec ⌘ ou ⇧, ou toutes d'un coup, et les supprimer ensemble.
 
+**0.24** Bibliothèque : copier et exporter plusieurs images d'un coup, en PNG, JPEG ou PDF. Favoris et dossiers pour tout le choix.
+
 ## Plus tard, dans une version avancée
 
 - Capture vidéo de l'écran : zone, fenêtre ou écran entier, avec le son
