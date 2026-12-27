@@ -473,6 +473,7 @@ private struct Properties: View {
                             if model.selected?.isFixed == false { small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() } }
                             small("square.2.layers.3d.top.filled", model.shortcuts.hint("Mettre devant", .front), model.canReorder(front: true)) { model.reorder(front: true) }
                             small("square.2.layers.3d.bottom.filled", model.shortcuts.hint("Mettre derrière", .back), model.canReorder(front: false)) { model.reorder(front: false) }
+                            small("doc.on.doc", model.shortcuts.hint("Copier pour coller dans une autre capture", .copyItem), model.canCopyItems) { model.copyItems() }
                             small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
                         }
                         HStack(spacing: 6) {
@@ -528,7 +529,8 @@ private struct Properties: View {
     @ViewBuilder private var several: some View {
         HStack(spacing: 6) {
             small("plus.square.on.square", model.shortcuts.hint("Dupliquer", .duplicate)) { model.duplicateSelection() }
-            small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
+            small("doc.on.doc", model.shortcuts.hint("Copier pour coller dans une autre capture", .copyItem), model.canCopyItems) { model.copyItems() }
+                            small("trash", "Supprimer (touche Effacer)") { model.deleteSelection() }
         }
         if model.copiedStyle != nil { pasteStyle("Coller le style") }
         section("Aligner") {

@@ -92,6 +92,11 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     public var length: Double { max(filmLength, pieces.filter { p in track(p.track)?.on == true }.map(\.until).max() ?? 0) }
     /// Durée de la transition au début d'un passage ; le premier n'en a pas.
     public func blend(_ i: Int) -> Double { i > 0 && clips.indices.contains(i) ? min(max(0, clips[i].blend ?? 0), clips[i].length) : 0 }
+    /// Fondus du son d'un passage : ceux qu'on a réglés, et un creux bref autour d'une transition pour que le son ne change pas d'un coup.
+    public func soundFade(_ i: Int) -> Fade {
+        let c = clips[i], a = min(0.3, blend(i) / 2), b = min(0.3, blend(i + 1) / 2)
+        return Fade(max(c.fadeIn ?? 0, a), max(c.fadeOut ?? 0, b), length: c.length)
+    }
     /// Moment du montage où commence un passage.
     public func offset(_ i: Int) -> Double { clips.prefix(i).reduce(0) { $0 + $1.length } }
 

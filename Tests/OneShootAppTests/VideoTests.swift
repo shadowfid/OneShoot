@@ -744,6 +744,44 @@ struct VideoTests {
         p.stop()
     }
 
+    @Test func theVoiceBecomesCaptions() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.undo.groupsByEvent = false
+        var errors: [String] = []
+        v.fail = { errors.append($0) }
+        v.open(id)
+        v.undo.beginUndoGrouping(); v.state.split(at: 1); v.commit("Couper"); v.undo.endUndoGrouping()
+        var length = 0.0, asked = ""
+        v.listen = { url, l in
+            length = try await AVURLAsset(url: url).load(.duration).seconds; asked = l
+            return [Word("Bonjour", 0.2, 0.5), Word(" à", 0.5, 0.6), Word(" tous.", 0.6, 0.9), Word(" On", 1.2, 1.4), Word(" commence", 1.4, 2)]
+        }
+        v.undo.beginUndoGrouping(); await v.hearCaptions("fr_FR"); v.undo.endUndoGrouping()
+        #expect(abs(length - 3) < 0.15 && asked == "fr_FR" && errors.isEmpty && !v.importing && !v.listening)
+        #expect(v.state.lines.map(\.caption.text) == ["Bonjour à tous.", "On commence"])
+        // Une seconde écoute n'ajoute rien par-dessus.
+        await v.hearCaptions("fr_FR")
+        #expect(v.state.captions.count == 2 && errors.count == 1)
+        v.undo.undo()
+        #expect(v.state.captions.isEmpty)
+        v.listen = { _, _ in [] }
+        await v.hearCaptions("fr_FR")
+        #expect(errors.count == 2 && v.state.captions.isEmpty)
+    }
+
+    @Test func theSoundDipsDuringABlend() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.state.split(at: 1.5); v.commit("Couper")
+        let plain = try await heard(try #require(v.record), v)
+        v.state.clips[1].blend = 1; v.commit("Transition")
+        let soft = try await heard(try #require(v.record), v)
+        #expect(loud(plain, 1.47, 1.53) > 0.1 && loud(soft, 1.47, 1.53) < loud(plain, 1.47, 1.53) * 0.5)
+        #expect(loud(soft, 0.5, 1) > 0.1 && loud(soft, 2, 2.6) > 0.1)
+    }
+
     @Test func screens() async throws {
         guard let paths = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").map(String.init), paths.count == 2 else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")

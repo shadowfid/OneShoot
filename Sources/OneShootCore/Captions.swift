@@ -75,3 +75,40 @@ extension VideoEdit {
             .map { "\($0.offset + 1)\n\(stamp($0.element.1)) --> \(stamp($0.element.2))\n\($0.element.0)\n" }.joined(separator: "\n")
     }
 }
+
+/// Un mot entendu, avec son moment dans le montage.
+public struct Word: Equatable, Sendable {
+    public var text: String, from: Double, to: Double
+    public init(_ text: String, _ from: Double, _ to: Double) { self.text = text; self.from = from; self.to = to }
+}
+
+extension VideoEdit {
+    /// Regroupe des mots en sous-titres lisibles : une phrase, ou un bout de phrase de deux lignes au plus.
+    /// Un sous-titre ne passe jamais une coupe, pour rester avec ses images.
+    public func captions(from words: [Word]) -> [Caption] {
+        struct Line { var clip: Int, text: String, from: Double, to: Double }
+        var lines: [Line] = []
+        for w in words where !w.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let mid = (w.from + w.to) / 2
+            guard mid < filmLength, let clip = locate(mid)?.index else { continue } // après la vidéo principale, il n'y a plus d'image
+            if let l = lines.last, l.clip == clip, w.from - l.to < 0.7, w.to - l.from <= 5, l.text.count + w.text.count <= 74,
+               !(l.text.count >= 12 && l.text.last.map { ".?!…".contains($0) } == true) {
+                lines[lines.count - 1].text += w.text; lines[lines.count - 1].to = w.to
+            } else { lines.append(Line(clip: clip, text: w.text.trimmingCharacters(in: .whitespacesAndNewlines), from: w.from, to: w.to)) }
+        }
+        return lines.enumerated().compactMap { i, l in
+            let c = clips[l.clip], low = offset(l.clip), high = low + c.length
+            // Un mot bref reste une seconde à l'écran, si le suivant lui en laisse le temps.
+            let next = i + 1 < lines.count && lines[i + 1].clip == l.clip ? max(lines[i + 1].from, l.from) : high
+            let a = max(low, l.from), b = min(high, next, max(l.to, a + 1))
+            guard b - a >= 0.1 else { return nil }
+            return Caption(media: c.media, start: c.start + (a - low) * c.speed, end: c.start + (b - low) * c.speed, text: l.text)
+        }
+    }
+    /// Ajoute ceux qui ne recouvrent aucun sous-titre déjà là, et renvoie leur nombre.
+    public mutating func add(_ new: [Caption]) -> Int {
+        var n = 0
+        for c in new where !captions.contains(where: { $0.media == c.media && $0.start < c.end - 0.01 && $0.end > c.start + 0.01 }) { captions.append(c); n += 1 }
+        return n
+    }
+}

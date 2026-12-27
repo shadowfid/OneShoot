@@ -271,9 +271,8 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
 
     /// Copie décalée. Une pastille prend le numéro suivant ; une bulle emmène sa pointe.
     public func duplicated(in list: [Annotation], by d: CGFloat = 16) -> Annotation {
-        var a = moved(dx: d, dy: d)
+        var a = shifted(dx: d, dy: d)
         a.id = UUID()
-        if kind == .callout { a.end.x += d; a.end.y += d }
         if kind == .number { a.text = String(Self.nextNumber(in: list)) }
         return a
     }

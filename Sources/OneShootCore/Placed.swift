@@ -153,6 +153,9 @@ extension CaptureStore {
         return file
     }
 
+    /// Fichier PNG d'une image posée, pour la copier dans une autre capture.
+    public func pictureData(_ file: UUID, of id: UUID) -> Data? { try? Data(contentsOf: pictureURL(file, of: id)) }
+
     func know(_ rec: CaptureRecord) { for f in rec.state.pictures.compactMap(\.file) { PlacedFiles.shared.know(f, pictureURL(f, of: rec.id)) } }
 
     /// Supprime les images posées que la capture n'utilise plus. À faire quand aucune annulation ne peut les ramener.

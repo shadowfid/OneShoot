@@ -3,7 +3,7 @@ import Foundation
 
 extension Annotation {
     /// Déplacée en entier, avec le point qu'une bulle ou une loupe montre : l'image a bougé dessous.
-    func shifted(dx: CGFloat, dy: CGFloat) -> Annotation {
+    public func shifted(dx: CGFloat, dy: CGFloat) -> Annotation {
         var a = moved(dx: dx, dy: dy)
         if kind == .callout || kind == .loupe { a.end.x += dx; a.end.y += dy }
         return a

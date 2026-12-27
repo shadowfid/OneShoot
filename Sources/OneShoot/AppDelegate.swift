@@ -492,7 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu("Édition", [free("Annuler", Selector(("undo:")), "z"), free("Rétablir", Selector(("redo:")), "z", [.command, .shift]), .separator(),
                          free("Couper", #selector(NSText.cut(_:)), "x"), free("Copier", #selector(NSText.copy(_:)), "c"),
                          free("Coller", #selector(NSText.paste(_:)), "v"), free("Tout sélectionner", #selector(NSText.selectAll(_:)), "a"), .separator(),
-                         set(.duplicate, #selector(duplicateItem)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack)), .separator(),
+                         set(.duplicate, #selector(duplicateItem)), set(.copyItem, #selector(copyItems)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack)), .separator(),
                          set(.copyStyle, #selector(copyItemStyle)), set(.pasteStyle, #selector(pasteItemStyle)), .separator(),
                          set(.bold, #selector(toggleBold)), set(.italic, #selector(toggleItalic)), set(.underline, #selector(toggleUnderline)), .separator(),
                          set(.pickColor, #selector(pickAColor))])
@@ -514,6 +514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Dernier maillon de la chaîne : ⌘C copie l'image quand aucun texte n'est en cours de saisie.
     @objc func copy(_ sender: Any?) { model.copy() }
+    /// ⌘X retire les éléments choisis, à coller ailleurs.
+    @objc func cut(_ sender: Any?) { model.cutItems() }
+    @objc private func copyItems() { model.copyItems() }
     /// De même, ⌘V colle une image dans la capture ouverte.
     @objc func paste(_ sender: Any?) { model.paste() }
     @objc private func showAbout() {
@@ -556,6 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
         switch i.action {
         case #selector(copy(_:)), #selector(exportCurrent): return model.tab != .videos && (model.current != nil || !model.targets.isEmpty)
+        case #selector(cut(_:)), #selector(copyItems): return model.canCopyItems
         case #selector(paste(_:)): return model.canPaste
         case #selector(pinCurrent), #selector(copyCurrentText): return model.current != nil && model.tab != .videos
         case #selector(readCurrentCodes): return model.tab == .editor && model.current != nil && !model.reading

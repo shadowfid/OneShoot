@@ -9,12 +9,13 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>OneShoot</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.29.0</string>
-    <key>CFBundleVersion</key><string>33</string>
+    <key>CFBundleShortVersionString</key><string>0.30.0</string>
+    <key>CFBundleVersion</key><string>34</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 Olorun Technologies. Licence MIT.</string>
     <key>NSMicrophoneUsageDescription</key><string>OneShoot enregistre votre voix avec la vidéo, seulement quand vous allumez le micro.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>OneShoot écrit les sous-titres d’après la voix de vos vidéos, sur ce Mac, seulement quand vous le demandez.</string>
     <key>NSScreenCaptureUsageDescription</key><string>OneShoot a besoin d’enregistrer l’écran pour réaliser vos captures.</string>
 </dict>
 </plist>

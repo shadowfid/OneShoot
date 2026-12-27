@@ -108,7 +108,7 @@ enum VideoBuilder {
             let range = time(clip.start, clip.end).intersection(whole)
             guard range.duration > .zero else { continue }
             try film.insertTimeRange(range, of: source, at: at)
-            try await voice.add(asset, range, at: at, speed: clip.speed, volume: clip.volume * rec.edit.volume, fade: clip.fade, only: clip.sounds, to: out)
+            try await voice.add(asset, range, at: at, speed: clip.speed, volume: clip.volume * rec.edit.volume, fade: rec.edit.soundFade(n), only: clip.sounds, to: out)
             var length = range.duration
             if clip.speed != 1 {
                 length = CMTime(seconds: range.duration.seconds / clip.speed, preferredTimescale: 600)

@@ -179,3 +179,19 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     let back = try JSONDecoder().decode(VideoEdit.self, from: JSONEncoder().encode(e))
     #expect(back == e)
 }
+
+@Test func wordsBecomeReadableCaptions() {
+    var e = VideoEdit(clips: [Clip(media: film, start: 10, end: 20, speed: 2), Clip(media: other, start: 0, end: 20)]) // coupe à 5 s
+    let words = [Word("Voici", 0.5, 0.8), Word(" la", 0.8, 0.9), Word(" caisse.", 0.9, 1.4), Word(" Ouvrez", 1.5, 1.9), Word(" le", 4.7, 4.8), Word(" tiroir", 4.8, 5), Word(" puis", 5.1, 5.4), Word(" ", 5.4, 5.5), Word(" fermez", 5.5, 6), Word(" fin", 40, 41)]
+    let c = e.captions(from: words)
+    #expect(c.map(\.text) == ["Voici la caisse.", "Ouvrez", "le tiroir", "puis fermez"])
+    #expect(c.map(\.media) == [film, film, film, other])
+    // Temps du fichier, vitesse comprise ; un mot seul reste une seconde.
+    #expect(abs(c[0].start - 11) < 0.001 && abs(c[0].end - 13) < 0.001 && abs(c[1].end - c[1].start - 2) < 0.001)
+    #expect(c[2].end <= 20 && c[3].start >= 0)
+    let n = e.add(c), again = e.add(c)
+    #expect(n == 4 && again == 0)
+    // Une longue tirade est découpée.
+    let long = (0..<60).map { Word(" mot\($0)", 6 + Double($0) * 0.2, 6.2 + Double($0) * 0.2) }, parts = e.captions(from: long)
+    #expect(parts.count > 4 && parts.allSatisfy { $0.text.count <= 76 && $0.end - $0.start <= 5.1 })
+}

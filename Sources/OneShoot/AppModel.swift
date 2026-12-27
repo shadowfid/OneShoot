@@ -626,6 +626,7 @@ final class AppModel: ObservableObject {
         case _ where !editing: return false
         case .tool(let t): pick(t)
         case .duplicate: duplicateSelection()
+        case .copyItem: guard canCopyItems else { return false }; copyItems()
         case .copyStyle: guard selected != nil else { return false }; copyStyle()
         case .pasteStyle: guard canPasteStyle else { return false }; pasteStyle()
         case .front: reorder(front: true)
@@ -1309,10 +1310,58 @@ final class AppModel: ObservableObject {
         if !urls.isEmpty { return urls.prefix(Montage.most + 1).compactMap { u in (try? Data(contentsOf: u)).flatMap(Renderer.open) ?? Stamp.picture(from: u, largest: 2000).flatMap(Renderer.open) } }
         return (b.data(forType: .png) ?? b.data(forType: .tiff)).flatMap(Renderer.open).map { [$0] } ?? []
     }
-    var canPaste: Bool { tab == .editor && current != nil && image != nil && Self.holdsImages(pasteboard) }
+    var canPaste: Bool { tab == .editor && current != nil && image != nil && (pasteboard.availableType(from: [Self.carried]) != nil || Self.holdsImages(pasteboard)) }
+
+    /// Éléments copiés, avec les images posées qu'ils montrent.
+    private struct Carried: Codable { var from: UUID, items: [Annotation], pictures: [UUID: Data] }
+    private static let carried = NSPasteboard.PasteboardType("com.oloruntech.oneshoot.elements")
+    var canCopyItems: Bool { tab == .editor && picked.contains { !$0.isFixed } }
+    /// Copie les éléments choisis, à coller dans une autre capture ou dans celle-ci.
+    @discardableResult func copyItems() -> Bool {
+        endTextEditing()
+        let items = picked.filter { !$0.isFixed }
+        guard let home = current, !items.isEmpty else { return false }
+        var pictures: [UUID: Data] = [:]
+        for f in items.compactMap(\.file) { pictures[f] = store.pictureData(f, of: home) }
+        guard let d = try? JSONEncoder().encode(Carried(from: home, items: items, pictures: pictures)) else { return false }
+        pasteboard.clearContents()
+        return pasteboard.setData(d, forType: Self.carried)
+    }
+    func cutItems() { if canCopyItems, copyItems() { deleteSelection() } }
+
+    private func paste(_ c: Carried, at p: CGPoint?) {
+        guard let home = current, let first = c.items.first else { return }
+        endTextEditing()
+        pick(.select)
+        var items = c.items
+        do {
+            for i in items.indices { // une image posée appartient à sa capture : elle est recopiée
+                guard let f = items[i].file else { continue }
+                guard let (img, k) = c.pictures[f].flatMap(Renderer.open) else { throw StoreError.encoding }
+                items[i].file = try store.addPicture(img, scale: k, to: home)
+            }
+        } catch { self.error = "L’élément n’a pas pu être collé. \(error.localizedDescription)"; return }
+        let all = items.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+        var d = CGVector.zero
+        if let p { d = CGVector(dx: p.x - all.midX, dy: p.y - all.midY) }
+        // À la même place que dans l'autre capture, si on l'y voit.
+        else if !sheet.contains(CGPoint(x: all.midX, y: all.midY)) { d = CGVector(dx: sheet.midX - all.midX, dy: sheet.midY - all.midY) }
+        while state.annotations.contains(where: { $0.kind == first.kind && hypot($0.start.x - first.start.x - d.dx, $0.start.y - first.start.y - d.dy) < 1 }) { d.dx += 16; d.dy += 16 }
+        var ids = Set<UUID>()
+        for a in items {
+            var n = a.shifted(dx: d.dx.rounded(), dy: d.dy.rounded())
+            n.id = UUID()
+            if n.kind == .number { n.text = String(nextNumber); lastNumber = n.id }
+            state.annotations.append(n)
+            ids.insert(n.id)
+        }
+        choose(ids)
+        commit("Coller")
+    }
     /// Pose l'image copiée, d'ici ou d'une autre app : sous le clic droit, ou au milieu de la capture ouverte avec ⌘V.
     func paste(at p: CGPoint? = nil) {
         guard canPaste else { return }
+        if let c = pasteboard.data(forType: Self.carried).flatMap({ try? JSONDecoder().decode(Carried.self, from: $0) }) { paste(c, at: p); return }
         let found = Self.images(in: pasteboard)
         guard !found.isEmpty else { error = "Cette image n’a pas pu être ouverte."; return }
         put(found, at: p)

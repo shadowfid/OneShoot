@@ -66,9 +66,11 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.29** Studio : sous-titres écrits dans l'image et exportables en SRT, transition en fondu d'un passage à l'autre. Éditeur : la zone tracée se déplace, se règle, se floute et s'encadre.
 
+**0.30** Sous-titres écrits d'après la voix, sur le Mac (macOS 26 ou plus récent). Le son s'adoucit pendant une transition. Éditeur : copier ou couper des annotations et les coller dans une autre capture.
+
 ## Plus tard, dans une version avancée
 
-- Studio vidéo : sous-titres proposés automatiquement à partir de la voix
+- Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15
 
 ## Windows
 

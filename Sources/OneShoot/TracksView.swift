@@ -86,6 +86,11 @@ struct AddMenu: View {
     var body: some View {
         Menu {
             Button("Un sous-titre ici", systemImage: "captions.bubble") { videos.playback?.pause(); videos.addCaption(at: videos.playback?.head.time ?? 0) }
+            if Listener.available {
+                Menu("Sous-titres d’après la voix", systemImage: "waveform.and.mic") {
+                    ForEach(Listener.languages, id: \.0) { l in Button(l.1) { videos.playback?.pause(); Task { await videos.hearCaptions(l.0) } } }
+                }
+            }
             Section("Nouvelle piste") {
                 Button("Voix (micro)", systemImage: "mic") { videos.addTrack(.mic) }
                 Button("Son du Mac", systemImage: "speaker.wave.2") { videos.addTrack(.system) }

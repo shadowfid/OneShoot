@@ -18,6 +18,10 @@ final class VideoModel: ObservableObject {
     /// Avancement d'un export, de 0 à 1.
     @Published private(set) var progress: Double?
     @Published private(set) var importing = false
+    /// La voix est en train d'être écrite.
+    @Published private(set) var listening = false
+    /// Écoute un fichier de son, dans cette langue ; remplacé dans les essais.
+    var listen: (URL, String) async throws -> [Word] = Listener.words
     private var exportTask: Task<Void, Never>?
     let undo = UndoManager()
     /// Montage de la vidéo ouverte, tel qu'on le voit. `commit` l'enregistre.
@@ -235,6 +239,26 @@ final class VideoModel: ObservableObject {
         guard let id = state.addCaption(at: t) else { fail("Il n’y a pas la place pour un sous-titre à cet endroit. Avancez ou reculez le trait rouge."); return }
         pick = .caption(id); tool = .select
         commit("Ajouter un sous-titre")
+    }
+    /// Écrit les sous-titres d'après la voix. Ceux qui sont déjà là restent ; ⌘Z retire tous les nouveaux d'un coup.
+    func hearCaptions(_ language: String) async {
+        commit("Modifier")
+        guard !importing, let r = record else { return }
+        importing = true; listening = true
+        defer { importing = false; listening = false }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("OneShoot-\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            guard try await VideoExport.sound(r, store, to: file) else { fail("Cette vidéo n’a pas de son."); return }
+            let words = try await listen(file, language)
+            guard current == r.id else { return }
+            // D'après le montage écouté : une coupe faite entre-temps ne décale rien.
+            let new = r.edit.captions(from: words)
+            guard !new.isEmpty else { fail("Aucune parole n’a été reconnue. Vérifiez la langue choisie, et que la voix s’entend bien."); return }
+            guard state.add(new) > 0 else { fail("Il y a déjà des sous-titres à tous ces endroits."); return }
+            commit("Sous-titres automatiques")
+            if let first = new.first(where: { c in state.captions.contains { $0.id == c.id } }) { pick = .caption(first.id) }
+        } catch { fail("La voix n’a pas pu être écrite. \(error.localizedDescription)") }
     }
     /// Passe au sous-titre suivant, ou en ajoute un à la fin de celui-ci. Renvoie le moment à montrer.
     func nextCaption(after c: Caption) -> Double? {

@@ -41,6 +41,17 @@ enum VideoExport {
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) { _ = try FileManager.default.replaceItemAt(url, withItemAt: part) } else { try FileManager.default.moveItem(at: part, to: url) }
     }
+    /// Son du montage seul, tel qu'on l'entend. Rien s'il est muet.
+    static func sound(_ rec: VideoRecord, _ store: VideoStore, to url: URL) async throws -> Bool {
+        let b = try await VideoBuilder.build(rec, store, longest: 160)
+        guard try await !b.asset.loadTracks(withMediaType: .audio).isEmpty, let s = AVAssetExportSession(asset: b.asset, presetName: AVAssetExportPresetAppleM4A) else { return false }
+        s.audioMix = b.audio
+        s.audioTimePitchAlgorithm = .spectral
+        s.outputURL = url; s.outputFileType = .m4a
+        await s.export()
+        guard s.status == .completed else { throw s.error ?? VideoBuilder.Failure.missing }
+        return true
+    }
     private struct Box: @unchecked Sendable { let session: AVAssetExportSession; init(_ s: AVAssetExportSession) { session = s } }
 
     private static func gif(_ b: VideoBuilder.Built, length: Double, to url: URL, _ progress: @Sendable (Double) -> Void) async throws {

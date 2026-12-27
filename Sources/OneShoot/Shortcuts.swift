@@ -90,11 +90,11 @@ enum Command: Hashable, CaseIterable {
     case tool(Tool)
     /// Lance un préréglage de capture. Leur nombre varie : ils ne sont pas dans `allCases`.
     case preset(UUID)
-    case duplicate, copyStyle, pasteStyle, front, back, bold, italic, underline, pickColor, export, copyText, readCodes, pin, fit, actual
+    case duplicate, copyItem, copyStyle, pasteStyle, front, back, bold, italic, underline, pickColor, export, copyText, readCodes, pin, fit, actual
 
     static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll, .record]
     static let tools = Tool.allCases.map(Command.tool)
-    static let edits: [Command] = [.duplicate, .copyStyle, .pasteStyle, .front, .back, .bold, .italic, .underline, .pickColor, .export, .copyText, .readCodes, .pin, .fit, .actual]
+    static let edits: [Command] = [.duplicate, .copyItem, .copyStyle, .pasteStyle, .front, .back, .bold, .italic, .underline, .pickColor, .export, .copyText, .readCodes, .pin, .fit, .actual]
     static let allCases = captures + tools + edits
 
     /// Marche même quand une autre app est devant.
@@ -116,6 +116,7 @@ enum Command: Hashable, CaseIterable {
         case .tool(let t): return t.label
         case .preset: return "Un préréglage de capture"
         case .duplicate: return "Dupliquer"
+        case .copyItem: return "Copier l’élément"
         case .copyStyle: return "Copier le style"
         case .pasteStyle: return "Coller le style"
         case .front: return "Mettre devant"
@@ -148,6 +149,7 @@ enum Command: Hashable, CaseIterable {
             let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
             return Shortcut(keys[Tool.allCases.firstIndex(of: t)!], .command)
         case .duplicate: return Shortcut(kVK_ANSI_D, .command)
+        case .copyItem: return Shortcut(kVK_ANSI_E, [.command, .option])
         case .copyStyle: return Shortcut(kVK_ANSI_S, [.command, .option])
         case .pasteStyle: return Shortcut(kVK_ANSI_V, [.command, .option])
         case .front: return Shortcut(kVK_UpArrow, [.command, .option])

@@ -1148,8 +1148,8 @@ struct GestureTests {
         try press(try menu(CGPoint(x: 5, y: 5)), "Copier l’image")
         m.open(home); e.canvas.refresh()
         let first = try menu(CGPoint(x: 100, y: 120))
-        #expect(first.items.map(\.title) == ["Copier l’image", "Coller l’image ici"] && first.items.map(\.keyEquivalent) == ["c", "v"])
-        try press(first, "Coller l’image ici")
+        #expect(first.items.map(\.title) == ["Copier l’image", "Coller ici"] && first.items.map(\.keyEquivalent) == ["c", "v"])
+        try press(first, "Coller ici")
         #expect(m.state.pictures.map(\.frame) == [CGRect(x: 80, y: 110, width: 40, height: 20)]) // sous le pointeur
         // Sur l'élément posé : il devient la sélection, avec ses propres commandes.
         m.selection = nil
@@ -1233,6 +1233,50 @@ struct GestureTests {
         m.setZone(CGRect(x: 40, y: 40, width: 100, height: 50))
         e.step { m.markZone(.rectangle) }
         #expect(m.selected?.kind == .rectangle && m.selected?.frame == CGRect(x: 40, y: 40, width: 100, height: 50))
+    }
+
+    @Test func elementsTravelBetweenCaptures() throws {
+        let e = try Editor(), m = e.model, home = try #require(m.current)
+        m.add(image: blank(800, 600), scale: 2, title: "Autre")
+        let other = try #require(m.current)
+        m.open(home); e.canvas.refresh()
+        var arrow = Annotation(kind: .callout, start: CGPoint(x: 200, y: 50), end: CGPoint(x: 150, y: 120), text: "Ici")
+        arrow.textWidth = 60
+        let box = Annotation(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 60))
+        let ctxImage = blank(80, 40)
+        e.step { m.state.annotations = [arrow, box]; m.commit("Essai") }
+        e.step { m.put([(ctxImage, 2)], at: CGPoint(x: 300, y: 200)) }
+        let picture = try #require(m.state.pictures.first)
+        m.pick(.select)
+        #expect(!m.canCopyItems || m.selection != nil)
+        m.choose([arrow.id, box.id, picture.id])
+        #expect(m.perform(.copyItem))
+        // Dans l'autre capture : à la même place, sous de nouveaux noms, image comprise.
+        m.open(other); e.canvas.refresh()
+        #expect(m.canPaste)
+        e.step { m.paste() }
+        #expect(m.state.annotations.count == 3 && m.picked.count == 3)
+        let c = try #require(m.state.annotations.first { $0.kind == .callout }), p = try #require(m.state.pictures.first)
+        #expect(c.start == arrow.start && c.end == arrow.end && c.id != arrow.id && p.frame == picture.frame && p.file != picture.file)
+        #expect(p.file.flatMap { m.store.pictureData($0, of: other) } != nil)
+        // Collés une seconde fois : décalés, pointe de la bulle comprise.
+        e.step { m.paste() }
+        let d = try #require(m.state.annotations.last { $0.kind == .callout })
+        #expect(d.start == CGPoint(x: 216, y: 66) && d.end == CGPoint(x: 166, y: 136))
+        m.undo.undo()
+        #expect(m.state.annotations.count == 3)
+        // Couper, puis coller sous le pointeur.
+        let r = try #require(m.state.annotations.first { $0.kind == .rectangle })
+        m.choose([r.id])
+        e.step { m.cutItems() }
+        #expect(!m.state.annotations.contains { $0.kind == .rectangle })
+        e.step { m.paste(at: CGPoint(x: 200, y: 200)) }
+        #expect(m.state.annotations.last?.frame == CGRect(x: 170, y: 180, width: 60, height: 40))
+        #expect(m.store.load().first { $0.id == other }?.state == m.state)
+        // ⌘C copie toujours toute la capture.
+        m.copy()
+        #expect(testBoard.data(forType: .png).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 800)
+        #expect(AppDelegate.instancesRespond(to: #selector(NSText.cut(_:))))
     }
 
     @Test func boardTitlesCanBeChanged() async throws {

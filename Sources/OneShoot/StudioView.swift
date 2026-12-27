@@ -93,6 +93,7 @@ private struct Transport: View {
                 .buttonStyle(BoxButton()).disabled(!videos.canRemovePicked).help("Ce qui est choisi dans la frise ou sur l’image (⌫)")
             AddMenu(videos: videos, record: record)
             if videos.importing { ProgressView().controlSize(.small) }
+            if videos.listening { Text("Écoute de la voix…").font(.system(size: 13)).foregroundStyle(Theme.slate).lineLimit(1) }
             Spacer(minLength: 0)
             Button { videos.follows.toggle() } label: { Image(systemName: videos.follows ? "link" : "link.badge.plus").foregroundStyle(videos.follows ? Theme.deepRed : Theme.slate) }
                 .buttonStyle(BoxButton()).help(videos.follows ? "Couper la vidéo déplace aussi les autres pistes. Cliquez pour les laisser en place." : "Les autres pistes restent en place quand on coupe la vidéo. Cliquez pour qu’elles suivent.")

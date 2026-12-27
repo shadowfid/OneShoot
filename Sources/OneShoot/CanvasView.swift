@@ -719,7 +719,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
             add("Flouter la zone", #selector(blurZone))
             add("Encadrer la zone", #selector(boxZone))
         } else { add("Copier l’image", #selector(copyImage), "c") }
-        add("Coller l’image ici", #selector(pasteHere(_:)), "v", on: model.canPaste)
+        if !model.picked.isEmpty {
+            let k = keys.map[.copyItem], s = model.picked.count > 1 ? "les éléments" : "l’élément"
+            add("Copier \(s)", #selector(copyPicked), k?.menuKey ?? "", k?.modifiers ?? [], on: model.canCopyItems)
+            add("Couper \(s)", #selector(cutPicked), "x", on: model.canCopyItems)
+        }
+        add("Coller ici", #selector(pasteHere(_:)), "v", on: model.canPaste)
         if !model.picked.isEmpty {
             m.addItem(.separator())
             add("Dupliquer", #selector(duplicatePicked), keys.map[.duplicate]?.menuKey ?? "", keys.map[.duplicate]?.modifiers ?? [], on: model.picked.contains { !$0.isFixed })
@@ -732,6 +737,8 @@ final class CanvasView: NSView, NSTextViewDelegate {
         return m
     }
     @objc private func copyImage() { model.copy() }
+    @objc private func copyPicked() { model.copyItems() }
+    @objc private func cutPicked() { model.cutItems(); refresh() }
     @objc private func copyWhole() { model.copy(model.current) }
     @objc private func blurZone() { model.markZone(.pixelate); refresh() }
     @objc private func boxZone() { model.markZone(.rectangle); refresh() }
