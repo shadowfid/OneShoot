@@ -58,9 +58,11 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.25** Enregistrement vidéo d'une zone, d'une fenêtre ou de l'écran, avec le son du Mac et le micro, pause et reprise. Export en MP4 ou en GIF.
 
+**0.26** Studio de montage : couper, raccourcir, changer l'ordre, assembler plusieurs vidéos, vitesse et son par passage, annotations et floutages posés sur l'image.
+
 ## Plus tard, dans une version avancée
 
-- Studio de montage pour ces vidéos : couper, assembler, annoter, exporter
+- Studio vidéo : zoom sur une zone, images fixes, transitions, musique
 
 ## Windows
 

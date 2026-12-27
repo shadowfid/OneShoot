@@ -203,6 +203,169 @@ struct VideoTests {
         #expect(pauses == 1 && stops == 1)
     }
 
+    // MARK: Studio
+
+    private func mouse(_ v: NSView, _ type: NSEvent.EventType, _ p: CGPoint) {
+        let e = NSEvent.mouseEvent(with: type, location: v.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: v.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        switch type { case .leftMouseDown: v.mouseDown(with: e); case .leftMouseDragged: v.mouseDragged(with: e); default: v.mouseUp(with: e) }
+    }
+    private func drag(_ v: NSView, _ a: CGPoint, _ b: CGPoint) { mouse(v, .leftMouseDown, a); mouse(v, .leftMouseDragged, b); mouse(v, .leftMouseUp, b) }
+    private func key(_ v: NSView, _ code: UInt16) {
+        v.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: v.window!.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+    }
+    private func hold(_ v: NSView, _ size: CGSize) -> NSWindow {
+        let w = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        w.isReleasedWhenClosed = false
+        v.frame = CGRect(origin: .zero, size: size)
+        w.contentView?.addSubview(v)
+        v.layoutSubtreeIfNeeded()
+        return w
+    }
+
+    @Test func drawingOnTheVideo() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.undo.groupsByEvent = false
+        func step(_ body: () -> Void) { v.undo.beginUndoGrouping(); body(); v.undo.endUndoGrouping() }
+        v.open(id)
+        let p = Playback()
+        p.show(try #require(v.record), v.store); await p.settled()
+        // 320 × 180 points de vidéo dans 640 × 360 points d'écran, avec 16 points de marge.
+        let s = StageView(v, p), w = hold(s, CGSize(width: 672, height: 392))
+        #expect(s.canvas == CGRect(x: 16, y: 16, width: 640, height: 360) && w.contentView != nil)
+        p.seek(1)
+        v.tool = .rectangle
+        step { drag(s, CGPoint(x: 116, y: 116), CGPoint(x: 316, y: 216)) }
+        var n = try #require(v.state.notes.first)
+        #expect(n.annotation.frame == CGRect(x: 50, y: 50, width: 100, height: 50) && v.pick == .note(n.id) && v.tool == .select)
+        #expect(n.start == 1 && abs(n.end - v.record!.media[0].duration) < 0.01) // trois secondes, sans dépasser la fin
+        step { drag(s, CGPoint(x: 160, y: 117), CGPoint(x: 180, y: 137)) } // par son bord : elle se déplace
+        #expect(v.state.notes[0].annotation.frame == CGRect(x: 60, y: 60, width: 100, height: 50))
+        // Un clic à côté désélectionne ; un geste trop court ne pose rien.
+        mouse(s, .leftMouseDown, CGPoint(x: 600, y: 340)); mouse(s, .leftMouseUp, CGPoint(x: 600, y: 340))
+        #expect(v.pick == nil)
+        v.tool = .arrow
+        drag(s, CGPoint(x: 400, y: 300), CGPoint(x: 402, y: 301))
+        #expect(v.state.notes.count == 1)
+        // Le floutage couvre tout le fichier.
+        v.tool = .blur
+        step { drag(s, CGPoint(x: 20, y: 20), CGPoint(x: 336, y: 196)) }
+        n = try #require(v.state.notes.last)
+        #expect(n.hides && n.start == 0 && n.end == v.record!.media[0].duration)
+        step { key(s, 51) }
+        #expect(v.state.notes.count == 1)
+        v.undo.undo()
+        #expect(v.state.notes.count == 2 && v.store.load()[0].edit == v.state) // enregistré à chaque étape
+        v.tool = .text
+        step { mouse(s, .leftMouseDown, CGPoint(x: 400, y: 60)); mouse(s, .leftMouseUp, CGPoint(x: 400, y: 60)) }
+        #expect(v.pickedNote?.annotation.text == "Votre texte")
+        p.stop()
+    }
+
+    @Test func theTimelineCutsTrimsAndMoves() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.undo.groupsByEvent = false
+        func step(_ body: () -> Void) { v.undo.beginUndoGrouping(); body(); v.undo.endUndoGrouping() }
+        v.open(id)
+        let p = Playback()
+        p.show(try #require(v.record), v.store); await p.settled()
+        let t = TimelineStrip(v, p), w = hold(t, CGSize(width: 628, height: 150)), long = v.state.length // environ 200 points par seconde
+        #expect(w.contentView != nil && abs(t.pace - 200) < 5)
+        mouse(t, .leftMouseDown, CGPoint(x: t.x(1), y: 5)); mouse(t, .leftMouseUp, CGPoint(x: t.x(1), y: 5))
+        #expect(abs(p.head.time - 1) < 0.01)
+        step { v.split(at: p.head.time) }
+        #expect(v.state.clips.count == 2 && v.pick == .clip(v.state.clips[1].id))
+        // Tirer le bord droit du premier passage d'une demi-seconde.
+        let edge = t.clipFrame(0).maxX - 3
+        step { drag(t, CGPoint(x: edge, y: 40), CGPoint(x: edge - t.pace / 2, y: 40)) }
+        #expect(abs(v.state.clips[0].end - 0.5) < 0.02 && abs(v.state.length - (long - 0.5)) < 0.02)
+        // Glisser le second avant le premier.
+        let second = v.state.clips[1].id
+        step { drag(t, CGPoint(x: t.clipFrame(1).midX, y: 40), CGPoint(x: t.x(0) + 5, y: 40)) }
+        #expect(v.state.clips[0].id == second && t.target == nil)
+        v.undo.undo()
+        #expect(v.state.clips[1].id == second)
+        // Une annotation se déplace et se raccourcit dans le temps.
+        p.seek(0.6)
+        step { v.add(VideoTool.rectangle.made(VideoTool.rectangle.sample, from: .zero, to: CGPoint(x: 50, y: 50), number: 1, in: CGSize(width: 320, height: 180))!, at: 0.6) }
+        let n = v.state.notes[0], bar = t.bars(0)[0]
+        step { drag(t, CGPoint(x: bar.maxX - 2, y: bar.midY), CGPoint(x: bar.maxX - 2 - t.pace, y: bar.midY)) }
+        #expect(abs(v.state.notes[0].end - (n.end - 1)) < 0.02 && v.state.notes[0].start == n.start)
+        // Supprimer le passage choisi ; le dernier reste.
+        v.pick = .clip(second); step { key(t, 51) }
+        #expect(v.state.clips.count == 1)
+        v.pick = .clip(v.state.clips[0].id); key(t, 51)
+        #expect(v.state.clips.count == 1)
+        p.stop()
+    }
+
+    @Test func addingAVideoBringsItsBlurs() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        await v.bring(v.store.url(try #require(v.records.first).media[0], of: id))
+        let other = try #require(v.records.first { $0.id != id })
+        v.open(other.id)
+        v.add(VideoTool.blur.made(VideoTool.blur.sample, from: .zero, to: CGPoint(x: 300, y: 150), number: 1, in: CGSize(width: 640, height: 360))!, at: 0)
+        v.open(id)
+        let before = v.state.length
+        await v.append(try #require(v.records.first { $0.id == other.id }))
+        #expect(v.record?.media.count == 2 && v.state.clips.count == 2 && v.state.notes.count == 1)
+        #expect(abs(v.state.length - 2 * before) < 0.01 && v.state.spans(v.state.notes[0]) == [before...(2 * before)])
+        v.bin = { try FileManager.default.removeItem(at: v.store.folder($0)) } // dossier d'essai
+        v.delete(other.id)
+        // Le montage se suffit : la vidéo ajoutée peut disparaître.
+        let r = try #require(v.record)
+        let added = try await image(r, v, before + 0.5)
+        #expect(shows(pixel(added, 0.75, 0.75), red))
+    }
+
+    @Test func thePlayerAndTheTimelineShowTheRightImages() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let r = try #require(v.record), p = Playback()
+        p.show(r, v.store); await p.settled()
+        let item = try #require(p.player.currentItem)
+        let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        item.add(out)
+        p.seek(2.5)
+        var got: CGImage?
+        for _ in 0..<100 where got == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            if let b = out.copyPixelBuffer(forItemTime: CMTime(seconds: 2.5, preferredTimescale: 600), itemTimeForDisplay: nil) {
+                let i = CIImage(cvPixelBuffer: b)
+                got = CIContext().createCGImage(i, from: i.extent)
+            }
+        }
+        #expect(item.status == .readyToPlay && item.error == nil)
+        #expect(shows(pixel(try #require(got), 0.75, 0.75), blue, 45))
+        for _ in 0..<100 where p.strips[r.media[0].id]?.count ?? 0 < 6 { try await Task.sleep(for: .milliseconds(50)) }
+        let strip = try #require(p.strips[r.media[0].id])
+        for (t, c) in [(0.5, red), (1.5, green), (2.5, blue)] {
+            let near = try #require(strip.min { abs($0.time - t) < abs($1.time - t) })
+            #expect(shows(pixel(near.image, 0.75, 0.75), c, 45), "vignette à \(t) s")
+        }
+        p.stop()
+    }
+
+    @Test func fastChangesNeverLeaveTheOldMontage() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let p = Playback()
+        p.show(try #require(v.record), v.store); await p.settled()
+        let whole = try await #require(p.player.currentItem).asset.load(.duration).seconds
+        // Une coupe, puis aussitôt une annotation : la lecture doit montrer la coupe.
+        v.split(at: 1); v.removePicked()
+        p.show(try #require(v.record), v.store)
+        v.add(VideoTool.rectangle.made(VideoTool.rectangle.sample, from: .zero, to: CGPoint(x: 50, y: 50), number: 1, in: CGSize(width: 320, height: 180))!, at: 0.5)
+        p.show(try #require(v.record), v.store); await p.settled()
+        let cut = try await #require(p.player.currentItem).asset.load(.duration).seconds
+        #expect(abs(whole - 3) < 0.1 && abs(cut - 1) < 0.05 && abs(p.length - 1) < 0.05)
+        p.stop()
+    }
+
     @Test func screens() async throws {
         guard let paths = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").map(String.init), paths.count == 2 else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
@@ -228,6 +391,24 @@ struct VideoTests {
         }
         m.tab = .videos
         try await shoot("videos", RootView(model: m) { _ in }, CGSize(width: 1240, height: 700))
+        let first = try #require(m.videos.records.first), other = try #require(m.videos.records.last)
+        m.videos.open(first.id)
+        await m.videos.append(other)
+        m.videos.split(at: 1.4)
+        m.videos.state.clips[1].speed = 2; m.videos.commit("Vitesse")
+        let size = CGSize(width: 640, height: 360)
+        func put(_ t: VideoTool, _ a: CGPoint, _ b: CGPoint, _ at: Double, _ text: String? = nil) {
+            var n = t.made(t.sample, from: a, to: b, number: 1, in: size)!
+            if let text { n.text = text }
+            m.videos.add(n, at: at)
+        }
+        put(.blur, CGPoint(x: 40, y: 30), CGPoint(x: 240, y: 120), 0)
+        put(.arrow, CGPoint(x: 520, y: 300), CGPoint(x: 380, y: 210), 0)
+        put(.callout, CGPoint(x: 330, y: 260), CGPoint(x: 460, y: 120), 0, "Cliquez ici")
+        try await shoot("studio", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        m.videos.pick = .clip(m.videos.state.clips[1].id)
+        try await shoot("studio-990", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
+        m.videos.open(nil)
         m.tab = .library
         try await shoot("entete-990", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         try await shoot("enregistrer", RecordMenu(videos: m.videos, keys: m.shortcuts) { _ in }.background(Color.white), CGSize(width: 300, height: 400))

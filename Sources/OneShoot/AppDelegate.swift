@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return true }
-    func applicationWillTerminate(_ n: Notification) { model?.endTextEditing() }
+    func applicationWillTerminate(_ n: Notification) { model?.endTextEditing(); model?.videos.commit("Modifier") }
     /// Quitter pendant qu'on filme termine d'abord la vidéo.
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
         guard recorder != nil || stopping != nil else { return .terminateNow }
