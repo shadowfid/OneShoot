@@ -54,3 +54,73 @@ private func note(_ a: Double, _ b: Double, _ kind: AnnotationKind = .text) -> N
     #expect(recordingSize(CGSize(width: 333, height: 101), scale: 1).width == 332)
     #expect(clock(65.96) == "1:05" && clock(3723) == "1:02:03" && clock(9.96, tenths: true) == "0:09,9")
 }
+
+private func tracked() -> (VideoEdit, UUID, UUID) {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
+    e.tracks = [Track(name: "Voix", source: .mic), Track(name: "Vidéo", source: .image)]
+    return (e, e.tracks[0].id, e.tracks[1].id)
+}
+
+@Test func piecesNeverOverlap() {
+    var (e, voice, over) = tracked()
+    let a = Piece(track: voice, media: other, at: 1, start: 0, end: 2), b = Piece(track: voice, media: other, at: 5, start: 2, end: 4)
+    e.pieces = [a, b]
+    #expect(e.length == 10)
+    e.movePiece(b.id, to: 2)
+    #expect(e.pieces[1].at == 3) // juste après l'autre
+    e.movePiece(b.id, to: -4)
+    #expect(e.pieces[1].at == 3)
+    e.movePiece(a.id, to: 20); e.movePiece(b.id, to: 0)
+    #expect(e.length == 22 && e.filmLength == 10 && e.pieces[1].at == 0)
+    e.movePiece(a.id, to: 0, track: over)
+    #expect(e.pieces[0].track == voice && e.pieces[0].at == 2) // un son reste sur une piste de son
+    e.tracks[0].on = false
+    #expect(e.length == 10)
+}
+
+@Test func piecesTrimAndSplitInTime() {
+    var (e, voice, _) = tracked()
+    let a = Piece(track: voice, media: other, at: 1, start: 1, end: 3), b = Piece(track: voice, media: other, at: 4, start: 0, end: 2, speed: 2)
+    e.pieces = [a, b]
+    e.trimPiece(a.id, left: -5, limit: 8)
+    #expect(e.pieces[0].at == 0 && e.pieces[0].start == 0 && e.pieces[0].end == 3)
+    e.trimPiece(a.id, right: 9, limit: 8)
+    #expect(e.pieces[0].until == 4) // s'arrête au voisin
+    e.trimPiece(b.id, right: 30, limit: 8)
+    #expect(e.pieces[1].until == 8 && e.pieces[1].end == 8)
+    let second = e.splitPiece(b.id, at: 5)
+    #expect(second != nil && e.pieces[1].end == 2 && e.pieces[2].start == 2 && e.pieces[2].at == 5 && e.pieces[2].until == 8)
+    #expect(!e.canSplitPiece(b.id, at: 4.1))
+}
+
+@Test func aNewTakeReplacesWhatIsUnderIt() {
+    var (e, voice, over) = tracked()
+    e.pieces = [Piece(track: voice, media: other, at: 0, start: 0, end: 6), Piece(track: over, media: other, at: 0, start: 0, end: 6)]
+    e.lay(Piece(track: voice, media: film, at: 2, start: 0, end: 1))
+    #expect(e.pieces(on: voice).map(\.at) == [0, 2, 3] && e.pieces(on: voice).map(\.start) == [0, 0, 3] && e.pieces(on: voice).map(\.until) == [2, 3, 6])
+    #expect(e.pieces(on: over).count == 1)
+}
+
+@Test func soundLeavesItsClip() {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 4), Clip(media: film, start: 6, end: 10, speed: 2, volume: 0.5)])
+    let made = e.detachSound(e.clips[1].id)
+    #expect(made != nil && e.clips[1].volume == 0 && e.pieces[0].at == 4 && e.pieces[0].length == 2 && e.pieces[0].volume == 0.5)
+    let first = e.detachSound(e.clips[0].id), again = e.detachSound(e.clips[0].id)
+    #expect(first != nil && again == nil && e.tracks.count == 1) // la même piste, il y a la place
+}
+
+@Test func montagesFromBeforeTracksStillOpen() throws {
+    let old = #"{"clips":[{"id":"\#(UUID().uuidString)","media":"\#(film.uuidString)","start":0,"end":4,"speed":1,"volume":1}],"notes":[]}"#
+    let e = try JSONDecoder().decode(VideoEdit.self, from: Data(old.utf8))
+    #expect(e.length == 4 && e.tracks.isEmpty && e.volume == 1 && e.clips[0].sounds == nil)
+    var (n, voice, _) = tracked()
+    n.pieces = [Piece(track: voice, media: other, at: 1, start: 0, end: 2, sounds: [1])]
+    #expect(try JSONDecoder().decode(VideoEdit.self, from: JSONEncoder().encode(n)) == n)
+}
+
+@Test func anInsetStaysInsideTheImage() {
+    for c in Corner.allCases { for m in [CGSize(width: 1600, height: 900), CGSize(width: 400, height: 1200)] {
+        let b = c.box(for: m, in: CGSize(width: 1920, height: 1080))
+        #expect(CGRect(x: 0, y: 0, width: 1, height: 1).contains(b) && abs(b.width * 1920 / (b.height * 1080) - m.width / m.height) < 0.001)
+    } }
+}

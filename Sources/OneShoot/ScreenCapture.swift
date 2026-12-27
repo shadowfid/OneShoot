@@ -157,6 +157,13 @@ enum ScreenCapture {
         return (f, r, r.size, CGFloat(f.pointPixelScale))
     }
 
+    /// Pour n'enregistrer que le son du Mac : macOS demande quand même un écran.
+    static func soundOnly() async throws -> SCContentFilter {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first else { throw CaptureError.noScreen }
+        return SCContentFilter(display: display, excludingWindows: [])
+    }
+
     /// Capture une fenêtre seule, même si une autre la recouvre en partie.
     static func grabWindow(_ id: CGWindowID) async throws -> (CGImage, CGFloat)? {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

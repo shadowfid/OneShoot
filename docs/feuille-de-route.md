@@ -60,9 +60,11 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.26** Studio de montage : couper, raccourcir, changer l'ordre, assembler plusieurs vidéos, vitesse et son par passage, annotations et floutages posés sur l'image.
 
+**0.27** Pistes dans le studio : son de la vidéo avec son onde, voix, musique, vidéos par-dessus. Enregistrement directement sur les pistes choisies. Enregistrement vidéo dans le widget.
+
 ## Plus tard, dans une version avancée
 
-- Studio vidéo : zoom sur une zone, images fixes, transitions, musique
+- Studio vidéo : zoom sur une zone, images fixes, transitions
 
 ## Windows
 

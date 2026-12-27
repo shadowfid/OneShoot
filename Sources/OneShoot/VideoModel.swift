@@ -23,9 +23,14 @@ final class VideoModel: ObservableObject {
     /// Montage de la vidéo ouverte, tel qu'on le voit. `commit` l'enregistre.
     @Published var state = VideoEdit()
     private var committed = VideoEdit()
-    enum Pick: Equatable { case clip(UUID), note(UUID) }
+    /// `track` peut être `VideoEdit.main` : le son de la vidéo principale.
+    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID) }
     @Published var pick: Pick?
     @Published var tool = VideoTool.select
+    /// Pistes où ira le prochain enregistrement. Aucune : il fait une nouvelle vidéo.
+    @Published private(set) var armed: Set<UUID> = []
+    /// Lecture en cours dans le studio, s'il est ouvert.
+    weak var playback: Playback?
     /// Couleur, épaisseur et taille des prochains éléments, par outil.
     private var looks: [VideoTool: Annotation] = [:]
     var fail: (String) -> Void = { _ in }
@@ -68,13 +73,27 @@ final class VideoModel: ObservableObject {
             guard (try? await VideoBuilder.inspect(store.folder(o.id).appendingPathComponent(o.file), scale: nil)) != nil else { continue } // illisible : laissé en place
             await add(o.id, file: o.file, scale: nil, title: "Vidéo reprise du \(Self.title(o.date).dropFirst("Vidéo du ".count))", date: o.date)
         }
+        for r in records { for file in store.strays(r) { await regain(file, of: r.id) } }
+    }
+    /// Une prise jamais posée revient sur une piste éteinte : le montage ne change pas tant qu'on ne l'allume pas.
+    private func regain(_ file: String, of id: UUID) async {
+        let url = store.folder(id).appendingPathComponent(file)
+        var m = try? await VideoBuilder.inspect(url, scale: nil)
+        if m == nil { m = try? await VideoBuilder.inspectSound(url) }
+        guard let m, id != current, let i = records.firstIndex(where: { $0.id == id }) else { return }
+        var t = Track(name: records[i].edit.freshName("Prise retrouvée"), source: m.hasImage ? .image : .mic)
+        t.on = false
+        records[i].media.append(m)
+        records[i].edit.tracks.append(t)
+        records[i].edit.pieces.append(Piece(track: t.id, media: m.id, at: 0, start: 0, end: m.duration))
+        save(records[i])
     }
 
     func open(_ id: UUID?) {
         guard id != current else { return }
         commit("Modifier") // un texte en cours de saisie
         undo.removeAllActions()
-        pick = nil; tool = .select
+        pick = nil; tool = .select; armed = []
         current = id
         state = record?.edit ?? VideoEdit()
         committed = state
@@ -121,8 +140,11 @@ final class VideoModel: ObservableObject {
         switch pick { // ce qui est choisi a pu disparaître
         case .clip(let id) where !state.clips.contains { $0.id == id }: pick = nil
         case .note(let id) where !state.notes.contains { $0.id == id }: pick = nil
+        case .piece(let id) where !state.pieces.contains { $0.id == id }: pick = nil
+        case .track(let id) where id != VideoEdit.main && state.track(id) == nil: pick = nil
         default: break
         }
+        armed = armed.filter { $0 == VideoEdit.main || state.track($0) != nil }
         records[i].edit = state
         save(records[i])
         draw(records[i].id)
@@ -131,7 +153,15 @@ final class VideoModel: ObservableObject {
     var pickedClip: Clip? { if case .clip(let id) = pick { state.clips.first { $0.id == id } } else { nil } }
     var pickedNote: Note? { if case .note(let id) = pick { state.notes.first { $0.id == id } } else { nil } }
 
+    var pickedPiece: Piece? { if case .piece(let id) = pick { state.pieces.first { $0.id == id } } else { nil } }
+
+    /// Le morceau choisi s'il est sous la tête de lecture, sinon la vidéo principale.
+    func canSplit(at t: Double) -> Bool { pickedPiece.map { state.canSplitPiece($0.id, at: t) } ?? state.canSplit(at: t) }
     func split(at t: Double) {
+        if let p = pickedPiece {
+            if let new = state.splitPiece(p.id, at: t) { pick = .piece(new); commit("Couper") }
+            return
+        }
         guard let i = state.locate(t)?.index, state.split(at: t) else { return }
         pick = .clip(state.clips[i + 1].id)
         commit("Couper")
@@ -140,9 +170,16 @@ final class VideoModel: ObservableObject {
         switch pick {
         case .clip(let id): if state.removeClip(id) { commit("Supprimer le passage") }
         case .note(let id): state.notes.removeAll { $0.id == id }; commit("Supprimer")
+        case .piece(let id): state.pieces.removeAll { $0.id == id }; commit("Supprimer le morceau")
+        case .track(let id): if id != VideoEdit.main { removeTrack(id) }
         case nil: break
         }
     }
+    var canRemovePicked: Bool {
+        switch pick { case nil: false; case .clip: state.clips.count > 1; case .track(let id): id != VideoEdit.main; default: true }
+    }
+    func update(_ p: Piece) { if let i = state.pieces.firstIndex(where: { $0.id == p.id }) { state.pieces[i] = p } }
+    func update(_ t: Track) { if let i = state.tracks.firstIndex(where: { $0.id == t.id }) { state.tracks[i] = t } }
     func update(_ c: Clip) { if let i = state.clips.firstIndex(where: { $0.id == c.id }) { state.clips[i] = c } }
     func update(_ n: Note) { if let i = state.notes.firstIndex(where: { $0.id == n.id }) { state.notes[i] = n } }
 
@@ -160,7 +197,7 @@ final class VideoModel: ObservableObject {
 
     /// Pose un élément sur l'image montrée au moment `t` du montage.
     func add(_ a: Annotation, at t: Double) {
-        guard let (i, now) = state.locate(t) else { return }
+        guard t < state.filmLength + 0.001, let (i, now) = state.locate(t) else { return }
         let c = state.clips[i]
         // Un floutage couvre tout le fichier : mieux vaut le raccourcir ensuite que d'oublier un moment, même si on rallonge le passage.
         let hides = a.kind == .pixelate, whole = record?.media(c.media)?.duration ?? c.end
@@ -172,13 +209,14 @@ final class VideoModel: ObservableObject {
     }
 
     /// Ajoute à la suite une autre vidéo, avec ses coupes, ses annotations et ses floutages. L'autre ne change pas.
-    func append(_ other: VideoRecord) async {
+    /// `track` : sur cette piste, à partir de la tête de lecture, au lieu d'être à la suite.
+    func append(_ other: VideoRecord, onto track: UUID? = nil) async {
         guard !importing, let home = current else { return }
         importing = true
         defer { importing = false }
         var new: [Media] = [], ids: [UUID: UUID] = [:]
         do {
-            for m in other.media where other.edit.clips.contains(where: { $0.media == m.id }) {
+            for m in other.media where other.edit.clips.contains(where: { $0.media == m.id }) || other.edit.pieces.contains(where: { $0.media == m.id }) {
                 var copy = m
                 copy.id = UUID(); copy.file = "\(copy.id.uuidString).\((m.file as NSString).pathExtension)"
                 let from = store.url(m, of: other.id), to = store.url(copy, of: home)
@@ -187,44 +225,170 @@ final class VideoModel: ObservableObject {
                 new.append(copy)
             }
         } catch { fail("La vidéo n’a pas pu être ajoutée. \(error.localizedDescription)"); return }
-        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { Clip(media: $0, start: c.start, end: c.end, speed: c.speed, volume: c.volume) } },
+        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { Clip(media: $0, start: c.start, end: c.end, speed: c.speed, volume: c.volume * other.edit.volume, sounds: c.sounds) } },
              notes: other.edit.notes.compactMap { n in
                  guard let m = ids[n.media] else { return nil }
                  var a = n.annotation
                  a.id = UUID()
                  return Note(media: m, start: n.start, end: n.end, annotation: a)
-             }, home: home)
+             }, tracks: other.edit.tracks, pieces: other.edit.pieces.compactMap { p in
+                 guard let m = ids[p.media] else { return nil }
+                 var q = p
+                 q.id = UUID(); q.media = m
+                 return q
+             }, onto: track, home: home)
     }
     /// Ajoute à la suite un fichier du Mac.
-    func append(file url: URL) async {
+    /// Un son va forcément sur une piste ; elle est créée si rien n'est précisé.
+    func append(file url: URL, onto track: UUID? = nil) async {
         guard !importing, let home = current else { return }
         importing = true
         defer { importing = false }
         do {
-            var m = try await VideoBuilder.inspect(url, scale: nil)
+            let sound = (UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) ?? false) || track.flatMap(state.track)?.isVideo == false
+            var m = sound ? try await VideoBuilder.inspectSound(url) : try await VideoBuilder.inspect(url, scale: nil)
             m.file = "\(m.id.uuidString).\(url.pathExtension.lowercased())"
             let to = store.url(m, of: home)
             try await Task.detached { try FileManager.default.copyItem(at: url, to: to) }.value
-            join([m], clips: [Clip(media: m.id, start: 0, end: m.duration)], notes: [], home: home)
+            join([m], clips: [Clip(media: m.id, start: 0, end: m.duration)], notes: [], onto: track, home: home)
         } catch { fail("« \(url.lastPathComponent) » n’a pas pu être ajouté. \(error.localizedDescription)") }
     }
-    private func join(_ media: [Media], clips: [Clip], notes: [Note], home: UUID) {
+    private func join(_ media: [Media], clips: [Clip], notes: [Note], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
         guard current == home, let i = records.firstIndex(where: { $0.id == home }), let first = clips.first else { return }
         records[i].media += media
-        state.clips += clips
         state.notes += notes
-        pick = .clip(first.id)
-        commit("Ajouter une vidéo")
+        var at = state.filmLength
+        if track != nil || media.contains(where: { $0.id == first.media && !$0.hasImage }) {
+            let onto = track.flatMap(state.track) ?? newTrack(.mic, "Son")
+            // À la tête de lecture, ou après ce qui s'y trouve déjà.
+            at = state.room(on: onto.id, near: playback?.head.time ?? 0, length: clips.reduce(0) { $0 + $1.length })
+            var next = at
+            for c in clips {
+                let m = records[i].media(c.media)
+                let p = Piece(track: onto.id, media: c.media, at: next, start: c.start, end: c.end, speed: c.speed, volume: c.volume, sounds: c.sounds, box: onto.isVideo ? inset(m) : CGRect(x: 0, y: 0, width: 1, height: 1))
+                state.pieces.append(p)
+                pick = .piece(p.id)
+                next = p.until
+            }
+        } else {
+            state.clips += clips
+            pick = .clip(first.id)
+        }
+        // Les pistes de l'autre vidéo suivent, au même endroit.
+        for t in tracks {
+            var new = t
+            new.id = UUID(); new.name = state.freshName(t.name)
+            state.tracks.append(new)
+            state.pieces += pieces.filter { $0.track == t.id }.map { var p = $0; p.track = new.id; p.at += at; return p }
+        }
+        commit(clips.count == 1 && media.first?.hasImage == false ? "Ajouter un son" : "Ajouter une vidéo")
     }
+    private func inset(_ m: Media?) -> CGRect {
+        guard let m, let r = record else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        return Corner.bottomRight.box(for: CGSize(width: m.width, height: m.height), in: CGSize(width: r.width, height: r.height))
+    }
+
+    // MARK: Pistes
+
+    private func newTrack(_ s: Track.Source, _ base: String) -> Track {
+        let t = Track(name: state.freshName(base), source: s)
+        state.tracks.append(t)
+        return t
+    }
+    static func name(_ s: Track.Source) -> String { switch s { case .image: "Vidéo"; case .mic: "Voix"; case .system: "Son du Mac" } }
+    /// Une piste neuve est prête à recevoir l'enregistrement : c'est pour cela qu'on l'ajoute.
+    @discardableResult func addTrack(_ s: Track.Source, named: String? = nil, armed ready: Bool = true) -> UUID {
+        let t = newTrack(s, named ?? Self.name(s)), ready = ready && named == nil
+        commit("Ajouter une piste")
+        pick = .track(t.id)
+        if ready { arm(t.id) }
+        return t.id
+    }
+    func disarm() { armed = [] }
+    func removeTrack(_ id: UUID) { state.removeTrack(id); commit("Supprimer la piste") }
+
+    private func source(_ id: UUID) -> Track.Source? { id == VideoEdit.main ? .image : state.track(id)?.source }
+    /// Allume ou éteint l'enregistrement sur une piste. Une seule à la fois reçoit l'image, une seule le micro, une seule le son du Mac.
+    func arm(_ id: UUID) {
+        if armed.contains(id) { armed.remove(id); return }
+        guard let s = source(id) else { return }
+        armed = armed.filter { source($0) != s }.union([id])
+    }
+
+    /// Où ira un enregistrement.
+    struct Take: Equatable {
+        var home: UUID, at: Double
+        /// Piste de l'image (ou `VideoEdit.main` : à la suite), du son du Mac et du micro.
+        var image: UUID?, system: UUID?, mic: UUID?
+    }
+    var take: Take? {
+        guard let home = current, !armed.isEmpty else { return nil }
+        func on(_ s: Track.Source) -> UUID? { armed.first { source($0) == s } }
+        let image = on(.image)
+        return Take(home: home, at: image == VideoEdit.main ? state.filmLength : playback?.head.time ?? 0, image: image, system: on(.system), mic: on(.mic))
+    }
+    /// « Voix, Vidéo 2 »
+    var target: String? {
+        take.map { t in [t.image, t.system, t.mic].compactMap { $0 }.map { $0 == VideoEdit.main ? "à la suite de la vidéo" : state.track($0)?.name ?? "" }.joined(separator: ", ") }
+    }
+
+    /// Réglages pour cette prise : les pistes choisies décident des sons.
+    func options(for t: Take?) -> RecordOptions {
+        var o = options
+        guard let t else { return o }
+        o.system = t.system != nil || (t.image != nil && o.system)
+        o.mic = t.mic != nil || (t.image != nil && o.mic)
+        return o
+    }
+
+    /// Pose un enregistrement terminé sur ses pistes. `skip` : ce qui a été enregistré avant le départ de la lecture.
+    func lay(_ t: Take, file: String, scale: CGFloat?, options o: RecordOptions, skip: Double = 0) async {
+        let url = store.folder(t.home).appendingPathComponent(file)
+        do {
+            let m = t.image != nil ? try await VideoBuilder.inspect(url, scale: scale) : try await VideoBuilder.inspectSound(url)
+            guard records.contains(where: { $0.id == t.home }) else { throw CocoaError(.fileNoSuchFile) }
+            if current != t.home { open(t.home) }
+            guard let i = records.firstIndex(where: { $0.id == t.home }) else { return }
+            commit("Modifier")
+            records[i].media.append(m)
+            let start = min(max(0, skip), max(0, m.duration - VideoEdit.least))
+            // L'ordre des sons dans le fichier : le Mac, puis le micro.
+            let order = (o.system ? [t.system] : []) + (o.mic ? [t.mic] : [])
+            let kept = order.indices.filter { order[$0] == nil }
+            if t.image == VideoEdit.main {
+                let c = Clip(media: m.id, start: start, end: m.duration, sounds: kept)
+                state.clips.append(c)
+                pick = .clip(c.id)
+            } else if let id = t.image {
+                let track = state.track(id) ?? newTrack(.image, Self.name(.image)) // supprimée pendant la prise
+                let p = Piece(track: track.id, media: m.id, at: t.at, start: start, end: m.duration, sounds: kept, box: inset(m))
+                state.lay(p)
+                pick = .piece(p.id)
+            }
+            for (k, id) in order.enumerated() {
+                guard let id else { continue }
+                let s: Track.Source = id == t.mic ? .mic : .system
+                let track = state.track(id) ?? newTrack(s, Self.name(s))
+                let p = Piece(track: track.id, media: m.id, at: t.at, start: start, end: m.duration, sounds: [k])
+                state.lay(p)
+                if t.image == nil { pick = .piece(p.id) }
+            }
+            commit("Enregistrer sur les pistes")
+        } catch { fail("La prise n’a pas pu être posée dans le montage. Son fichier reste dans le dossier de OneShoot. \(error.localizedDescription)") }
+    }
+
+    func detachSound(_ c: UUID) { if let p = state.detachSound(c) { pick = .piece(p); commit("Détacher le son") } }
 
     // MARK: Importation
 
     static let types: [UTType] = [.mpeg4Movie, .quickTimeMovie]
 
-    func chooseFile() -> URL? {
+    static let sounds: [UTType] = [.mp3, .mpeg4Audio, .wav, .aiff]
+
+    func chooseFile(sound: Bool = false) -> URL? {
         let p = NSOpenPanel()
-        p.allowedContentTypes = Self.types
-        p.message = "Choisissez une vidéo MP4 ou MOV"
+        p.allowedContentTypes = sound ? Self.sounds + Self.types : Self.types
+        p.message = sound ? "Choisissez un son : MP3, M4A, WAV, AIFF, ou une vidéo dont prendre le son" : "Choisissez une vidéo MP4 ou MOV"
         p.prompt = "Importer"
         return p.runModal() == .OK ? p.url : nil
     }

@@ -19,7 +19,25 @@ final class Playback: ObservableObject {
     @Published private(set) var strips: [UUID: [(time: Double, image: CGImage)]] = [:]
     private var task: Task<Void, Never>?, watch: Any?, shown: VideoRecord?
     /// Ce que le lecteur montre vraiment : un montage plus récent peut être encore en préparation.
-    private var loaded: (clips: [Clip], blurs: [Note])?
+    private var loaded: Loaded?
+    /// Son de chaque fichier, pour la frise.
+    @Published private(set) var waves: [UUID: [[Float]]] = [:]
+
+    private struct Loaded {
+        /// Ce qui change les images et les sons lus.
+        let clips: [Clip], tracks: [Track], pieces: [Piece], volume: Double
+        /// Ce qui change seulement leur dessin.
+        let boxes: [CGRect], baked: [Note]
+        init(_ e: VideoEdit) {
+            clips = e.clips; tracks = e.tracks; volume = e.volume
+            pieces = e.pieces.map { var p = $0; p.box = .zero; return p }
+            boxes = e.pieces.map(\.box)
+            let over = Set(e.pieces.map(\.media))
+            baked = e.notes.filter { $0.hides || over.contains($0.media) }
+        }
+        func sameFilm(_ o: Loaded) -> Bool { clips == o.clips && tracks == o.tracks && pieces == o.pieces && volume == o.volume }
+        func sameLook(_ o: Loaded) -> Bool { boxes == o.boxes && baked == o.baked }
+    }
     private var rate: NSKeyValueObservation?
     private(set) var length = 0.0
 
@@ -38,8 +56,8 @@ final class Playback: ObservableObject {
     func show(_ r: VideoRecord, _ store: VideoStore) {
         let old = shown
         guard old?.edit != r.edit || old?.media != r.media else { return }
-        let blurs = r.edit.notes.filter(\.hides), sameClips = loaded?.clips == r.edit.clips && player.currentItem != nil
-        if sameClips, loaded?.blurs == blurs { task?.cancel(); shown = r; return }
+        let new = Loaded(r.edit), sameClips = loaded.map(new.sameFilm) ?? false && player.currentItem != nil
+        if sameClips, loaded.map(new.sameLook) ?? false { task?.cancel(); shown = r; return }
         shown = r
         length = r.edit.length
         head.time = min(head.time, length)
@@ -54,12 +72,17 @@ final class Playback: ObservableObject {
                     item.audioTimePitchAlgorithm = .spectral
                     self.player.replaceCurrentItem(with: item)
                 }
-                self.loaded = (r.edit.clips, blurs)
+                self.loaded = new
                 self.failed = false
                 self.seek(self.head.time)
             } catch { if !Task.isCancelled { self?.failed = true } }
         }
-        for m in r.media where strips[m.id] == nil {
+        for m in r.media where waves[m.id] == nil {
+            waves[m.id] = []
+            let url = store.url(m, of: r.id)
+            Task { [weak self] in let w = await Waves.read(url); self?.waves[m.id] = w }
+        }
+        for m in r.media where m.hasImage && strips[m.id] == nil {
             strips[m.id] = []
             let url = store.url(m, of: r.id)
             Task { [weak self] in
@@ -84,6 +107,15 @@ final class Playback: ObservableObject {
         if head.time >= length - 0.05 { seek(0) }
         player.play()
     }
+    /// Lit pendant qu'on enregistre une voix. Renvoie l'heure exacte du départ, pour caler la prise dessus.
+    func playAlong() -> CMTime? {
+        guard head.time < length - 0.05, let item = player.currentItem, item.status == .readyToPlay else { return nil }
+        let start = CMClockGetTime(CMClockGetHostTimeClock()) + CMTime(value: 3, timescale: 10)
+        player.automaticallyWaitsToMinimizeStalling = false
+        player.setRate(1, time: CMTime(seconds: head.time, preferredTimescale: 600), atHostTime: start)
+        return start
+    }
+    func resume() { if head.time < length - 0.05 { player.play() } }
     func pause() { if player.rate != 0 { player.pause() } }
     func seek(_ t: Double) {
         head.time = min(length, max(0, t))

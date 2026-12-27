@@ -8,6 +8,9 @@ struct RecordMenu: View {
     @ObservedObject var keys: Shortcuts
     let start: (CaptureMode) -> Void
 
+    private var take: VideoModel.Take? { videos.take }
+    private var onlySound: Bool { take != nil && take?.image == nil }
+
     private func option(_ name: String, _ on: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
             Text(name).font(.system(size: 13))
@@ -17,22 +20,29 @@ struct RecordMenu: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Enregistrer une vidéo").font(.system(size: 15, weight: .bold))
-            option("Son du Mac", $videos.options.system)
-            option("Micro", $videos.options.mic).help("macOS demande votre accord la première fois")
+            Text(onlySound ? "Enregistrer un son" : "Enregistrer une vidéo").font(.system(size: 15, weight: .bold))
+            if videos.record != nil {
+                HStack { Text("Sur").font(.system(size: 13)); Spacer(); TargetMenu(videos: videos).frame(maxWidth: 210) }
+                if onlySound { Text("Le montage défile pendant que vous parlez. Un casque évite que le micro l’entende.").font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true) }
+            }
+            if !onlySound {
+            // Une piste choisie pour un son décide déjà de l'enregistrer.
+            option("Son du Mac", take?.system != nil ? .constant(true) : $videos.options.system).disabled(take?.system != nil)
+            option("Micro", take?.mic != nil ? .constant(true) : $videos.options.mic).disabled(take?.mic != nil).help("macOS demande votre accord la première fois")
             option("Pointeur de la souris", $videos.options.pointer)
             if RecordOptions.canShowClicks { option("Montrer les clics", $videos.options.clicks).disabled(!videos.options.pointer) }
+            }
             option("Décompte de 3 secondes", $videos.options.countdown)
-            HStack {
+            if !onlySound { HStack {
                 Text("Images par seconde").font(.system(size: 13))
                 Spacer()
                 Picker("Images par seconde", selection: $videos.options.fps) { Text("30").tag(30); Text("60").tag(60) }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
+            } }
             Divider()
-            HStack(spacing: 8) {
+            if onlySound { Button { start(.interactive) } label: { Label("Enregistrer", systemImage: "mic") }.buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction) } else { HStack(spacing: 8) {
                 Button { start(.interactive) } label: { Label("Zone ou fenêtre", systemImage: "record.circle") }.buttonStyle(BoxButton(filled: true)).keyboardShortcut(.defaultAction)
                 Button { start(.fullScreen) } label: { Label("Écran", systemImage: "display") }.buttonStyle(BoxButton())
-            }
+            } }
             Text(keys.label(.record).map { "\($0) démarre et arrête, depuis n’importe quelle app." } ?? "Pour arrêter : « Terminer », ou l’icône dans la barre de menus.")
                 .font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true)
         }

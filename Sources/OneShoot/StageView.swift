@@ -24,7 +24,7 @@ final class StageView: NSView {
     private let videos: VideoModel, playback: Playback
     private let film = AVPlayerLayer()
     private let front = CALayer()
-    private enum Drag { case new(CGPoint), move(Note, CGPoint), pull(Note, Annotation.Handle) }
+    private enum Drag { case new(CGPoint), move(Note, CGPoint), pull(Note, Annotation.Handle), slide(Piece, CGRect, CGPoint), grow(Piece, CGRect, Grip) }
     private var drag: Drag?
     /// Élément en train d'être tracé.
     private var draft: Annotation?
@@ -68,11 +68,22 @@ final class StageView: NSView {
     }
     /// Fichier montré en ce moment, son temps, sa place à l'écran, et l'agrandissement.
     private var now: (media: Media, time: Double, box: CGRect, zoom: CGFloat)? {
-        guard let (i, t) = videos.state.locate(playback.head.time), let m = videos.record?.media(videos.state.clips[i].media) else { return nil }
+        guard playback.head.time < videos.state.filmLength + 0.001, let (i, t) = videos.state.locate(playback.head.time), let m = videos.record?.media(videos.state.clips[i].media) else { return nil }
         let box = Self.fit(CGSize(width: m.width, height: m.height), in: canvas)
         return (m, t, box, box.width / m.size.width)
     }
     private var visible: [Note] { now.map { n in videos.state.notes(of: n.media.id, at: n.time) } ?? [] }
+
+    /// Vidéos posées par-dessus en ce moment, et leur place à l'écran.
+    private var overlays: [(piece: Piece, frame: CGRect)] {
+        videos.state.overlays(at: playback.head.time).compactMap { p in videos.record?.media(p.media).map { (p, overlay(p, $0)) } }
+    }
+    private func overlay(_ p: Piece, _ m: Media) -> CGRect {
+        let c = canvas
+        return Self.fit(CGSize(width: m.width, height: m.height), in: CGRect(x: c.minX + p.box.minX * c.width, y: c.minY + p.box.minY * c.height, width: p.box.width * c.width, height: p.box.height * c.height))
+    }
+    private func box(_ r: CGRect) -> CGRect { let c = canvas; return CGRect(x: (r.minX - c.minX) / c.width, y: (r.minY - c.minY) / c.height, width: r.width / c.width, height: r.height / c.height) }
+    private static let corners = Grip.all.filter { $0.dx != 0 && $0.dy != 0 }
 
     func point(_ e: NSEvent) -> CGPoint? {
         let p = convert(e.locationInWindow, from: nil)
@@ -81,7 +92,21 @@ final class StageView: NSView {
 
     // MARK: Dessin
 
+    private func knob(_ p: CGPoint, _ ctx: CGContext) {
+        let r = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+        ctx.setFillColor(.white); ctx.fillEllipse(in: r)
+        ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(2); ctx.strokeEllipse(in: r)
+    }
+
     fileprivate func paint(_ ctx: CGContext) {
+        paintNotes(ctx)
+        guard let o = overlays.first(where: { videos.pick == .piece($0.piece.id) }) else { return }
+        // Pendant le geste, l'image n'est pas encore refaite à sa nouvelle place : on la montre.
+        if drag != nil { ctx.setFillColor(CGColor(gray: 0, alpha: 0.35)); ctx.fill(o.frame) }
+        ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(2); ctx.stroke(o.frame)
+        for g in Self.corners { knob(g.point(in: o.frame), ctx) }
+    }
+    private func paintNotes(_ ctx: CGContext) {
         guard let n = now else { return }
         ctx.saveGState()
         ctx.clip(to: n.box)
@@ -102,9 +127,7 @@ final class StageView: NSView {
         // Pendant qu'on le déplace, un floutage n'est pas encore refait à sa nouvelle place : on la montre.
         if p.hides, drag != nil { ctx.setFillColor(CGColor(gray: 0, alpha: 0.45)); ctx.fill(CGRect(origin: out(f.origin), size: CGSize(width: f.width * n.zoom, height: f.height * n.zoom))) }
         for (_, h) in p.annotation.videoHandles {
-            let r = CGRect(x: out(h).x - 5, y: out(h).y - 5, width: 10, height: 10)
-            ctx.setFillColor(.white); ctx.fillEllipse(in: r)
-            ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(2); ctx.strokeEllipse(in: r)
+            knob(out(h), ctx)
         }
     }
 
@@ -116,7 +139,18 @@ final class StageView: NSView {
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self) // termine aussi une saisie dans le panneau
         playback.pause()
-        guard let p = point(e), let n = now else { return }
+        let spot = convert(e.locationInWindow, from: nil)
+        if videos.tool == .select, let o = overlays.first(where: { videos.pick == .piece($0.piece.id) }),
+           let g = Self.corners.first(where: { let q = $0.point(in: o.frame); return hypot(q.x - spot.x, q.y - spot.y) <= 9 }) { drag = .grow(o.piece, o.frame, g); return }
+        /// Une vidéo posée par-dessus, si aucune annotation n'est devant elle.
+        func overlayHit() -> Bool {
+            guard videos.tool == .select, let o = overlays.last(where: { $0.frame.contains(spot) }) else { return false }
+            videos.pick = .piece(o.piece.id)
+            drag = .slide(o.piece, o.frame, spot)
+            refresh()
+            return true
+        }
+        guard let p = point(e), let n = now else { if !overlayHit() { videos.pick = nil; refresh() }; return }
         let near = 9 / n.zoom
         if videos.tool != .select {
             guard CGRect(origin: .zero, size: n.media.size).contains(p) else { return }
@@ -126,8 +160,9 @@ final class StageView: NSView {
         if let s = videos.pickedNote, visible.contains(where: { $0.id == s.id }),
            let h = s.annotation.videoHandles.first(where: { hypot($0.1.x - p.x, $0.1.y - p.y) <= near }) { drag = .pull(s, h.0); return }
         // Le dernier posé est au-dessus ; un floutage est toujours dessous.
-        let order = visible.filter { !$0.hides }.reversed() + visible.filter(\.hides).reversed()
-        if let hit = order.first(where: { $0.annotation.contains(p, tolerance: 6 / n.zoom) }) {
+        let touched = visible.reversed().filter { $0.annotation.contains(p, tolerance: 6 / n.zoom) }
+        if !touched.contains(where: { !$0.hides }), overlayHit() { return }
+        if let hit = touched.first(where: { !$0.hides }) ?? touched.first {
             videos.pick = .note(hit.id)
             drag = .move(hit, p)
         } else { videos.pick = nil }
@@ -135,12 +170,23 @@ final class StageView: NSView {
     }
 
     override func mouseDragged(with e: NSEvent) {
+        let spot = convert(e.locationInWindow, from: nil), c = canvas
+        switch drag {
+        case .slide(var o, let f, let from): // au moins un bout reste sur l'image, pour pouvoir la reprendre
+            let x = min(c.maxX - 24, max(c.minX - f.width + 24, f.minX + spot.x - from.x)), y = min(c.maxY - 24, max(c.minY - f.height + 24, f.minY + spot.y - from.y))
+            o.box = box(CGRect(origin: CGPoint(x: x, y: y), size: f.size)); videos.update(o); refresh(); return
+        case .grow(var o, let f, let g): // toujours aux bonnes proportions, le coin opposé ne bouge pas
+            let far = Grip(-g.dx, -g.dy).point(in: f), w = min(c.width * 2, max(40, max(CGFloat(g.dx) * (spot.x - far.x), CGFloat(g.dy) * (spot.y - far.y) * f.width / f.height))), h = w * f.height / f.width
+            o.box = box(CGRect(x: g.dx > 0 ? far.x : far.x - w, y: g.dy > 0 ? far.y : far.y - h, width: w, height: h)); videos.update(o); refresh(); return
+        default: break
+        }
         guard let p = point(e), let n = now, let drag else { return }
         let inside = CGPoint(x: min(n.media.size.width, max(0, p.x)), y: min(n.media.size.height, max(0, p.y)))
         switch drag {
         case .new(let a): draft = make(a, inside, e, n.media)
         case .move(var s, let from): s.annotation = s.annotation.moved(dx: p.x - from.x, dy: p.y - from.y); videos.update(s)
         case .pull(var s, let h): s.annotation = s.annotation.pulled(h, to: inside); videos.update(s)
+        case .slide, .grow: break
         }
         refresh()
     }

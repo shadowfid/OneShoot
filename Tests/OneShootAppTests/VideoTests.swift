@@ -366,6 +366,202 @@ struct VideoTests {
         p.stop()
     }
 
+    // MARK: Pistes
+
+    /// Prise faite sur des pistes : image bleue (ou aucune), son du Mac et micro. Un son commence une seconde après le début.
+    private func take(_ url: URL, image: Bool = false, sounds: [MovieWriter.Sound] = [.system, .mic], long: Double = 2) async throws {
+        let m = try MovieWriter(url: url, width: image ? 320 : 0, height: image ? 180 : 0, fps: 30, sounds: sounds)
+        if image { m.frame(still(320, 180, blue), at: at(50)) }
+        for t in stride(from: 50.0, to: 50 + long, by: 1024 / 48000) {
+            for s in sounds { m.sound(tone(at: t), s) }
+            if Int(t * 47) % 4 == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        }
+        #expect(abs(try await { try await m.finish(at: at(50 + long)) }() - long) < 0.05)
+    }
+    /// Plus fort son entre deux moments, tous sons du fichier confondus.
+    private func loud(_ w: [[Float]], _ a: Double, _ b: Double) -> Float {
+        w.map { l in l.enumerated().filter { Double($0.offset) >= a * Waves.rate && Double($0.offset) < b * Waves.rate }.map(\.element).max() ?? 0 }.max() ?? 0
+    }
+    private func heard(_ r: VideoRecord, _ v: VideoModel) async throws -> [[Float]] {
+        let url = v.store.root.appendingPathComponent("\(UUID().uuidString).mp4")
+        try await VideoExport.write(r, v.store, .light, to: url) { _ in }
+        return await Waves.read(url)
+    }
+
+    @Test func tracksChooseWhereARecordingGoes() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        #expect(v.take == nil)
+        v.open(id)
+        #expect(v.take == nil && v.target == nil) // rien de choisi : une nouvelle vidéo
+        let voice = v.addTrack(.mic), second = v.addTrack(.mic), mac = v.addTrack(.system), over = v.addTrack(.image)
+        #expect(v.state.tracks.map(\.name) == ["Voix", "Voix 2", "Son du Mac", "Vidéo 2"])
+        #expect(v.armed == [second, mac, over]) // un seul micro à la fois
+        v.arm(voice); v.arm(over)
+        #expect(v.take == .init(home: id, at: 0, image: nil, system: mac, mic: voice))
+        v.options.system = false; v.options.mic = false
+        #expect(v.options(for: v.take).system && v.options(for: v.take).mic && !v.options(for: nil).mic)
+        v.arm(VideoEdit.main)
+        #expect(v.take?.image == VideoEdit.main && v.take?.at == v.state.filmLength)
+        v.arm(over)
+        #expect(!v.armed.contains(VideoEdit.main) && v.target == "Vidéo 2, Son du Mac, Voix")
+        v.removeTrack(over)
+        #expect(!v.armed.contains(over))
+        v.open(nil)
+        #expect(v.take == nil)
+    }
+
+    @Test func aVoiceLandsAtThePlayhead() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.state.volume = 0; v.commit("Son")
+        let voice = v.addTrack(.mic)
+        var t = try #require(v.take)
+        t.at = 1
+        let o = v.options(for: t)
+        #expect(!o.system && o.mic)
+        try await take(v.store.folder(id).appendingPathComponent("prise-a.mov"), sounds: [.mic], long: 1.3)
+        await v.lay(t, file: "prise-a.mov", scale: nil, options: o, skip: 0.3)
+        let p = try #require(v.state.pieces.first)
+        #expect(p.track == voice && p.at == 1 && abs(p.start - 0.3) < 0.001 && abs(p.length - 1) < 0.06 && v.pick == .piece(p.id))
+        let w = try await heard(try #require(v.record), v)
+        #expect(loud(w, 0.1, 0.9) < 0.02 && loud(w, 1.15, 1.9) > 0.1 && loud(w, 2.15, 2.9) < 0.02)
+        // Piste éteinte : plus rien.
+        v.state.tracks[0].on = false; v.commit("Éteindre")
+        #expect(loud(try await { try await heard(v.record!, v) }(), 0, 3) < 0.02)
+        // Une nouvelle prise au même endroit remplace l'ancienne.
+        try await take(v.store.folder(id).appendingPathComponent("prise-b.mov"), sounds: [.mic], long: 1.3)
+        await v.lay(t, file: "prise-b.mov", scale: nil, options: o)
+        #expect(v.state.pieces.count == 1 && v.state.pieces[0].id != p.id && v.record?.media.count == 3)
+    }
+
+    @Test func aRecordingSplitsOntoItsTracks() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let over = v.addTrack(.image), voice = v.addTrack(.mic)
+        var t = try #require(v.take)
+        t.at = 2
+        v.options.system = true
+        let o = v.options(for: t)
+        try await take(v.store.folder(id).appendingPathComponent("prise-a.mov"), image: true)
+        await v.lay(t, file: "prise-a.mov", scale: 1, options: o)
+        let i = try #require(v.state.pieces(on: over).first), s = try #require(v.state.pieces(on: voice).first)
+        // Le micro va sur sa piste ; le son du Mac, sans piste choisie, reste avec l'image.
+        #expect(i.sounds == [0] && s.sounds == [1] && i.at == 2 && s.at == 2 && i.media == s.media)
+        #expect(abs(v.state.length - 4) < 0.1 && abs(v.state.filmLength - 3) < 0.1)
+        let r = try #require(v.record)
+        // En vignette, en bas à droite, sur la vidéo principale ; puis sur fond noir après sa fin.
+        let mid = CGPoint(x: i.box.midX + i.box.width / 4, y: i.box.midY + i.box.height / 4)
+        for (time, back) in [(1.0, green), (2.5, blue), (3.5, (0.0, 0.0, 0.0))] {
+            let f = try await image(r, v, time)
+            #expect(shows(pixel(f, 0.1, 0.9), back), "\(time) s")
+            if time > 2 { #expect(shows(pixel(f, mid.x, mid.y), blue), "\(time) s") }
+        }
+        v.state.pieces[0].box = CGRect(x: 0, y: 0, width: 1, height: 1); v.commit("Placer")
+        let whole = try await image(try #require(v.record), v, 3.5)
+        #expect(shows(pixel(whole, 0.1, 0.9), blue))
+        // Et l'export garde toute la durée.
+        let url = v.store.root.appendingPathComponent("a.mp4")
+        try await VideoExport.write(try #require(v.record), v.store, .full, to: url) { _ in }
+        let out = try await VideoBuilder.inspect(url, scale: 1)
+        #expect(abs(out.duration - 4) < 0.15)
+    }
+
+    @Test func recordingAfterTheFilmAddsAClip() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.arm(VideoEdit.main)
+        let t = try #require(v.take), o = v.options(for: t)
+        try await take(v.store.folder(id).appendingPathComponent("prise-a.mov"), image: true, sounds: o.mic ? [.system, .mic] : [.system])
+        await v.lay(t, file: "prise-a.mov", scale: 1, options: o)
+        #expect(v.state.clips.count == 2 && abs(v.state.filmLength - 5) < 0.1 && v.state.clips[1].sounds == [0] && v.state.pieces.isEmpty)
+    }
+
+    @Test func aBlurFollowsItsVideoOntoATrack() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        await v.bring(v.store.url(try #require(v.records.first).media[0], of: id))
+        let other = try #require(v.records.first { $0.id != id })
+        v.open(other.id)
+        var hide = VideoTool.blur.made(VideoTool.blur.sample, from: .zero, to: CGPoint(x: 640, y: 360), number: 1, in: CGSize(width: 640, height: 360))!
+        hide.blur = .solid; hide.color = .yellow
+        v.add(hide, at: 0)
+        let extra = v.addTrack(.mic)
+        v.state.pieces.append(Piece(track: extra, media: other.media[0].id, at: 0.5, start: 0, end: 1)); v.commit("Son")
+        v.open(id)
+        let onto = v.addTrack(.image, armed: false)
+        await v.append(try #require(v.records.first { $0.id == other.id }), onto: onto)
+        #expect(v.armed.isEmpty && v.state.clips.count == 1 && v.state.pieces(on: onto).count == 1 && v.state.tracks.count == 2 && v.state.pieces.count == 2)
+        let b = try #require(v.state.pieces(on: onto).first).box
+        // Même en lecture dans le studio, où les annotations de la vidéo principale sont dessinées à part.
+        let built = try await VideoBuilder.build(try #require(v.record), v.store) { _ in false }
+        let f = try await VideoBuilder.generator(built, largest: 2000).image(at: at(0.5)).image, y = pixel(f, b.midX, b.midY)
+        #expect(y[0] > 200 && y[1] > 150 && y[2] < 110, "\(y)")
+        // Un son du Mac se pose sur une piste.
+        try await take(v.store.root.appendingPathComponent("musique.mov"), sounds: [.system])
+        await v.append(file: v.store.root.appendingPathComponent("musique.mov"), onto: v.addTrack(.mic, named: "Musique"))
+        #expect(v.pickedPiece.flatMap { v.state.track($0.track) }?.name == "Musique" && v.armed.isEmpty)
+    }
+
+    @Test func aLostTakeComesBackSwitchedOff() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        try await take(v.store.folder(id).appendingPathComponent("prise-a.mov"))
+        let again = VideoModel(store: v.store, defaults: UserDefaults())
+        await again.recover(); await again.recover()
+        let e = try #require(again.records.first).edit
+        #expect(e.tracks.map(\.name) == ["Prise retrouvée"] && !e.tracks[0].on && e.pieces.count == 1 && abs(e.length - 3) < 0.1)
+    }
+
+    @Test func piecesMoveInTheTimelineAndOnTheImage() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let a = v.addTrack(.image, armed: false), b = v.addTrack(.image, armed: false), voice = v.addTrack(.mic)
+        v.state.pieces = [Piece(track: a, media: v.record!.media[0].id, at: 0, start: 0, end: 1, box: CGRect(x: 0.5, y: 0.5, width: 0.4, height: 0.4)),
+                          Piece(track: voice, media: v.record!.media[0].id, at: 0, start: 0, end: 1)]
+        v.commit("Préparer")
+        let p = Playback()
+        v.playback = p
+        p.show(try #require(v.record), v.store); await p.settled()
+        let t = TimelineStrip(v, p), w = hold(t, CGSize(width: 628, height: 300)), film = v.state.pieces[0], sound = v.state.pieces[1]
+        #expect(w.contentView != nil && p.player.currentItem != nil)
+        p.seek(2.7)
+        // Glisser d'une seconde et demie, et sur l'autre piste vidéo.
+        var f = t.pieceFrame(film)
+        let down = CGPoint(x: f.midX + 1.5 * t.pace, y: t.pieceFrame(film).midY + Lanes.video + Lanes.gap)
+        drag(t, CGPoint(x: f.midX, y: f.midY), down)
+        #expect(abs(v.state.pieces[0].at - 1.5) < 0.05 && v.state.pieces[0].track == b)
+        // Un son ne va pas sur une piste vidéo.
+        f = t.pieceFrame(sound)
+        drag(t, CGPoint(x: f.midX, y: f.midY), CGPoint(x: f.midX + 0.5 * t.pace, y: t.pieceFrame(film).midY))
+        #expect(v.state.pieces[1].track == voice && abs(v.state.pieces[1].at - 0.5) < 0.05)
+        f = t.pieceFrame(v.state.pieces[1])
+        drag(t, CGPoint(x: f.maxX - 2, y: f.midY), CGPoint(x: f.maxX - 2 - 0.4 * t.pace, y: f.midY))
+        #expect(abs(v.state.pieces[1].length - 0.6) < 0.05)
+        // Couper et supprimer le morceau choisi.
+        p.seek(0.8)
+        #expect(v.canSplit(at: p.head.time))
+        v.split(at: p.head.time)
+        #expect(v.state.pieces(on: voice).count == 2 && v.state.clips.count == 1)
+        key(t, 51)
+        #expect(v.state.pieces(on: voice).count == 1)
+        // Sur l'image : glisser, puis tirer un coin sans déformer.
+        p.seek(2)
+        let s = StageView(v, p), w2 = hold(s, CGSize(width: 672, height: 392))
+        #expect(w2.contentView != nil)
+        drag(s, CGPoint(x: 16 + 0.7 * 640, y: 16 + 0.7 * 360), CGPoint(x: 16 + 0.3 * 640, y: 16 + 0.3 * 360))
+        var box = v.state.pieces[0].box
+        #expect(abs(box.minX - 0.1) < 0.01 && abs(box.minY - 0.1) < 0.01 && abs(box.width - 0.4) < 0.01)
+        drag(s, CGPoint(x: 16 + 0.5 * 640, y: 16 + 0.5 * 360), CGPoint(x: 16 + 0.9 * 640, y: 16 + 0.5 * 360))
+        box = v.state.pieces[0].box
+        #expect(abs(box.width - 0.8) < 0.01 && abs(box.height - 0.8) < 0.01 && abs(box.minX - 0.1) < 0.01)
+        p.stop()
+    }
+
     @Test func screens() async throws {
         guard let paths = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").map(String.init), paths.count == 2 else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
@@ -406,7 +602,21 @@ struct VideoTests {
         put(.arrow, CGPoint(x: 520, y: 300), CGPoint(x: 380, y: 210), 0)
         put(.callout, CGPoint(x: 330, y: 260), CGPoint(x: 460, y: 120), 0, "Cliquez ici")
         try await shoot("studio", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
-        m.videos.pick = .clip(m.videos.state.clips[1].id)
+        let home = first.id
+        let over = m.videos.addTrack(.image, armed: false), voice = m.videos.addTrack(.mic)
+        try await take(m.videos.store.folder(home).appendingPathComponent("prise-a.mov"), image: true, long: 1.6)
+        await m.videos.lay(.init(home: home, at: 0, image: over, system: nil, mic: voice), file: "prise-a.mov", scale: 1, options: { var o = RecordOptions(); o.mic = true; return o }())
+        m.videos.pick = .piece(m.videos.state.pieces(on: over)[0].id)
+        try await shoot("studio-pistes", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        try await shoot("enregistrer-voix", RecordMenu(videos: m.videos, keys: m.shortcuts) { _ in }.background(Color.white), CGSize(width: 300, height: 400))
+        m.videos.options.widget = true
+        let panel = CapturePanel(defaults: d)
+        try await shoot("widget-voix", CapturePanelView(model: m, keys: m.shortcuts, holder: panel, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        m.videos.disarm()
+        try await shoot("widget-video", CapturePanelView(model: m, keys: m.shortcuts, holder: panel, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        m.videos.options.widget = false
+        try await shoot("widget-image", CapturePanelView(model: m, keys: m.shortcuts, holder: panel, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        m.videos.pick = .track(voice)
         try await shoot("studio-990", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.open(nil)
         m.tab = .library

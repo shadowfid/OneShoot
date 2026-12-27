@@ -11,8 +11,8 @@ enum VideoBuilder {
         let audio: AVAudioMix?
     }
     enum Failure: LocalizedError {
-        case missing
-        var errorDescription: String? { "Un fichier de cette vidéo est introuvable ou illisible." }
+        case missing, silent
+        var errorDescription: String? { self == .silent ? "Ce fichier n’a pas de son lisible." : "Un fichier de cette vidéo est introuvable ou illisible." }
     }
 
     /// Fiche d'un fichier vidéo, ou rien s'il n'a pas d'image.
@@ -26,41 +26,109 @@ enum VideoBuilder {
         return Media(file: url.lastPathComponent, duration: range.end.seconds, width: w, height: h, scale: scale ?? max(1, CGFloat(max(w, h)) / 1280))
     }
 
-    /// `longest` réduit l'image. `with` choisit les éléments dessinés ; un floutage l'est toujours.
+    /// Fiche d'un fichier de son.
+    static func inspectSound(_ url: URL) async throws -> Media {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw Failure.silent }
+        let range = try await track.load(.timeRange)
+        guard range.duration.seconds > 0 else { throw Failure.silent }
+        return Media(file: url.lastPathComponent, duration: range.end.seconds, width: 0, height: 0, scale: 1)
+    }
+
+    /// Sons d'une piste du montage : une piste d'Apple par son du fichier.
+    private final class Voice {
+        var tracks: [AVMutableCompositionTrack] = [], levels: [[(CMTime, Float)]] = []
+        func add(_ asset: AVAsset, _ range: CMTimeRange, at: CMTime, speed: Double, volume: Double, only: [Int]?, to out: AVMutableComposition) async throws {
+            for (k, t) in try await asset.loadTracks(withMediaType: .audio).enumerated() where only?.contains(k) ?? true {
+                while tracks.count <= k {
+                    guard let new = out.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return }
+                    tracks.append(new); levels.append([])
+                }
+                let heard = try await t.load(.timeRange).intersection(range)
+                guard heard.duration > .zero else { continue }
+                let shift = heard.start - range.start, place = at + (speed == 1 ? shift : CMTime(seconds: shift.seconds / speed, preferredTimescale: 48000))
+                try tracks[k].insertTimeRange(heard, of: t, at: place)
+                if speed != 1 { tracks[k].scaleTimeRange(CMTimeRange(start: place, duration: heard.duration), toDuration: CMTime(seconds: heard.duration.seconds / speed, preferredTimescale: 48000)) }
+                levels[k].append((place, Float(volume)))
+            }
+        }
+        var mix: [AVMutableAudioMixInputParameters] {
+            zip(tracks, levels).map { track, list in
+                let p = AVMutableAudioMixInputParameters(track: track)
+                p.audioTimePitchAlgorithm = .spectral // la voix garde sa hauteur quand la vitesse change
+                for (t, v) in list { p.setVolume(v, at: t) }
+                return p
+            }
+        }
+    }
+
+    /// `longest` réduit l'image. `with` choisit les éléments dessinés sur la vidéo principale ; un floutage l'est toujours, et tout ce qui est sur une vidéo ajoutée aussi.
     static func build(_ rec: VideoRecord, _ store: VideoStore, longest: CGFloat = .infinity, with shown: @Sendable (Note) -> Bool = { _ in true }) async throws -> Built {
         let out = AVMutableComposition()
         guard let film = out.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw Failure.missing }
-        var sounds: [AVMutableCompositionTrack] = [], levels: [[(CMTime, Float)]] = []
+        let voice = Voice()
+        var voices = [voice]
         var steps: [Step] = [], at = CMTime.zero, rate: Float = 30
         var assets: [UUID: AVURLAsset] = [:]
+        func open(_ id: UUID) throws -> (Media, AVURLAsset) {
+            guard let media = rec.media(id) else { throw Failure.missing }
+            let asset = assets[id] ?? AVURLAsset(url: store.url(media, of: rec.id), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            assets[id] = asset
+            return (media, asset)
+        }
         for clip in rec.edit.clips {
-            guard let media = rec.media(clip.media) else { throw Failure.missing }
-            let asset = assets[media.id] ?? AVURLAsset(url: store.url(media, of: rec.id), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-            assets[media.id] = asset
+            let (media, asset) = try open(clip.media)
             guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.missing }
             let (whole, turn, size, fps) = try await source.load(.timeRange, .preferredTransform, .naturalSize, .nominalFrameRate)
             rate = max(rate, min(60, fps.rounded()))
             let range = time(clip.start, clip.end).intersection(whole)
             guard range.duration > .zero else { continue }
             try film.insertTimeRange(range, of: source, at: at)
-            for (k, t) in try await asset.loadTracks(withMediaType: .audio).enumerated() {
-                if k == sounds.count, let new = out.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) { sounds.append(new); levels.append([]) }
-                guard k < sounds.count else { continue }
-                let heard = try await t.load(.timeRange).intersection(range)
-                if heard.duration > .zero { try sounds[k].insertTimeRange(heard, of: t, at: at + (heard.start - range.start)) }
-            }
+            try await voice.add(asset, range, at: at, speed: clip.speed, volume: clip.volume * rec.edit.volume, only: clip.sounds, to: out)
             var length = range.duration
             if clip.speed != 1 {
                 length = CMTime(seconds: range.duration.seconds / clip.speed, preferredTimescale: 600)
-                out.scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: length)
+                film.scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: length)
             }
-            for k in sounds.indices { levels[k].append((at, Float(clip.volume))) }
             let layers = rec.edit.notes.filter { $0.media == media.id && $0.end > clip.start && $0.start < clip.end && ($0.hides || shown($0)) }
                 .sorted { $0.hides && !$1.hides }.compactMap { Layer($0, media: media) }
-            steps.append(Step(timeRange: CMTimeRange(start: at, duration: length), track: film.trackID, from: range.start.seconds, speed: clip.speed, media: media, turn: turn, raw: size, layers: layers))
+            let shot = Shot(timeRange: CMTimeRange(start: at, duration: length), track: film.trackID, from: range.start.seconds, speed: clip.speed, media: media, turn: turn, raw: size, layers: layers)
+            steps.append(Step(timeRange: shot.timeRange, base: shot))
             at = at + length
         }
         guard !steps.isEmpty else { throw Failure.missing }
+        var overs: [Shot] = []
+        for track in rec.edit.tracks where track.on {
+            let own = Voice()
+            voices.append(own)
+            var images: AVMutableCompositionTrack?, free = CMTime.zero
+            for p in rec.edit.pieces(on: track.id) {
+                let (media, asset) = try open(p.media), whole = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+                let range = time(p.start, p.end).intersection(whole), place = max(free, CMTime(seconds: p.at, preferredTimescale: 600))
+                guard range.duration > .zero else { continue }
+                let length = p.speed == 1 ? range.duration : CMTime(seconds: range.duration.seconds / p.speed, preferredTimescale: 600)
+                try await own.add(asset, range, at: place, speed: p.speed, volume: p.volume * track.volume, only: p.sounds, to: out)
+                free = place + length
+                guard track.isVideo, let source = try await asset.loadTracks(withMediaType: .video).first else { continue }
+                if images == nil { images = out.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
+                guard let images else { throw Failure.missing }
+                let (seen, turn, size) = try await source.load(.timeRange, .preferredTransform, .naturalSize), shown = range.intersection(seen)
+                guard shown.duration > .zero else { continue }
+                let late = CMTime(seconds: (shown.start - range.start).seconds / p.speed, preferredTimescale: 600)
+                try images.insertTimeRange(shown, of: source, at: place + late)
+                let lasts = p.speed == 1 ? shown.duration : CMTime(seconds: shown.duration.seconds / p.speed, preferredTimescale: 600)
+                if p.speed != 1 { images.scaleTimeRange(CMTimeRange(start: place + late, duration: shown.duration), toDuration: lasts) }
+                let layers = rec.edit.notes.filter { $0.media == media.id && $0.end > p.start && $0.start < p.end }.sorted { $0.hides && !$1.hides }.compactMap { Layer($0, media: media) }
+                overs.append(Shot(timeRange: CMTimeRange(start: place + late, duration: lasts), track: images.trackID, from: shown.start.seconds, speed: p.speed, media: media, turn: turn, raw: size, layers: layers, box: p.box))
+            }
+        }
+        // Un morceau dépasse la fin de la vidéo principale : la suite est sur fond noir.
+        if rec.edit.length - at.seconds > 0.02 {
+            let end = max(out.duration, CMTime(seconds: rec.edit.length, preferredTimescale: 600))
+            film.insertEmptyTimeRange(CMTimeRange(start: at, end: end))
+            steps.append(Step(timeRange: CMTimeRange(start: at, end: end), base: nil))
+        }
+        steps = steps.map { s in Step(timeRange: s.timeRange, base: s.base, overs: overs.filter { $0.timeRange.intersection(s.timeRange).duration > .zero }) }
         let k = min(1, longest / CGFloat(max(rec.width, rec.height)))
         let video = AVMutableVideoComposition()
         video.customVideoCompositorClass = Compositor.self
@@ -71,13 +139,8 @@ enum VideoBuilder {
         video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         video.instructions = steps
         let mix = AVMutableAudioMix()
-        mix.inputParameters = zip(sounds, levels).map { track, list in
-            let p = AVMutableAudioMixInputParameters(track: track)
-            p.audioTimePitchAlgorithm = .spectral // la voix garde sa hauteur quand la vitesse change
-            for (t, v) in list { p.setVolume(v, at: t) }
-            return p
-        }
-        return Built(asset: out, video: video, audio: sounds.isEmpty ? nil : mix)
+        mix.inputParameters = voices.flatMap(\.mix)
+        return Built(asset: out, video: video, audio: mix.inputParameters.isEmpty ? nil : mix)
     }
 
     private static func time(_ a: Double, _ b: Double) -> CMTimeRange {
@@ -151,21 +214,14 @@ enum VideoBuilder {
         }
     }
 
-    /// Un passage du montage.
-    final class Step: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
-        let timeRange: CMTimeRange
-        let enablePostProcessing = false, containsTweening = true
-        let requiredSourceTrackIDs: [NSValue]?
-        let passthroughTrackID = kCMPersistentTrackID_Invalid
-        let track: CMPersistentTrackID, from: Double, speed: Double, media: Media, turn: CGAffineTransform, raw: CGSize, layers: [Layer]
+    /// Un morceau de fichier montré pendant un moment du montage.
+    struct Shot: @unchecked Sendable {
+        let timeRange: CMTimeRange, track: CMPersistentTrackID, from: Double, speed: Double, media: Media, turn: CGAffineTransform, raw: CGSize, layers: [Layer]
+        /// Place dans l'image, de 0 à 1, origine en haut à gauche.
+        var box = CGRect(x: 0, y: 0, width: 1, height: 1)
 
-        init(timeRange: CMTimeRange, track: CMPersistentTrackID, from: Double, speed: Double, media: Media, turn: CGAffineTransform, raw: CGSize, layers: [Layer]) {
-            self.timeRange = timeRange; self.track = track; self.from = from; self.speed = speed
-            self.media = media; self.turn = turn; self.raw = raw; self.layers = layers
-            requiredSourceTrackIDs = [NSNumber(value: track)]
-        }
-
-        func image(_ source: CIImage, at t: CMTime, in size: CGSize) -> CIImage {
+        /// Image droite, à la taille du fichier, avec ses floutages.
+        func upright(_ source: CIImage, now: Double) -> CIImage {
             var i = source
             if !turn.isIdentity { // les vidéos de téléphone sont couchées
                 func flip(_ h: CGFloat) -> CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h) }
@@ -174,13 +230,50 @@ enum VideoBuilder {
             let e = i.extent
             i = i.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .transformed(by: CGAffineTransform(scaleX: CGFloat(media.width) / e.width, y: CGFloat(media.height) / e.height))
-            let now = from + (t - timeRange.start).seconds * speed
-            for l in layers where l.note.shows(at: now) { i = l.placed(on: i, scale: media.scale) }
-            let k = min(size.width / CGFloat(media.width), size.height / CGFloat(media.height)), all = CGRect(origin: .zero, size: size)
-            return i.cropped(to: CGRect(x: 0, y: 0, width: media.width, height: media.height))
-                .transformed(by: CGAffineTransform(scaleX: k, y: k), highQualityDownsample: true)
-                .transformed(by: CGAffineTransform(translationX: ((size.width - CGFloat(media.width) * k) / 2).rounded(), y: ((size.height - CGFloat(media.height) * k) / 2).rounded()))
-                .composited(over: CIImage(color: .black).cropped(to: all)).cropped(to: all)
+            for l in layers where l.note.hides && l.note.shows(at: now) { i = l.placed(on: i, scale: media.scale) }
+            return i.cropped(to: all)
+        }
+        private var all: CGRect { CGRect(x: 0, y: 0, width: media.width, height: media.height) }
+        func moment(_ t: CMTime) -> Double { from + (t - timeRange.start).seconds * speed }
+        /// Annotations de ce moment, sans l'image.
+        func marks(now: Double) -> CIImage? {
+            layers.filter { !$0.note.hides && $0.note.shows(at: now) }.reduce(nil as CIImage?) { b, l in l.placed(on: b ?? CIImage(color: .clear).cropped(to: all), scale: media.scale) }?.cropped(to: all)
+        }
+        /// Met une image du fichier à sa place dans le montage.
+        func fitted(_ i: CIImage, in size: CGSize) -> CIImage {
+            let r = CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
+            let k = min(r.width / CGFloat(media.width), r.height / CGFloat(media.height))
+            return i.transformed(by: CGAffineTransform(scaleX: k, y: k), highQualityDownsample: true)
+                .transformed(by: CGAffineTransform(translationX: (r.midX - CGFloat(media.width) * k / 2).rounded(), y: (r.midY - CGFloat(media.height) * k / 2).rounded()))
+        }
+    }
+
+    /// Un passage du montage : la vidéo principale, les vidéos posées dessus, puis les annotations.
+    final class Step: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
+        let timeRange: CMTimeRange
+        let enablePostProcessing = false, containsTweening = true
+        let requiredSourceTrackIDs: [NSValue]?
+        let passthroughTrackID = kCMPersistentTrackID_Invalid
+        /// Absente après la fin de la vidéo principale.
+        let base: Shot?, overs: [Shot]
+
+        init(timeRange: CMTimeRange, base: Shot?, overs: [Shot] = []) {
+            self.timeRange = timeRange; self.base = base; self.overs = overs
+            requiredSourceTrackIDs = Set((base.map { [$0.track] } ?? []) + overs.map(\.track)).sorted().map { NSNumber(value: $0) }
+        }
+
+        func image(at t: CMTime, in size: CGSize, _ frame: (CMPersistentTrackID) -> CIImage?) -> CIImage {
+            let all = CGRect(origin: .zero, size: size)
+            var i = CIImage(color: .black).cropped(to: all)
+            if let base, let f = frame(base.track) { i = base.fitted(base.upright(f, now: base.moment(t)), in: size).composited(over: i) }
+            for o in overs where o.timeRange.containsTime(t) {
+                guard let f = frame(o.track) else { continue }
+                let now = o.moment(t)
+                i = o.fitted(o.upright(f, now: now), in: size).composited(over: i)
+                if let m = o.marks(now: now) { i = o.fitted(m, in: size).composited(over: i) }
+            }
+            if let base, let m = base.marks(now: base.moment(t)) { i = base.fitted(m, in: size).composited(over: i) }
+            return i.cropped(to: all)
         }
     }
 
@@ -195,8 +288,7 @@ enum VideoBuilder {
             autoreleasepool {
                 guard let step = r.videoCompositionInstruction as? Step, let out = r.renderContext.newPixelBuffer() else { r.finish(with: Failure.missing); return }
                 let size = r.renderContext.size
-                let base = r.sourceFrame(byTrackID: step.track).map { CIImage(cvPixelBuffer: $0, options: [.colorSpace: Self.space]) }
-                let image = base.map { step.image($0, at: r.compositionTime, in: size) } ?? CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size))
+                let image = step.image(at: r.compositionTime, in: size) { id in r.sourceFrame(byTrackID: id).map { CIImage(cvPixelBuffer: $0, options: [.colorSpace: Self.space]) } }
                 Self.context.render(image, to: out, bounds: CGRect(origin: .zero, size: size), colorSpace: Self.space)
                 r.finish(withComposedVideoFrame: out)
             }

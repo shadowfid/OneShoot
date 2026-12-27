@@ -8,8 +8,10 @@ struct StudioView: View {
     @StateObject private var playback = Playback()
     @ViewState private var zoom = 1.0
 
-    var body: some View {
-        VStack(spacing: 0) {
+    var body: some View { GeometryReader { room in content(room.size.height) } }
+    private func content(_ height: CGFloat) -> some View {
+        let rows = Lanes(videos.state).height + 2
+        return VStack(spacing: 0) {
             top
             Divider()
             HStack(spacing: 0) {
@@ -24,9 +26,18 @@ struct StudioView: View {
             Divider()
             Transport(videos: videos, playback: playback, head: playback.head, record: record, zoom: $zoom)
             Divider()
-            TimelineBox(videos: videos, playback: playback, head: playback.head, zoom: zoom).frame(height: 158)
+            ScrollView(.vertical) {
+                HStack(alignment: .top, spacing: 0) {
+                    TrackNames(videos: videos)
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                    TimelineBox(videos: videos, playback: playback, head: playback.head, zoom: zoom)
+                }
+                .frame(height: max(rows, 150))
+            }
+            .background(Theme.canvas)
+            .frame(height: max(150, min(rows, height * 0.45, height - 395))) // l'image et les outils gardent leur place
         }
-        .onAppear { playback.show(record, videos.store) }
+        .onAppear { videos.playback = playback; playback.show(record, videos.store) }
         .onChange(of: record) { _, r in playback.show(r, videos.store) }
         .onDisappear { videos.commit("Modifier"); playback.stop() }
     }
@@ -76,15 +87,10 @@ private struct Transport: View {
                 .buttonStyle(BoxButton(filled: true)).help(head.playing ? "Pause (Espace)" : "Lire (Espace)").accessibilityLabel(head.playing ? "Pause" : "Lire")
             Text("\(clock(head.time, tenths: true)) / \(clock(videos.state.length, tenths: true))").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(minWidth: 112, alignment: .leading)
             Button { playback.pause(); videos.split(at: head.time) } label: { Label("Couper ici", systemImage: "scissors") }
-                .buttonStyle(BoxButton()).disabled(!videos.state.canSplit(at: head.time)).help("Coupe le passage en deux, sous la tête de lecture")
+                .buttonStyle(BoxButton()).disabled(!videos.canSplit(at: head.time)).help("Coupe en deux ce qui est choisi, sous la tête de lecture")
             Button { videos.removePicked() } label: { Label("Supprimer", systemImage: "trash") }
-                .buttonStyle(BoxButton()).disabled(videos.pick == nil || videos.pickedClip != nil && videos.state.clips.count == 1).help("Ce qui est choisi dans la frise ou sur l’image (⌫)")
-            Menu {
-                ForEach(videos.records.filter { $0.id != record.id }) { r in Button("\(r.title)  (\(clock(r.edit.length)))") { Task { await videos.append(r) } } }
-                if videos.records.count > 1 { Divider() }
-                Button("Un fichier du Mac…") { if let u = videos.chooseFile() { Task { await videos.append(file: u) } } }
-            } label: { Label("Ajouter une vidéo", systemImage: "plus.rectangle.on.rectangle") }
-                .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help("À la suite de celle-ci")
+                .buttonStyle(BoxButton()).disabled(!videos.canRemovePicked).help("Ce qui est choisi dans la frise ou sur l’image (⌫)")
+            AddMenu(videos: videos, record: record)
             if videos.importing { ProgressView().controlSize(.small) }
             Spacer(minLength: 0)
             Image(systemName: "minus.magnifyingglass").foregroundStyle(Theme.slate)
@@ -107,7 +113,7 @@ private struct Inspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else { tips }
+                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if case .track(let id) = videos.pick { track(id) } else { tips }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -120,7 +126,7 @@ private struct Inspector: View {
     @ViewBuilder private var tips: some View {
         title("Montage")
         ForEach(["Couper : placez le trait rouge, puis « Couper ici ».", "Raccourcir : tirez le bord d’un passage dans la frise.", "Changer l’ordre : glissez un passage.",
-                 "Annoter : choisissez un outil à gauche, puis dessinez sur l’image.", "Vos vidéos d’origine ne changent jamais."], id: \.self) {
+                 "Annoter : choisissez un outil à gauche, puis dessinez sur l’image.", "Ajouter une voix ou une musique : « Ajouter », puis une nouvelle piste.", "Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer ».", "Vos fichiers d’origine ne changent jamais."], id: \.self) {
             Text($0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -139,6 +145,57 @@ private struct Inspector: View {
             label("Son : \(Int((c.volume * 100).rounded())) %")
             Slider(value: Binding(get: { c.volume }, set: { var n = c; n.volume = $0; videos.update(n) }), in: 0...1) { if !$0 { videos.commit("Changer le son") } }.accessibilityLabel("Volume du passage")
             Button(c.volume == 0 ? "Remettre le son" : "Couper le son") { var n = c; n.volume = c.volume == 0 ? 1 : 0; videos.update(n); videos.commit("Changer le son") }.buttonStyle(BoxButton())
+            if c.volume > 0, !(playback.waves[c.media] ?? []).isEmpty { Button("Détacher le son") { videos.detachSound(c.id) }.buttonStyle(BoxButton()).help("Le met sur une piste à lui, pour le couper ou le déplacer à part") }
+        }
+    }
+
+    private func volume(_ v: Double, _ set: @escaping (Double) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("Son : \(Int((v * 100).rounded())) %")
+            Slider(value: Binding(get: { v }, set: set), in: 0...1) { if !$0 { videos.commit("Changer le son") } }.accessibilityLabel("Volume")
+        }
+    }
+
+    @ViewBuilder private func piece(_ p: Piece) -> some View {
+        let t = videos.state.track(p.track), m = record.media(p.media)
+        title(t?.isVideo == true ? "Vidéo par-dessus" : "Son")
+        label("Durée : \(clock(p.length, tenths: true)), sur « \(t?.name ?? "") »")
+        if t?.isVideo == true, let m {
+            let whole = CGRect(x: 0, y: 0, width: 1, height: 1), size = CGSize(width: m.width, height: m.height), all = CGSize(width: record.width, height: record.height)
+            VStack(alignment: .leading, spacing: 6) {
+                label("Place sur l’image")
+                HStack(spacing: 6) {
+                    ForEach([(Corner.topLeft, "arrow.up.left", "En haut à gauche"), (.topRight, "arrow.up.right", "En haut à droite"), (.bottomLeft, "arrow.down.left", "En bas à gauche"), (.bottomRight, "arrow.down.right", "En bas à droite")], id: \.2) { c, symbol, name in
+                        Button { place(p, c.box(for: size, in: all)) } label: { Image(systemName: symbol).frame(width: 14) }.buttonStyle(BoxButton()).help(name).accessibilityLabel(name)
+                    }
+                }
+                Button("Toute l’image") { place(p, whole) }.buttonStyle(BoxButton())
+                label("Ou glissez-la sur l’image, et tirez un coin.")
+            }
+        }
+        volume(p.volume) { var q = p; q.volume = $0; videos.update(q) }
+    }
+    private func place(_ p: Piece, _ box: CGRect) { var q = p; q.box = box; videos.update(q); videos.commit("Placer la vidéo") }
+
+    @ViewBuilder private func track(_ id: UUID) -> some View {
+        if let t = videos.state.track(id) {
+            title(t.name)
+            if !t.isVideo {
+                VStack(alignment: .leading, spacing: 6) {
+                    label("Enregistrer dessus")
+                    Picker("Enregistrer dessus", selection: Binding(get: { t.source }, set: { var n = t; n.source = $0; let on = videos.armed.contains(id); if on { videos.arm(id) }; videos.update(n); if on { videos.arm(id) }; videos.commit("Changer la source") })) {
+                        Text("Micro").tag(Track.Source.mic); Text("Son du Mac").tag(Track.Source.system)
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                }
+            }
+            volume(t.volume) { var n = t; n.volume = $0; videos.update(n) }
+            Button(videos.armed.contains(id) ? "Ne plus enregistrer ici" : "Enregistrer sur cette piste") { videos.arm(id) }.buttonStyle(BoxButton())
+            label("L’enregistrement commence à la tête de lecture et remplace ce qui se trouve dessous.").fixedSize(horizontal: false, vertical: true)
+            Button("Supprimer la piste") { videos.removeTrack(id) }.buttonStyle(BoxButton())
+        } else {
+            title("Son de la vidéo")
+            volume(videos.state.volume) { videos.state.volume = $0 }
         }
     }
 
@@ -195,7 +252,7 @@ private struct Inspector: View {
     }
     /// Sans effet si la tête de lecture est sur un autre fichier.
     private func set(_ n: Note, _ change: (inout Note, Double) -> Void) {
-        guard let (i, t) = videos.state.locate(playback.head.time), videos.state.clips[i].media == n.media else { return }
+        guard playback.head.time < videos.state.filmLength + 0.001, let (i, t) = videos.state.locate(playback.head.time), videos.state.clips[i].media == n.media else { return }
         var m = n
         change(&m, t)
         videos.update(m)

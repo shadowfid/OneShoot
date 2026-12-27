@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var recorder: Recorder?
     /// Vidéo en cours d'écriture, et ses fenêtres.
     private var film: (id: UUID, file: String, date: Date)?
+    /// Pistes du montage où ira ce qu'on enregistre ; aucune pour une nouvelle vidéo.
+    private var take: (at: VideoModel.Take, options: RecordOptions, skip: Double)?
     private var filmPanels: [NSPanel] = []
     private var filmClock: Timer?
     private var stopping: Task<Void, Never>?
@@ -98,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.toggle(model: model, under: w.convertToScreen(b.convert(b.bounds, to: nil)), on: screen, actions: panelActions)
     }
     private var panelActions: CapturePanelView.Actions {
-        .init(capture: { [weak self] in self?.capture($0.mode, fromWindow: true, with: $0) }, open: { [weak self] in self?.showWindow() }, quit: { NSApp.terminate(nil) }, record: { [weak self] in self?.film(.interactive, fromWindow: true) })
+        .init(capture: { [weak self] in self?.capture($0.mode, fromWindow: true, with: $0) }, open: { [weak self] in self?.showWindow() }, quit: { NSApp.terminate(nil) }, record: { [weak self] in self?.film($0, fromWindow: true) })
     }
 
     /// Bouton « Widget » de la fenêtre, et menus.
@@ -258,13 +260,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         vignette.close()
         panel.suspend()
         model.endTextEditing()
-        let previous = NSWorkspace.shared.frontmostApplication, shown = model.includeSelf, options = model.videos.options
+        let previous = NSWorkspace.shared.frontmostApplication, shown = model.includeSelf, take = model.videos.take, options = model.videos.options(for: take)
+        let onlySound = take != nil && take?.image == nil
         let mine = previous?.processIdentifier == getpid()
         Task {
             defer { capturing = false; panel.resume() }
             do {
-                try ScreenCapture.ensureAllowed()
+                if !onlySound || options.system { try ScreenCapture.ensureAllowed() }
                 if options.mic { try await Recorder.allowMicrophone() }
+                if onlySound, let screen = window.screen ?? NSScreen.main {
+                    // Une voix sur le montage : OneShoot reste là, la vidéo défile pendant qu'on parle.
+                    model.videos.playback?.pause()
+                    if options.countdown { guard await Countdown().run(seconds: 3, around: nil, on: screen) else { return } }
+                    try await startFilming(nil, options, shown: shown, on: screen, take: take)
+                    return
+                }
                 if shown, fromWindow { try await Task.sleep(for: .milliseconds(300)) }
                 let shots = try await ScreenCapture.grabScreens(includingSelf: shown)
                 var choice: Selection?
@@ -285,7 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         return
                     }
                 }
-                try await startFilming(choice, options, shown: shown)
+                try await startFilming(choice, options, shown: shown, on: choice.shot.screen, take: take)
             } catch CaptureError.notAllowed {
                 showWindow()
                 model.needsPermission = true
@@ -299,18 +309,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func startFilming(_ choice: Selection, _ options: RecordOptions, shown: Bool) async throws {
+    private func startFilming(_ choice: Selection?, _ options: RecordOptions, shown: Bool, on screen: NSScreen, take: VideoModel.Take?) async throws {
         // La barre est affichée avant le départ : le filtre de l'enregistrement peut ainsi l'exclure.
-        let area = choice.shot.screen.visibleFrame, size = RecordBar.size
-        let place = choice.area.map { Countdown.place(beside: $0, in: area, size: size) } ?? CGPoint(x: area.midX - size.width / 2, y: area.maxY - size.height - 12)
+        let area = screen.visibleFrame, size = RecordBar.size
+        let place = choice?.area.map { Countdown.place(beside: $0, in: area, size: size) } ?? CGPoint(x: area.midX - size.width / 2, y: area.maxY - size.height - 12)
         let bar = Countdown.panel(CGRect(origin: place, size: size))
-        let view = RecordBar(pause: { [weak self] in self?.recorder?.togglePause(); self?.tick() }, stop: { [weak self] in Task { await self?.stopFilming() } })
+        let view = RecordBar(pause: { [weak self] in
+            guard let self, let r = self.recorder else { return }
+            r.togglePause()
+            if self.take != nil, choice == nil { if r.paused { self.model.videos.playback?.pause() } else { self.model.videos.playback?.resume() } }
+            self.tick()
+        }, stop: { [weak self] in Task { await self?.stopFilming() } })
         bar.contentView = view
         filmPanels = [bar]
-        if case .region(_, _) = choice, let r = choice.area { filmPanels.insert(Countdown.outline(r), at: 0) } // une fenêtre peut bouger, pas un cadre
+        if case .region(_, _)? = choice, let r = choice?.area { filmPanels.insert(Countdown.outline(r), at: 0) } // une fenêtre peut bouger, pas un cadre
         filmPanels.forEach { $0.orderFrontRegardless() }
         try await Task.sleep(for: .milliseconds(150))
-        let id = UUID(), file = "\(UUID().uuidString).mov"
+        let id = take?.home ?? UUID(), file = "\(take == nil ? "" : VideoStore.take)\(UUID().uuidString).mov"
+        self.take = take.map { ($0, options, 0) }
         do {
             let url = try model.videos.store.prepare(id, file: file)
             film = (id, file, Date())
@@ -320,10 +336,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } catch {
             closeFilmPanels()
             film = nil
-            try? FileManager.default.removeItem(at: model.videos.store.folder(id)) // vide : rien n'a été filmé
+            self.take = nil
+            // Vide : rien n'a été filmé. Pour une prise, le dossier est celui du montage : seul son fichier part.
+            let folder = model.videos.store.folder(id)
+            try? FileManager.default.removeItem(at: take == nil ? folder : folder.appendingPathComponent(file))
             throw error
         }
         model.videos.recording = true
+        if choice == nil, let r = recorder, let began = await r.began(), let start = model.videos.playback?.playAlong() { self.take?.skip = start.seconds - began.seconds }
         statusItem.button?.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "Terminer la vidéo")
         statusItem.button?.toolTip = "Clic : terminer la vidéo"
         filmClock = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
@@ -339,14 +359,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let stopping { await stopping.value; return }
         guard let r = recorder, let f = film else { return }
         let work = Task {
-            recorder = nil; film = nil
+            let onto = take
+            recorder = nil; film = nil; take = nil
+            if onto != nil { model.videos.playback?.pause() }
             filmClock?.invalidate(); filmClock = nil
             closeFilmPanels()
             statusItem.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShoot")
             statusItem.button?.toolTip = "Clic : panneau de capture. Clic droit : menu."
             do {
                 _ = try await r.finish()
-                await model.videos.add(f.id, file: f.file, scale: r.size.scale, date: f.date)
+                if let onto {
+                    await model.videos.lay(onto.at, file: f.file, scale: r.size.scale, options: onto.options, skip: onto.skip)
+                } else { await model.videos.add(f.id, file: f.file, scale: r.size.scale, date: f.date) }
                 model.tab = .videos
                 if model.videos.records.contains(where: { $0.id == f.id }) { model.videos.open(f.id) }
                 if let problem { model.error = "L’enregistrement s’est arrêté. Ce qui était filmé est gardé. \(problem.localizedDescription)" }

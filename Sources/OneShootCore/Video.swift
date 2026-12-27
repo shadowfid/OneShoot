@@ -6,11 +6,12 @@ public struct Media: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var file: String
     public var duration: Double
-    /// Taille droite, en pixels.
+    /// Taille droite, en pixels ; nulle pour un fichier qui n'a que du son.
     public var width: Int, height: Int
     /// Pixels par point.
     public var scale: CGFloat
     public var size: CGSize { CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale) }
+    public var hasImage: Bool { width > 0 && height > 0 }
 
     public init(id: UUID = UUID(), file: String, duration: Double, width: Int, height: Int, scale: CGFloat) {
         self.id = id; self.file = file; self.duration = duration; self.width = width; self.height = height; self.scale = scale
@@ -23,8 +24,10 @@ public struct Clip: Codable, Identifiable, Equatable, Sendable {
     public var media: UUID
     public var start: Double, end: Double
     public var speed = 1.0, volume = 1.0
-    public init(media: UUID, start: Double, end: Double, speed: Double = 1, volume: Double = 1) {
-        self.media = media; self.start = start; self.end = end; self.speed = speed; self.volume = volume
+    /// Sons du fichier à entendre ; tous si rien n'est précisé.
+    public var sounds: [Int]?
+    public init(media: UUID, start: Double, end: Double, speed: Double = 1, volume: Double = 1, sounds: [Int]? = nil) {
+        self.media = media; self.start = start; self.end = end; self.speed = speed; self.volume = volume; self.sounds = sounds
     }
     /// Durée une fois monté.
     public var length: Double { max(0, end - start) / speed }
@@ -52,12 +55,30 @@ public struct Note: Codable, Identifiable, Equatable, Sendable {
 public struct VideoEdit: Codable, Equatable, Sendable {
     public var clips: [Clip] = []
     public var notes: [Note] = []
+    /// Pistes ajoutées, de celle du dessous à celle du dessus, et ce qui est posé dessus.
+    public var tracks: [Track] = []
+    public var pieces: [Piece] = []
+    /// Volume de la piste de son de la vidéo principale.
+    public var volume = 1.0
     /// Plus petit passage qu'on puisse garder.
     public static let least = 0.2
 
     public init(clips: [Clip] = [], notes: [Note] = []) { self.clips = clips; self.notes = notes }
 
-    public var length: Double { clips.reduce(0) { $0 + $1.length } }
+    /// Les montages d'avant les pistes se relisent tels quels.
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        clips = try c.decode([Clip].self, forKey: .clips)
+        notes = try c.decodeIfPresent([Note].self, forKey: .notes) ?? []
+        tracks = try c.decodeIfPresent([Track].self, forKey: .tracks) ?? []
+        pieces = try c.decodeIfPresent([Piece].self, forKey: .pieces) ?? []
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
+    }
+
+    /// Durée de la vidéo principale.
+    public var filmLength: Double { clips.reduce(0) { $0 + $1.length } }
+    /// Durée totale : un morceau peut dépasser la vidéo principale, sur fond noir.
+    public var length: Double { max(filmLength, pieces.filter { p in track(p.track)?.on == true }.map(\.until).max() ?? 0) }
     /// Moment du montage où commence un passage.
     public func offset(_ i: Int) -> Double { clips.prefix(i).reduce(0) { $0 + $1.length } }
 
@@ -72,7 +93,7 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     }
 
     public func canSplit(at t: Double) -> Bool {
-        guard t > 0, t < length, let (i, s) = locate(t) else { return false }
+        guard t > 0, t < filmLength, let (i, s) = locate(t) else { return false }
         return s - clips[i].start >= Self.least && clips[i].end - s >= Self.least
     }
     /// Coupe en deux le passage sous la tête de lecture.
@@ -162,6 +183,14 @@ public struct VideoStore: Sendable {
         }.sorted { $0.createdAt > $1.createdAt }
     }
     private func folders() -> [URL] { (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])) ?? [] }
+
+    /// Prises faites sur une piste et jamais posées dans le montage, pour la même raison.
+    public func strays(_ r: VideoRecord) -> [String] {
+        let known = Set(r.media.map(\.file))
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder(r.id).path)) ?? []).filter { $0.hasPrefix(Self.take) && !known.contains($0) }.sorted()
+    }
+    /// Début du nom d'une prise.
+    public static let take = "prise-"
 
     /// Enregistrements restés sans fiche : l'app ou le Mac s'est arrêté pendant qu'on filmait.
     public func orphans() -> [(id: UUID, file: String, date: Date)] {

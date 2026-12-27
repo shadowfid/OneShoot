@@ -7,6 +7,9 @@ import ScreenCaptureKit
 struct RecordOptions: Codable, Equatable {
     var system = true, mic = false, pointer = true, clicks = true, countdown = true
     var fps = 30
+    /// Le widget montre les réglages de la vidéo, et filme l'écran entier. Facultatifs : absents des anciens réglages.
+    var widget: Bool?, whole: Bool?
+    var mode: CaptureMode { whole == true ? .fullScreen : .interactive }
     /// macOS sait montrer les clics depuis la version 15.
     static var canShowClicks: Bool { if #available(macOS 15, *) { true } else { false } }
 
@@ -63,7 +66,7 @@ private final class Tap: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureAu
 /// Filme une zone, une fenêtre ou un écran, avec le son.
 @MainActor
 final class Recorder {
-    private let tap: Tap, stream: SCStream, mic: AVCaptureSession?
+    private let tap: Tap, stream: SCStream?, mic: AVCaptureSession?
     private var awake: NSObjectProtocol?
     let size: (width: Int, height: Int, scale: CGFloat)
     private(set) var paused = false
@@ -76,14 +79,33 @@ final class Recorder {
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw RecordError.microphone }
     }
 
-    init(_ choice: Selection, options: RecordOptions, includingSelf: Bool, to url: URL, ended: @escaping @MainActor (Error?) -> Void) async throws {
-        let source = try await ScreenCapture.film(choice, includingSelf: includingSelf)
-        size = recordingSize(source.size, scale: source.scale)
-        guard source.size.width >= 40, source.size.height >= 40 else { throw RecordError.tooSmall }
-        let config = SCStreamConfiguration()
-        if let r = source.rect { config.sourceRect = r }
-        config.width = size.width; config.height = size.height
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(options.fps))
+    /// Heure du Mac au premier son ou à la première image.
+    func began() async -> CMTime? {
+        for _ in 0..<200 {
+            let t = await withCheckedContinuation { c in tap.queue.async { c.resume(returning: self.tap.writer.begun) } }
+            if let t { return t }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return nil
+    }
+
+    /// `choice` vide : du son seulement.
+    init(_ choice: Selection?, options: RecordOptions, includingSelf: Bool, to url: URL, ended: @escaping @MainActor (Error?) -> Void) async throws {
+        let config = SCStreamConfiguration(), filter: SCContentFilter?
+        if let choice {
+            let source = try await ScreenCapture.film(choice, includingSelf: includingSelf)
+            size = recordingSize(source.size, scale: source.scale)
+            guard source.size.width >= 40, source.size.height >= 40 else { throw RecordError.tooSmall }
+            filter = source.filter
+            if let r = source.rect { config.sourceRect = r }
+            config.width = size.width; config.height = size.height
+            config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(options.fps))
+        } else {
+            size = (0, 0, 1)
+            filter = options.system ? try await ScreenCapture.soundOnly() : nil // le micro seul n'a pas besoin de l'écran
+            config.width = 16; config.height = 16
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        }
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.colorSpaceName = CGColorSpace.itur_709
         config.queueDepth = 8
@@ -98,13 +120,14 @@ final class Recorder {
         }
         let writer = try MovieWriter(url: url, width: size.width, height: size.height, fps: options.fps, sounds: (options.system ? [.system] : []) + (options.mic ? [.mic] : []))
         tap = Tap(writer) { e in Task { @MainActor in ended(e) } }
-        stream = SCStream(filter: source.filter, configuration: config, delegate: tap)
-        try stream.addStreamOutput(tap, type: .screen, sampleHandlerQueue: tap.queue)
-        if options.system { try stream.addStreamOutput(tap, type: .audio, sampleHandlerQueue: tap.queue) }
+        let tap = tap
+        stream = filter.map { SCStream(filter: $0, configuration: config, delegate: tap) }
+        if choice != nil { try stream?.addStreamOutput(tap, type: .screen, sampleHandlerQueue: tap.queue) }
+        if options.system { try stream?.addStreamOutput(tap, type: .audio, sampleHandlerQueue: tap.queue) }
         mic = options.mic ? try Self.microphone(tap) : nil
         if let mic { await Task.detached { mic.startRunning() }.value }
         tap.micClock = mic?.synchronizationClock
-        do { try await stream.startCapture() } catch { mic?.stopRunning(); throw error }
+        do { try await stream?.startCapture() } catch { mic?.stopRunning(); throw error }
         since = Date()
         awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Enregistrement de l’écran")
     }
@@ -131,7 +154,7 @@ final class Recorder {
     func finish() async throws -> Double {
         let t = CMClockGetTime(CMClockGetHostTimeClock())
         before = elapsed; since = nil
-        try? await stream.stopCapture() // déjà arrêté si la fenêtre s'est fermée
+        try? await stream?.stopCapture() // déjà arrêté si la fenêtre s'est fermée
         if let mic { await Task.detached { mic.stopRunning() }.value }
         if let awake { ProcessInfo.processInfo.endActivity(awake) }
         awake = nil
