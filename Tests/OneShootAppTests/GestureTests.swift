@@ -659,6 +659,23 @@ struct GestureTests {
         #expect(m.picked.isEmpty)
     }
 
+    /// Jamais avec le vrai outil sur la vraie app : l'accord de la personne serait effacé.
+    @Test func repairsThePermission() async throws {
+        let e = try Editor(), m = e.model
+        #expect(await ScreenPermission.reset(bundle: "local.oneshoot.essai", tool: "/usr/bin/true"))
+        #expect(await !ScreenPermission.reset(bundle: "local.oneshoot.essai", tool: "/usr/bin/false"))
+        #expect(await !ScreenPermission.reset(bundle: "local.oneshoot.essai", tool: "/absent"))
+        #expect(ScreenPermission.misplaced("/Volumes/OneShoot/OneShoot.app") && !ScreenPermission.misplaced("/Applications/OneShoot.app"))
+        #expect(ScreenPermission.misplaced("/private/var/folders/x/AppTranslocation/1/d/OneShoot.app"))
+        var reopened = 0
+        m.repairPermission({ _ in true }) { reopened += 1 }
+        for _ in 0..<100 where reopened == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(reopened == 1 && m.error == nil)
+        m.repairPermission({ _ in false }) { reopened += 1 }
+        for _ in 0..<100 where m.error == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(reopened == 1 && m.error != nil)
+    }
+
     @Test func copiesTheTextOfTheArea() async throws {
         let e = try Editor(), m = e.model
         func text(_ s: String, _ x: CGFloat, _ y: CGFloat) -> Annotation { Annotation(kind: .text, start: CGPoint(x: x, y: y), end: .zero, color: .white, text: s, fontSize: 20) }

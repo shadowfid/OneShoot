@@ -630,7 +630,10 @@ Plus tard⇥Later
 Relancez OneShoot pour pouvoir capturer. Vos captures sont conservées.⇥Relaunch OneShoot to be able to capture. Your captures are kept.
 Autorisation nécessaire⇥Permission needed
 Ouvrir les Réglages⇥Open Settings
-macOS bloque l’enregistrement de l’écran. Activez OneShoot dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, puis relancez l’app.⇥macOS is blocking screen recording. Turn on OneShoot in System Settings > Privacy & Security > Screen Recording, then relaunch the app.
+macOS bloque l’enregistrement de l’écran. Activez OneShoot dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, puis relancez l’app.\n\nElle est déjà activée ? Choisissez « Réparer l’autorisation ». OneShoot se rouvre : cliquez sur Capturer, puis activez-la de nouveau.⇥macOS is blocking screen recording. Turn on OneShoot in System Settings > Privacy & Security > Screen Recording, then relaunch the app.\n\nIs it already on? Choose “Repair Permission”. OneShoot reopens: click Capture, then turn it on again.
+Réparer l’autorisation⇥Repair Permission
+OneShoot n’est pas ouverte depuis Applications : macOS oubliera votre accord. Quittez-la, glissez-la dans Applications, puis ouvrez-la de là.⇥OneShoot was not opened from Applications: macOS will forget your permission. Quit it, drag it to Applications, then open it from there.
+L’autorisation n’a pas pu être réparée. Dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, retirez OneShoot avec le bouton « − », puis relancez l’app.⇥The permission could not be repaired. In System Settings > Privacy & Security > Screen Recording, remove OneShoot with the “−” button, then relaunch the app.
 Capturer · {1} s⇥Capture · {1} s
 Widget⇥Widget
 Fermer le widget de capture⇥Close the capture widget

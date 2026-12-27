@@ -76,6 +76,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.34** Lecture du texte plus rapide, avec d'autres essais si le premier échoue. Copier le texte d'une zone seulement. Copier un tableau vers Numbers ou Excel.
 
+**0.34.1** Bouton « Réparer l'autorisation », quand macOS redemande sans fin l'accès à l'écran.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

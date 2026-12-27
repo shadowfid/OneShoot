@@ -1116,6 +1116,14 @@ final class AppModel: ObservableObject {
     }
 
     /// Ouvre la version présente sur le disque, puis ferme celle-ci.
+    /// Efface l'ancien accord, puis rouvre l'app pour que macOS le redemande.
+    func repairPermission(_ reset: @escaping (String) async -> Bool = { await ScreenPermission.reset(bundle: $0) }, then: (() -> Void)? = nil) {
+        Task {
+            if await reset(Bundle.main.bundleIdentifier ?? "local.oneshoot.app") { if let then { then() } else { relaunch() } }
+            else { error = tr("L’autorisation n’a pas pu être réparée. Dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, retirez OneShoot avec le bouton « − », puis relancez l’app.") }
+        }
+    }
+
     func relaunch() {
         endTextEditing()
         let c = NSWorkspace.OpenConfiguration()

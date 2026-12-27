@@ -73,6 +73,26 @@ struct LaunchedFile {
     }
 }
 
+/// L'accord donné à une ancienne signature reste affiché dans les Réglages, mais ne vaut plus pour l'app : macOS redemande sans fin.
+/// Il faut l'effacer, puis le redonner.
+enum ScreenPermission {
+    /// N'efface que l'accord d'enregistrement de l'écran de cette app.
+    static func reset(bundle: String, tool: String = "/usr/bin/tccutil") async -> Bool {
+        await Task.detached {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: tool)
+            p.arguments = ["reset", "ScreenCapture", bundle]
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            do { try p.run() } catch { return false }
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        }.value
+    }
+
+    /// Ouverte depuis le disque ou les Téléchargements, l'app change de place à chaque fois : aucun accord ne tient.
+    static func misplaced(_ path: String) -> Bool { path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") }
+}
+
 @MainActor
 enum ScreenCapture {
     /// Lu à l'ouverture de l'app, voir `AppDelegate`.
