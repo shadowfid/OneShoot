@@ -38,7 +38,8 @@ struct StudioView: View {
             .frame(height: max(150, min(rows, height * 0.45, height - 395))) // l'image et les outils gardent leur place
         }
         .onAppear { videos.playback = playback; playback.show(record, videos.store) }
-        .onChange(of: record) { _, r in playback.show(r, videos.store) }
+        .onChange(of: record) { _, r in playback.show(r, videos.store, flat: videos.pickedZoom != nil) }
+        .onChange(of: videos.pickedZoom != nil) { _, flat in playback.show(videos.record ?? record, videos.store, flat: flat) }
         .onDisappear { videos.commit("Modifier"); playback.stop() }
     }
 
@@ -63,7 +64,7 @@ struct StudioView: View {
             ForEach(VideoTool.allCases, id: \.self) { t in
                 let on = videos.tool == t
                 Button { videos.tool = t; if t != .select { videos.pick = nil } } label: {
-                    Image(systemName: t.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(on ? .white : Theme.navy).frame(width: 36, height: 28)
+                    Image(systemName: t.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(on ? .white : Theme.navy).frame(width: 36, height: 26)
                         .background(RoundedRectangle(cornerRadius: 6).fill(on ? Theme.navy : .clear)).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).help(t.label).accessibilityLabel(t.label).accessibilityAddTraits(on ? .isSelected : [])
@@ -83,7 +84,7 @@ private struct Transport: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button { playback.toggle() } label: { Image(systemName: head.playing ? "pause.fill" : "play.fill").frame(width: 16) }
+            Button { videos.play(playback) } label: { Image(systemName: head.playing ? "pause.fill" : "play.fill").frame(width: 16) }
                 .buttonStyle(BoxButton(filled: true)).help(head.playing ? "Pause (Espace)" : "Lire (Espace)").accessibilityLabel(head.playing ? "Pause" : "Lire")
             Text("\(clock(head.time, tenths: true)) / \(clock(videos.state.length, tenths: true))").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(minWidth: 112, alignment: .leading)
             Button { playback.pause(); videos.split(at: head.time) } label: { Label("Couper ici", systemImage: "scissors") }
@@ -93,6 +94,9 @@ private struct Transport: View {
             AddMenu(videos: videos, record: record)
             if videos.importing { ProgressView().controlSize(.small) }
             Spacer(minLength: 0)
+            Button { videos.follows.toggle() } label: { Image(systemName: videos.follows ? "link" : "link.badge.plus").foregroundStyle(videos.follows ? Theme.deepRed : Theme.slate) }
+                .buttonStyle(BoxButton()).help(videos.follows ? "Couper la vidéo déplace aussi les autres pistes. Cliquez pour les laisser en place." : "Les autres pistes restent en place quand on coupe la vidéo. Cliquez pour qu’elles suivent.")
+                .accessibilityLabel("Les pistes suivent la vidéo").accessibilityAddTraits(videos.follows ? .isSelected : [])
             Image(systemName: "minus.magnifyingglass").foregroundStyle(Theme.slate)
             Slider(value: $zoom, in: 1...20).frame(width: 110).help("Agrandir la frise").accessibilityLabel("Agrandir la frise")
             Image(systemName: "plus.magnifyingglass").foregroundStyle(Theme.slate)
@@ -113,7 +117,7 @@ private struct Inspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if case .track(let id) = videos.pick { track(id) } else { tips }
+                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if case .track(let id) = videos.pick { track(id) } else { tips }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -147,6 +151,7 @@ private struct Inspector: View {
             Button(c.volume == 0 ? "Remettre le son" : "Couper le son") { var n = c; n.volume = c.volume == 0 ? 1 : 0; videos.update(n); videos.commit("Changer le son") }.buttonStyle(BoxButton())
             if c.volume > 0, !(playback.waves[c.media] ?? []).isEmpty { Button("Détacher le son") { videos.detachSound(c.id) }.buttonStyle(BoxButton()).help("Le met sur une piste à lui, pour le couper ou le déplacer à part") }
         }
+        fades(c.fadeIn, c.fadeOut) { var n = c; n.fadeIn = $0; n.fadeOut = $1; videos.update(n); videos.commit("Fondu") }
     }
 
     private func volume(_ v: Double, _ set: @escaping (Double) -> Void) -> some View {
@@ -174,6 +179,33 @@ private struct Inspector: View {
             }
         }
         volume(p.volume) { var q = p; q.volume = $0; videos.update(q) }
+        fades(p.fadeIn, p.fadeOut) { var q = p; q.fadeIn = $0; q.fadeOut = $1; videos.update(q); videos.commit("Fondu") }
+    }
+
+    private func fades(_ a: Double?, _ b: Double?, _ set: @escaping (Double?, Double?) -> Void) -> some View {
+        func pick(_ name: String, _ v: Double?, _ to: @escaping (Double?) -> Void) -> some View {
+            HStack {
+                Text(name).font(.system(size: 13))
+                Spacer()
+                Picker(name, selection: Binding(get: { v ?? 0 }, set: { to($0 == 0 ? nil : $0) })) { Text("Aucun").tag(0.0); Text("0,5 s").tag(0.5); Text("1 s").tag(1.0); Text("2 s").tag(2.0); Text("3 s").tag(3.0) }.labelsHidden().fixedSize()
+            }
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            label("Fondu de l’image et du son")
+            pick("Au début", a) { set($0, b) }
+            pick("À la fin", b) { set(a, $0) }
+        }
+    }
+
+    @ViewBuilder private func zoom(_ z: Zoom) -> some View {
+        title("Zoom")
+        VStack(alignment: .leading, spacing: 6) {
+            label("Agrandissement : \(Double(1 / z.area.width).formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "fr_FR"))))×")
+            Slider(value: Binding(get: { Double(1 / z.area.width) }, set: { v in var n = z; let s = CGFloat(1 / v); n.area = Zoom.tidy(CGRect(x: z.area.midX - s / 2, y: z.area.midY - s / 2, width: s, height: s)); videos.update(n) }), in: 1.1...Double(1 / Zoom.least)) { if !$0 { videos.commit("Régler le zoom") } }.accessibilityLabel("Agrandissement")
+        }
+        label("Glissez le cadre sur l’image, ou tirez un coin. La lecture montre le résultat.").fixedSize(horizontal: false, vertical: true)
+        label("Tirez sa barre dans la frise pour changer le moment et la durée.").fixedSize(horizontal: false, vertical: true)
+        Button("Supprimer le zoom") { videos.removePicked() }.buttonStyle(BoxButton())
     }
     private func place(_ p: Piece, _ box: CGRect) { var q = p; q.box = box; videos.update(q); videos.commit("Placer la vidéo") }
 

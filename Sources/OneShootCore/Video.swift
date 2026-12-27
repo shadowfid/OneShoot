@@ -26,11 +26,14 @@ public struct Clip: Codable, Identifiable, Equatable, Sendable {
     public var speed = 1.0, volume = 1.0
     /// Sons du fichier à entendre ; tous si rien n'est précisé.
     public var sounds: [Int]?
+    /// Durée des fondus de l'image et du son, en secondes du montage.
+    public var fadeIn: Double?, fadeOut: Double?
     public init(media: UUID, start: Double, end: Double, speed: Double = 1, volume: Double = 1, sounds: [Int]? = nil) {
         self.media = media; self.start = start; self.end = end; self.speed = speed; self.volume = volume; self.sounds = sounds
     }
     /// Durée une fois monté.
     public var length: Double { max(0, end - start) / speed }
+    public var fade: Fade { Fade(fadeIn, fadeOut, length: length) }
 }
 
 /// Une annotation ou un floutage, attaché à l'image filmée : couper ou déplacer un passage ne le décale jamais.
@@ -58,6 +61,7 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     /// Pistes ajoutées, de celle du dessous à celle du dessus, et ce qui est posé dessus.
     public var tracks: [Track] = []
     public var pieces: [Piece] = []
+    public var zooms: [Zoom] = []
     /// Volume de la piste de son de la vidéo principale.
     public var volume = 1.0
     /// Plus petit passage qu'on puisse garder.
@@ -72,6 +76,7 @@ public struct VideoEdit: Codable, Equatable, Sendable {
         notes = try c.decodeIfPresent([Note].self, forKey: .notes) ?? []
         tracks = try c.decodeIfPresent([Track].self, forKey: .tracks) ?? []
         pieces = try c.decodeIfPresent([Piece].self, forKey: .pieces) ?? []
+        zooms = try c.decodeIfPresent([Zoom].self, forKey: .zooms) ?? []
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
     }
 
@@ -100,8 +105,8 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     @discardableResult public mutating func split(at t: Double) -> Bool {
         guard canSplit(at: t), let (i, s) = locate(t) else { return false }
         var second = clips[i]
-        second.id = UUID(); second.start = s
-        clips[i].end = s
+        second.id = UUID(); second.start = s; second.fadeIn = nil
+        clips[i].end = s; clips[i].fadeOut = nil
         clips.insert(second, at: i + 1)
         return true
     }
@@ -128,11 +133,13 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     }
 
     /// Moments du montage où un élément se voit : plusieurs si son passage a été coupé ou sert deux fois.
-    public func spans(_ n: Note) -> [ClosedRange<Double>] {
+    public func spans(_ n: Note) -> [ClosedRange<Double>] { spans(n.media, n.start, n.end) }
+    public func spans(_ z: Zoom) -> [ClosedRange<Double>] { spans(z.media, z.start, z.end) }
+    private func spans(_ media: UUID, _ start: Double, _ end: Double) -> [ClosedRange<Double>] {
         var out: [ClosedRange<Double>] = [], at = 0.0
         for c in clips {
-            let a = max(n.start, c.start), b = min(n.end, c.end)
-            if c.media == n.media, b > a {
+            let a = max(start, c.start), b = min(end, c.end)
+            if c.media == media, b > a {
                 let r = (at + (a - c.start) / c.speed)...(at + (b - c.start) / c.speed)
                 if let l = out.last, r.lowerBound - l.upperBound < 0.001 { out[out.count - 1] = l.lowerBound...r.upperBound } else { out.append(r) }
             }

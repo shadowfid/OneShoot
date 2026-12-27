@@ -24,13 +24,18 @@ final class VideoModel: ObservableObject {
     @Published var state = VideoEdit()
     private var committed = VideoEdit()
     /// `track` peut être `VideoEdit.main` : le son de la vidéo principale.
-    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID) }
+    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID) }
     @Published var pick: Pick?
     @Published var tool = VideoTool.select
     /// Pistes où ira le prochain enregistrement. Aucune : il fait une nouvelle vidéo.
     @Published private(set) var armed: Set<UUID> = []
     /// Lecture en cours dans le studio, s'il est ouvert.
     weak var playback: Playback?
+    /// Couper la vidéo principale déplace aussi ce qui est sur les autres pistes.
+    @Published var follows: Bool { didSet { defaults.set(!follows, forKey: "pistesFixes") } }
+    /// Dernières captures de la bibliothèque, et l'image de l'une d'elles, annotations comprises.
+    var captures: () -> [(id: UUID, title: String)] = { [] }
+    var picture: (UUID) -> (image: CGImage, scale: CGFloat)? = { _ in nil }
     /// Couleur, épaisseur et taille des prochains éléments, par outil.
     private var looks: [VideoTool: Annotation] = [:]
     var fail: (String) -> Void = { _ in }
@@ -40,6 +45,7 @@ final class VideoModel: ObservableObject {
     init(store: VideoStore, defaults: UserDefaults) {
         self.store = store; self.defaults = defaults
         options = RecordOptions.saved(defaults)
+        follows = !defaults.bool(forKey: "pistesFixes")
         bin = { try store.trash($0) }
         records = store.load()
         undo.levelsOfUndo = 200
@@ -131,15 +137,19 @@ final class VideoModel: ObservableObject {
 
     // MARK: Montage
 
-    func commit(_ name: String) {
+    /// `back` : retour en arrière, tout est déjà à sa place.
+    func commit(_ name: String, back: Bool = false) {
         guard state != committed, let i = records.firstIndex(where: { $0.id == current }) else { return }
+        // Seule la vidéo principale a changé : les pistes suivent.
+        if follows, !back, state.pieces == committed.pieces { state.follow(committed) }
         let old = committed
-        undo.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.state = old; m.commit(name) } }
+        undo.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.state = old; m.commit(name, back: true) } }
         undo.setActionName(name)
         committed = state
         switch pick { // ce qui est choisi a pu disparaître
         case .clip(let id) where !state.clips.contains { $0.id == id }: pick = nil
         case .note(let id) where !state.notes.contains { $0.id == id }: pick = nil
+        case .zoom(let id) where !state.zooms.contains { $0.id == id }: pick = nil
         case .piece(let id) where !state.pieces.contains { $0.id == id }: pick = nil
         case .track(let id) where id != VideoEdit.main && state.track(id) == nil: pick = nil
         default: break
@@ -153,6 +163,7 @@ final class VideoModel: ObservableObject {
     var pickedClip: Clip? { if case .clip(let id) = pick { state.clips.first { $0.id == id } } else { nil } }
     var pickedNote: Note? { if case .note(let id) = pick { state.notes.first { $0.id == id } } else { nil } }
 
+    var pickedZoom: Zoom? { if case .zoom(let id) = pick { state.zooms.first { $0.id == id } } else { nil } }
     var pickedPiece: Piece? { if case .piece(let id) = pick { state.pieces.first { $0.id == id } } else { nil } }
 
     /// Le morceau choisi s'il est sous la tête de lecture, sinon la vidéo principale.
@@ -170,6 +181,7 @@ final class VideoModel: ObservableObject {
         switch pick {
         case .clip(let id): if state.removeClip(id) { commit("Supprimer le passage") }
         case .note(let id): state.notes.removeAll { $0.id == id }; commit("Supprimer")
+        case .zoom(let id): state.zooms.removeAll { $0.id == id }; commit("Supprimer le zoom")
         case .piece(let id): state.pieces.removeAll { $0.id == id }; commit("Supprimer le morceau")
         case .track(let id): if id != VideoEdit.main { removeTrack(id) }
         case nil: break
@@ -178,6 +190,7 @@ final class VideoModel: ObservableObject {
     var canRemovePicked: Bool {
         switch pick { case nil: false; case .clip: state.clips.count > 1; case .track(let id): id != VideoEdit.main; default: true }
     }
+    func update(_ z: Zoom) { if let i = state.zooms.firstIndex(where: { $0.id == z.id }) { state.zooms[i] = z } }
     func update(_ p: Piece) { if let i = state.pieces.firstIndex(where: { $0.id == p.id }) { state.pieces[i] = p } }
     func update(_ t: Track) { if let i = state.tracks.firstIndex(where: { $0.id == t.id }) { state.tracks[i] = t } }
     func update(_ c: Clip) { if let i = state.clips.firstIndex(where: { $0.id == c.id }) { state.clips[i] = c } }
@@ -193,6 +206,22 @@ final class VideoModel: ObservableObject {
         var next = look(VideoTool(n.annotation))
         change(&next)
         looks[VideoTool(n.annotation)] = next
+    }
+
+    /// Lit ou arrête. Un zoom en réglage est relâché, pour le voir jouer.
+    func play(_ p: Playback) {
+        if pickedZoom != nil, !p.head.playing { pick = nil }
+        p.toggle()
+    }
+
+    /// Zoome sur cette zone de l'image montrée, pendant quatre secondes.
+    func zoom(_ area: CGRect, at t: Double) {
+        guard t < state.filmLength + 0.001, let (i, now) = state.locate(t) else { return }
+        let c = state.clips[i], end = min(c.end, now + 4 * c.speed)
+        let z = Zoom(media: c.media, start: max(c.start, min(now, end - 1.5 * c.speed)), end: end, area: area)
+        state.zooms.append(z)
+        pick = .zoom(z.id); tool = .select
+        commit("Zoomer")
     }
 
     /// Pose un élément sur l'image montrée au moment `t` du montage.
@@ -225,13 +254,14 @@ final class VideoModel: ObservableObject {
                 new.append(copy)
             }
         } catch { fail("La vidéo n’a pas pu être ajoutée. \(error.localizedDescription)"); return }
-        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { Clip(media: $0, start: c.start, end: c.end, speed: c.speed, volume: c.volume * other.edit.volume, sounds: c.sounds) } },
+        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { Clip(media: $0, start: c.start, end: c.end, speed: c.speed, volume: c.volume * other.edit.volume, sounds: c.sounds).fading(c.fadeIn, c.fadeOut) } },
              notes: other.edit.notes.compactMap { n in
                  guard let m = ids[n.media] else { return nil }
                  var a = n.annotation
                  a.id = UUID()
                  return Note(media: m, start: n.start, end: n.end, annotation: a)
-             }, tracks: other.edit.tracks, pieces: other.edit.pieces.compactMap { p in
+             }, zooms: other.edit.zooms.compactMap { z in ids[z.media].map { Zoom(media: $0, start: z.start, end: z.end, area: z.area) } },
+                tracks: other.edit.tracks, pieces: other.edit.pieces.compactMap { p in
                  guard let m = ids[p.media] else { return nil }
                  var q = p
                  q.id = UUID(); q.media = m
@@ -253,10 +283,11 @@ final class VideoModel: ObservableObject {
             join([m], clips: [Clip(media: m.id, start: 0, end: m.duration)], notes: [], onto: track, home: home)
         } catch { fail("« \(url.lastPathComponent) » n’a pas pu être ajouté. \(error.localizedDescription)") }
     }
-    private func join(_ media: [Media], clips: [Clip], notes: [Note], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
+    private func join(_ media: [Media], clips: [Clip], notes: [Note], zooms: [Zoom] = [], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
         guard current == home, let i = records.firstIndex(where: { $0.id == home }), let first = clips.first else { return }
         records[i].media += media
         state.notes += notes
+        state.zooms += zooms
         var at = state.filmLength
         if track != nil || media.contains(where: { $0.id == first.media && !$0.hasImage }) {
             let onto = track.flatMap(state.track) ?? newTrack(.mic, "Son")
@@ -265,7 +296,8 @@ final class VideoModel: ObservableObject {
             var next = at
             for c in clips {
                 let m = records[i].media(c.media)
-                let p = Piece(track: onto.id, media: c.media, at: next, start: c.start, end: c.end, speed: c.speed, volume: c.volume, sounds: c.sounds, box: onto.isVideo ? inset(m) : CGRect(x: 0, y: 0, width: 1, height: 1))
+                var p = Piece(track: onto.id, media: c.media, at: next, start: c.start, end: c.end, speed: c.speed, volume: c.volume, sounds: c.sounds, box: onto.isVideo ? inset(m) : CGRect(x: 0, y: 0, width: 1, height: 1))
+                p.fadeIn = c.fadeIn; p.fadeOut = c.fadeOut
                 state.pieces.append(p)
                 pick = .piece(p.id)
                 next = p.until
@@ -282,6 +314,47 @@ final class VideoModel: ObservableObject {
             state.pieces += pieces.filter { $0.track == t.id }.map { var p = $0; p.track = new.id; p.at += at; return p }
         }
         commit(clips.count == 1 && media.first?.hasImage == false ? "Ajouter un son" : "Ajouter une vidéo")
+    }
+    /// Ajoute une image fixe : dans la vidéo à la tête de lecture, ou par-dessus sur sa piste.
+    func append(image: CGImage, scale: CGFloat, over: Bool) async {
+        guard !importing, let home = current else { return }
+        importing = true
+        defer { importing = false }
+        let file = "\(UUID().uuidString).mov", url = store.folder(home).appendingPathComponent(file)
+        do {
+            let kept = try await Still.write(image, scale: scale, to: url)
+            let m = try await VideoBuilder.inspect(url, scale: kept)
+            guard current == home, let i = records.firstIndex(where: { $0.id == home }) else { return }
+            commit("Modifier")
+            records[i].media.append(m)
+            let t = playback?.head.time ?? 0, end = min(Still.usual, m.duration)
+            if over {
+                let track = state.tracks.first { $0.isVideo && abs(state.room(on: $0.id, near: t, length: end) - t) < 0.001 } ?? newTrack(.image, "Images")
+                let p = Piece(track: track.id, media: m.id, at: t, start: 0, end: end, box: inset(m))
+                state.pieces.append(p)
+                pick = .piece(p.id)
+            } else {
+                let c = Clip(media: m.id, start: 0, end: end)
+                state.insert(c, at: t)
+                pick = .clip(c.id)
+            }
+            commit("Ajouter une image")
+        } catch { fail("L’image n’a pas pu être ajoutée. \(error.localizedDescription)") }
+    }
+    func append(capture id: UUID, over: Bool) async {
+        guard let p = picture(id) else { fail("Cette capture n’a pas pu être lue."); return }
+        await append(image: p.image, scale: p.scale, over: over)
+    }
+    func append(imageFile url: URL, over: Bool) async {
+        guard let d = try? Data(contentsOf: url), let i = Renderer.open(d) else { fail("« \(url.lastPathComponent) » n’est pas une image lisible."); return }
+        await append(image: i.image, scale: i.scale, over: over)
+    }
+    func chooseImage() -> URL? {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image]
+        p.message = "Choisissez une image"
+        p.prompt = "Ajouter"
+        return p.runModal() == .OK ? p.url : nil
     }
     private func inset(_ m: Media?) -> CGRect {
         guard let m, let r = record else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
@@ -440,4 +513,8 @@ final class VideoModel: ObservableObject {
     func cancelExport() { exportTask?.cancel() }
     /// Pour les tests.
     func finishExport() async { await exportTask?.value }
+}
+
+private extension Clip {
+    func fading(_ a: Double?, _ b: Double?) -> Clip { var c = self; c.fadeIn = a; c.fadeOut = b; return c }
 }

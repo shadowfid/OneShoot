@@ -19,7 +19,7 @@ struct TrackNames: View {
                 case .track(let t):
                     line(t.name, Self.symbol(t.source), t.id, on: t.on, arm: "Enregistrer sur cette piste").frame(height: l.height).offset(y: l.y)
                         .contextMenu { items(t) }
-                case .note: EmptyView()
+                case .note, .zoom: EmptyView()
                 }
             }
         }
@@ -92,13 +92,25 @@ struct AddMenu: View {
                 ForEach(others) { r in Button("\(r.title)  (\(clock(r.edit.length)))") { Task { await videos.append(r) } } }
                 Button("Un fichier vidéo…") { if let u = videos.chooseFile() { Task { await videos.append(file: u) } } }
             }
+            Section("Image fixe, pendant 4 secondes") {
+                Menu("Dans la vidéo, ici") { pictures(over: false) }
+                Menu("Par-dessus") { pictures(over: true) }
+            }
             if !others.isEmpty {
-                Section("Par-dessus") {
+                Section("Vidéo par-dessus") {
                     ForEach(others) { r in Button("\(r.title)  (\(clock(r.edit.length)))") { Task { await videos.append(r, onto: videos.addTrack(.image, armed: false)) } } }
                 }
             }
         } label: { Label("Ajouter", systemImage: "plus") }
             .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help("Une piste, un son ou une autre vidéo")
+    }
+}
+
+private extension AddMenu {
+    @ViewBuilder func pictures(over: Bool) -> some View {
+        ForEach(videos.captures(), id: \.id) { c in Button(c.title) { Task { await videos.append(capture: c.id, over: over) } } }
+        Divider()
+        Button("Un fichier image…") { if let u = videos.chooseImage() { Task { await videos.append(imageFile: u, over: over) } } }
     }
 }
 

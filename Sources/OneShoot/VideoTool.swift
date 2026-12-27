@@ -3,7 +3,7 @@ import OneShootCore
 
 /// Ce qu'on peut poser sur une vidéo.
 enum VideoTool: String, CaseIterable {
-    case select, text, callout, arrow, rectangle, ellipse, highlight, number, blur
+    case select, text, callout, arrow, rectangle, ellipse, highlight, number, blur, zoom
 
     init(_ a: Annotation) { self = a.kind == .pixelate ? .blur : VideoTool(rawValue: a.kind.rawValue) ?? .select }
 
@@ -11,13 +11,13 @@ enum VideoTool: String, CaseIterable {
     var label: String {
         switch self {
         case .select: "Sélection"; case .text: "Texte"; case .callout: "Bulle"; case .arrow: "Flèche"; case .rectangle: "Rectangle"
-        case .ellipse: "Ellipse"; case .highlight: "Surligneur"; case .number: "Numéro"; case .blur: "Flouter"
+        case .ellipse: "Ellipse"; case .highlight: "Surligneur"; case .number: "Numéro"; case .blur: "Flouter"; case .zoom: "Zoom"
         }
     }
     var symbol: String {
         switch self {
         case .select: "cursorarrow"; case .text: "textformat"; case .callout: "text.bubble"; case .arrow: "arrow.up.right"; case .rectangle: "rectangle"
-        case .ellipse: "circle"; case .highlight: "highlighter"; case .number: "1.circle.fill"; case .blur: "checkerboard.rectangle"
+        case .ellipse: "circle"; case .highlight: "highlighter"; case .number: "1.circle.fill"; case .blur: "checkerboard.rectangle"; case .zoom: "plus.magnifyingglass"
         }
     }
     var sample: Annotation {
@@ -33,7 +33,7 @@ enum VideoTool: String, CaseIterable {
         n.start = a; n.end = b
         let long = hypot(b.x - a.x, b.y - a.y) >= 6
         switch self {
-        case .select: return nil
+        case .select, .zoom: return nil
         case .text: n.text = "Votre texte"; n.end = a
         case .number: n.text = String(number); n.end = a
         case .callout: // la pointe reste là où le geste a commencé

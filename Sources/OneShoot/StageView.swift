@@ -8,7 +8,7 @@ import SwiftUI
 func studioKey(_ e: NSEvent, _ v: VideoModel, _ p: Playback) -> Bool {
     guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
     switch e.keyCode {
-    case 49: p.toggle()
+    case 49: v.play(p)
     case 51, 117: v.removePicked()
     case 53: v.pick = nil; v.tool = .select
     case 123, 124:
@@ -24,7 +24,7 @@ final class StageView: NSView {
     private let videos: VideoModel, playback: Playback
     private let film = AVPlayerLayer()
     private let front = CALayer()
-    private enum Drag { case new(CGPoint), move(Note, CGPoint), pull(Note, Annotation.Handle), slide(Piece, CGRect, CGPoint), grow(Piece, CGRect, Grip) }
+    private enum Drag { case new(CGPoint), move(Note, CGPoint), pull(Note, Annotation.Handle), slide(Piece, CGRect, CGPoint), grow(Piece, CGRect, Grip), pan(Zoom, CGPoint), frame(Zoom, Grip) }
     private var drag: Drag?
     /// Élément en train d'être tracé.
     private var draft: Annotation?
@@ -67,10 +67,13 @@ final class StageView: NSView {
         return CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
     }
     /// Fichier montré en ce moment, son temps, sa place à l'écran, et l'agrandissement.
-    private var now: (media: Media, time: Double, box: CGRect, zoom: CGFloat)? {
+    private var now: (media: Media, time: Double, box: CGRect, zoom: CGFloat, seen: CGRect)? {
         guard playback.head.time < videos.state.filmLength + 0.001, let (i, t) = videos.state.locate(playback.head.time), let m = videos.record?.media(videos.state.clips[i].media) else { return nil }
-        let box = Self.fit(CGSize(width: m.width, height: m.height), in: canvas)
-        return (m, t, box, box.width / m.size.width)
+        let seen = Self.fit(CGSize(width: m.width, height: m.height), in: canvas)
+        // Zoomée, l'image déborde de sa place ; ce qu'on y pose suit.
+        let v = videos.pickedZoom == nil ? videos.state.view(of: m.id, at: t, speed: videos.state.clips[i].speed) : CGRect(x: 0, y: 0, width: 1, height: 1)
+        let w = seen.width / v.width, h = seen.height / v.height, box = CGRect(x: seen.minX - v.minX * w, y: seen.minY - v.minY * h, width: w, height: h)
+        return (m, t, box, box.width / m.size.width, seen)
     }
     private var visible: [Note] { now.map { n in videos.state.notes(of: n.media.id, at: n.time) } ?? [] }
 
@@ -98,8 +101,27 @@ final class StageView: NSView {
         ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(2); ctx.strokeEllipse(in: r)
     }
 
+    /// Cadre du zoom choisi, à l'écran.
+    private func zoomFrame(_ z: Zoom) -> CGRect? {
+        guard let n = now, n.media.id == z.media else { return nil }
+        return CGRect(x: n.seen.minX + z.area.minX * n.seen.width, y: n.seen.minY + z.area.minY * n.seen.height, width: z.area.width * n.seen.width, height: z.area.height * n.seen.height)
+    }
+    private func area(_ r: CGRect, _ seen: CGRect) -> CGRect { CGRect(x: (r.minX - seen.minX) / seen.width, y: (r.minY - seen.minY) / seen.height, width: r.width / seen.width, height: r.height / seen.height) }
+
+    /// Tout ce que le zoom laisse dehors est assombri.
+    private func paintZoom(_ f: CGRect, _ seen: CGRect, knobs: Bool, _ ctx: CGContext) {
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.45)); ctx.addRect(seen); ctx.addRect(f); ctx.fillPath(using: .evenOdd)
+        ctx.setStrokeColor(Theme.redNS.cgColor); ctx.setLineWidth(2); ctx.stroke(f)
+        if knobs { for g in Self.corners { knob(g.point(in: f), ctx) } }
+    }
+
     fileprivate func paint(_ ctx: CGContext) {
         paintNotes(ctx)
+        if let z = videos.pickedZoom, let f = zoomFrame(z), let n = now { paintZoom(f, n.seen, knobs: true, ctx) }
+        if videos.tool == .zoom, let draft, let n = now {
+            let d = Zoom.tidy(area(CGRect(x: n.box.minX + draft.frame.minX * n.zoom, y: n.box.minY + draft.frame.minY * n.zoom, width: draft.frame.width * n.zoom, height: draft.frame.height * n.zoom), n.seen))
+            paintZoom(CGRect(x: n.seen.minX + d.minX * n.seen.width, y: n.seen.minY + d.minY * n.seen.height, width: d.width * n.seen.width, height: d.height * n.seen.height), n.seen, knobs: false, ctx)
+        }
         guard let o = overlays.first(where: { videos.pick == .piece($0.piece.id) }) else { return }
         // Pendant le geste, l'image n'est pas encore refaite à sa nouvelle place : on la montre.
         if drag != nil { ctx.setFillColor(CGColor(gray: 0, alpha: 0.35)); ctx.fill(o.frame) }
@@ -109,10 +131,10 @@ final class StageView: NSView {
     private func paintNotes(_ ctx: CGContext) {
         guard let n = now else { return }
         ctx.saveGState()
-        ctx.clip(to: n.box)
+        ctx.clip(to: n.seen)
         ctx.translateBy(x: n.box.minX, y: n.box.minY); ctx.scaleBy(x: n.zoom, y: n.zoom)
         for v in visible where !v.hides { Renderer.draw(v.annotation, in: ctx) }
-        if let draft {
+        if let draft, videos.tool != .zoom {
             if draft.kind == .pixelate { ctx.setFillColor(CGColor(gray: 0, alpha: 0.45)); ctx.fill(draft.frame) } else { Renderer.draw(draft, in: ctx) }
         }
         ctx.restoreGState()
@@ -142,6 +164,10 @@ final class StageView: NSView {
         let spot = convert(e.locationInWindow, from: nil)
         if videos.tool == .select, let o = overlays.first(where: { videos.pick == .piece($0.piece.id) }),
            let g = Self.corners.first(where: { let q = $0.point(in: o.frame); return hypot(q.x - spot.x, q.y - spot.y) <= 9 }) { drag = .grow(o.piece, o.frame, g); return }
+        if videos.tool == .select, let z = videos.pickedZoom, let f = zoomFrame(z) {
+            if let g = Self.corners.first(where: { let q = $0.point(in: f); return hypot(q.x - spot.x, q.y - spot.y) <= 9 }) { drag = .frame(z, g); return }
+            if f.contains(spot) { drag = .pan(z, spot); return }
+        }
         /// Une vidéo posée par-dessus, si aucune annotation n'est devant elle.
         func overlayHit() -> Bool {
             guard videos.tool == .select, let o = overlays.last(where: { $0.frame.contains(spot) }) else { return false }
@@ -178,15 +204,24 @@ final class StageView: NSView {
         case .grow(var o, let f, let g): // toujours aux bonnes proportions, le coin opposé ne bouge pas
             let far = Grip(-g.dx, -g.dy).point(in: f), w = min(c.width * 2, max(40, max(CGFloat(g.dx) * (spot.x - far.x), CGFloat(g.dy) * (spot.y - far.y) * f.width / f.height))), h = w * f.height / f.width
             o.box = box(CGRect(x: g.dx > 0 ? far.x : far.x - w, y: g.dy > 0 ? far.y : far.y - h, width: w, height: h)); videos.update(o); refresh(); return
+        case .pan(var z, let from):
+            guard let n = now else { return }
+            z.area = Zoom.tidy(z.area.offsetBy(dx: (spot.x - from.x) / n.seen.width, dy: (spot.y - from.y) / n.seen.height)); videos.update(z); refresh(); return
+        case .frame(var z, let g): // le coin opposé ne bouge pas, et l'image garde ses proportions
+            guard let n = now else { return }
+            let far = Grip(-g.dx, -g.dy).point(in: z.area), x = (spot.x - n.seen.minX) / n.seen.width, y = (spot.y - n.seen.minY) / n.seen.height
+            let room = min(g.dx > 0 ? 1 - far.x : far.x, g.dy > 0 ? 1 - far.y : far.y)
+            let s = max(Zoom.least, min(room, max(CGFloat(g.dx) * (x - far.x), CGFloat(g.dy) * (y - far.y))))
+            z.area = Zoom.tidy(CGRect(x: g.dx > 0 ? far.x : far.x - s, y: g.dy > 0 ? far.y : far.y - s, width: s, height: s)); videos.update(z); refresh(); return
         default: break
         }
         guard let p = point(e), let n = now, let drag else { return }
         let inside = CGPoint(x: min(n.media.size.width, max(0, p.x)), y: min(n.media.size.height, max(0, p.y)))
         switch drag {
-        case .new(let a): draft = make(a, inside, e, n.media)
+        case .new(let a): draft = videos.tool == .zoom ? Annotation(kind: .rectangle, start: a, end: inside) : make(a, inside, e, n.media)
         case .move(var s, let from): s.annotation = s.annotation.moved(dx: p.x - from.x, dy: p.y - from.y); videos.update(s)
         case .pull(var s, let h): s.annotation = s.annotation.pulled(h, to: inside); videos.update(s)
-        case .slide, .grow: break
+        case .slide, .grow, .pan, .frame: break
         }
         refresh()
     }
@@ -196,7 +231,12 @@ final class StageView: NSView {
         guard let drag else { return }
         if case .new(let a) = drag, let n = now, let p = point(e) {
             let inside = CGPoint(x: min(n.media.size.width, max(0, p.x)), y: min(n.media.size.height, max(0, p.y)))
-            if let made = make(a, inside, e, n.media) { videos.add(made, at: playback.head.time); window?.invalidateCursorRects(for: self) }
+            if videos.tool == .zoom {
+                guard hypot(inside.x - a.x, inside.y - a.y) >= 6 else { return }
+                let r = CGRect(x: min(a.x, inside.x), y: min(a.y, inside.y), width: abs(a.x - inside.x), height: abs(a.y - inside.y)), s = n.media.size
+                videos.zoom(CGRect(x: r.minX / s.width, y: r.minY / s.height, width: r.width / s.width, height: r.height / s.height), at: playback.head.time)
+                window?.invalidateCursorRects(for: self)
+            } else if let made = make(a, inside, e, n.media) { videos.add(made, at: playback.head.time); window?.invalidateCursorRects(for: self) }
         } else { videos.commit("Déplacer") }
     }
     private func make(_ a: CGPoint, _ b: CGPoint, _ e: NSEvent, _ m: Media) -> Annotation? {

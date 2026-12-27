@@ -26,6 +26,7 @@ public struct Piece: Codable, Identifiable, Equatable, Sendable {
     public var speed = 1.0, volume = 1.0
     /// Sons du fichier à entendre ; tous si rien n'est précisé.
     public var sounds: [Int]?
+    public var fadeIn: Double?, fadeOut: Double?
     /// Place sur l'image, de 0 à 1, origine en haut à gauche. Sans objet pour un son.
     public var box = CGRect(x: 0, y: 0, width: 1, height: 1)
     public init(track: UUID, media: UUID, at: Double, start: Double, end: Double, speed: Double = 1, volume: Double = 1, sounds: [Int]? = nil, box: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) {
@@ -34,6 +35,7 @@ public struct Piece: Codable, Identifiable, Equatable, Sendable {
     }
     public var length: Double { max(0, end - start) / speed }
     public var until: Double { at + length }
+    public var fade: Fade { Fade(fadeIn, fadeOut, length: length) }
 }
 
 /// Place d'une vidéo posée sur une autre.
@@ -94,8 +96,8 @@ extension VideoEdit {
     @discardableResult public mutating func splitPiece(_ id: UUID, at t: Double) -> UUID? {
         guard canSplitPiece(id, at: t), let i = pieces.firstIndex(where: { $0.id == id }) else { return nil }
         var second = pieces[i]
-        second.id = UUID(); second.at = t; second.start += (t - pieces[i].at) * second.speed
-        pieces[i].end = second.start
+        second.id = UUID(); second.at = t; second.start += (t - pieces[i].at) * second.speed; second.fadeIn = nil
+        pieces[i].end = second.start; pieces[i].fadeOut = nil
         pieces.insert(second, at: i + 1)
         return second.id
     }
@@ -105,8 +107,8 @@ extension VideoEdit {
         var kept: [Piece] = []
         for q in pieces {
             guard q.track == p.track, q.at < p.until, q.until > p.at else { kept.append(q); continue }
-            if p.at - q.at >= Self.least { var a = q; a.end = q.start + (p.at - q.at) * q.speed; kept.append(a) }
-            if q.until - p.until >= Self.least { var b = q; b.id = UUID(); b.start = q.start + (p.until - q.at) * q.speed; b.at = p.until; kept.append(b) }
+            if p.at - q.at >= Self.least { var a = q; a.end = q.start + (p.at - q.at) * q.speed; a.fadeOut = nil; kept.append(a) }
+            if q.until - p.until >= Self.least { var b = q; b.id = UUID(); b.start = q.start + (p.until - q.at) * q.speed; b.at = p.until; b.fadeIn = nil; kept.append(b) }
         }
         pieces = kept + [p]
     }
@@ -123,7 +125,8 @@ extension VideoEdit {
         func fits(_ t: Track) -> Bool { !t.isVideo && t.name == name && abs(room(on: t.id, near: at, length: c.length) - at) < 0.001 }
         let track = tracks.first(where: fits) ?? Track(name: name, source: .system)
         if self.track(track.id) == nil { tracks.append(track) }
-        let p = Piece(track: track.id, media: c.media, at: at, start: c.start, end: c.end, speed: c.speed, volume: c.volume, sounds: c.sounds)
+        var p = Piece(track: track.id, media: c.media, at: at, start: c.start, end: c.end, speed: c.speed, volume: c.volume, sounds: c.sounds)
+        p.fadeIn = c.fadeIn; p.fadeOut = c.fadeOut
         pieces.append(p)
         clips[i].volume = 0
         return p.id

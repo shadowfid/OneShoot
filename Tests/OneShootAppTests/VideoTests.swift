@@ -562,6 +562,113 @@ struct VideoTests {
         p.stop()
     }
 
+    // MARK: Zoom, images fixes, fondus
+
+    @Test func aZoomEnlargesOnlyItsMoment() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let p = Playback()
+        v.playback = p
+        p.show(try #require(v.record), v.store); await p.settled()
+        let s = StageView(v, p), w = hold(s, CGSize(width: 672, height: 392))
+        #expect(w.contentView != nil)
+        // Un cadre tracé autour du damier, en haut à gauche.
+        v.tool = .zoom
+        drag(s, CGPoint(x: 26, y: 26), CGPoint(x: 26 + 256, y: 26 + 144))
+        let z = try #require(v.pickedZoom)
+        #expect(abs(z.area.width - 0.4) < 0.01 && z.area.width == z.area.height && z.start == 0 && v.tool == .select)
+        // Avant : rouge à droite. Pendant : le damier remplit l'image.
+        func reds(_ i: CGImage) -> Bool { shows(pixel(i, 0.75, 0.75), red) }
+        v.state.zooms[0].start = 0.5; v.state.zooms[0].end = 2.5; v.commit("Moment")
+        let r = try #require(v.record)
+        let before = try await image(r, v, 0.3), inside = try await image(r, v, 1.4), after = try await image(r, v, 2.8)
+        #expect(reds(before) && shows(pixel(after, 0.75, 0.75), blue))
+        let row = (0..<40).map { pixel(inside, 0.6 + Double($0) * 0.005, 0.75)[0] }
+        #expect(row.max()! - row.min()! > 150, "\(row)")
+        // Ce qu'on pose pendant le zoom tombe au bon endroit de l'image d'origine.
+        v.pick = nil; p.seek(1.4)
+        v.tool = .rectangle
+        drag(s, CGPoint(x: 16 + 0.25 * 640, y: 16 + 0.25 * 360), CGPoint(x: 16 + 0.75 * 640, y: 16 + 0.75 * 360))
+        let f = try #require(v.pickedNote).annotation.frame, a = v.state.zooms[0].area
+        #expect(abs(f.minX / 320 - (a.minX + a.width * 0.25)) < 0.01 && abs(f.width / 320 - a.width * 0.5) < 0.01)
+        // Régler le cadre : le déplacer, puis tirer un coin.
+        v.pick = .zoom(z.id)
+        func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: 16 + x * 640, y: 16 + y * 360) }
+        drag(s, at(a.midX, a.midY), at(a.midX + 0.3, a.midY + 0.3))
+        #expect(abs(v.state.zooms[0].area.minX - a.minX - 0.3) < 0.01)
+        let b = v.state.zooms[0].area
+        drag(s, at(b.maxX, b.maxY), at(b.minX + 0.25, b.minY + 0.25))
+        #expect(abs(v.state.zooms[0].area.width - 0.25) < 0.01 && abs(v.state.zooms[0].area.minX - b.minX) < 0.01)
+        let t = TimelineStrip(v, p), w2 = hold(t, CGSize(width: 628, height: 300)), bar = t.zoomBars(0)[0]
+        #expect(w2.contentView != nil)
+        drag(t, CGPoint(x: bar.maxX - 2, y: bar.midY), CGPoint(x: bar.maxX - 2 - t.pace, y: bar.midY))
+        #expect(abs(v.state.zooms[0].end - 1.5) < 0.03)
+        key(t, 51)
+        #expect(v.state.zooms.isEmpty)
+        p.stop()
+    }
+
+    @Test func aStillImageJoinsTheFilm() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let voice = v.addTrack(.mic)
+        v.state.pieces.append(Piece(track: voice, media: v.record!.media[0].id, at: 2, start: 0, end: 1)); v.commit("Son")
+        let p = Playback()
+        v.playback = p
+        p.show(try #require(v.record), v.store); await p.settled()
+        p.seek(1)
+        let ctx = CGContext(data: nil, width: 501, height: 281, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 501, height: 281))
+        let picture = ctx.makeImage()!
+        await v.append(image: picture, scale: 1, over: false)
+        #expect(v.state.clips.count == 3 && v.state.clips[1].length == 4 && abs(v.state.filmLength - 7) < 0.1)
+        #expect(v.state.pieces[0].at == 6) // la voix a suivi ses images
+        for (t, c) in [(0.5, red), (1.2, (1.0, 1.0, 0.0)), (4.8, (1.0, 1.0, 0.0)), (5.5, green)] {
+            let i = try await image(try #require(v.record), v, t)
+            #expect(shows(pixel(i, 0.6, 0.6), c, 60), "\(t) s \(pixel(i, 0.6, 0.6))")
+        }
+        await v.append(image: picture, scale: 1, over: true)
+        #expect(v.state.tracks.last?.name == "Images" && v.pickedPiece?.length == 4 && v.pickedPiece?.at == p.head.time)
+        // Allongée jusqu'à une minute.
+        v.state.trim(v.state.clips[1].id, end: 90, limit: v.record!.media(v.state.clips[1].media)!.duration)
+        #expect(abs(v.state.clips[1].length - 60) < 0.1)
+        let far = try await image({ var r = v.record!; r.edit = v.state; return r }(), v, 40)
+        #expect(shows(pixel(far, 0.6, 0.6), (1, 1, 0), 60))
+        p.stop()
+    }
+
+    @Test func fadesTouchImageAndSound() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.state.clips[0].fadeIn = 1; v.state.clips[0].fadeOut = 0.5; v.commit("Fondu")
+        let r = try #require(v.record)
+        let start = pixel(try await image(r, v, 0.02), 0.75, 0.75), half = pixel(try await image(r, v, 0.5), 0.75, 0.75), full = pixel(try await image(r, v, 1.5), 0.75, 0.75)
+        #expect(start[0] < 25 && half[0] > 60 && half[0] < 200 && shows(full, green), "\(start) \(half)")
+        let w = try await heard(r, v)
+        #expect(loud(w, 0.02, 0.12) < loud(w, 1.2, 1.8) * 0.4 && loud(w, 1.2, 1.8) > 0.1 && loud(w, 2.88, 2.96) < loud(w, 1.2, 1.8) * 0.5)
+    }
+
+    @Test func tracksFollowUnlessToldNotTo() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.undo.groupsByEvent = false
+        func step(_ body: () -> Void) { v.undo.beginUndoGrouping(); body(); v.undo.endUndoGrouping() }
+        v.open(id)
+        step { v.state.tracks = [Track(name: "Voix", source: .mic)]; v.state.pieces = [Piece(track: v.state.tracks[0].id, media: v.record!.media[0].id, at: 2, start: 0, end: 0.8)]; v.commit("Voix") }
+        step { v.split(at: 1) }
+        #expect(v.state.pieces[0].at == 2)
+        step { v.pick = .clip(v.state.clips[0].id); v.removePicked() }
+        #expect(abs(v.state.pieces[0].at - 1) < 0.001)
+        v.undo.undo()
+        #expect(v.state.pieces[0].at == 2 && v.state.clips.count == 2)
+        v.follows = false
+        step { v.pick = .clip(v.state.clips[0].id); v.removePicked() }
+        #expect(v.state.pieces[0].at == 2)
+    }
+
     @Test func screens() async throws {
         guard let paths = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").map(String.init), paths.count == 2 else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
@@ -616,6 +723,10 @@ struct VideoTests {
         try await shoot("widget-video", CapturePanelView(model: m, keys: m.shortcuts, holder: panel, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
         m.videos.options.widget = false
         try await shoot("widget-image", CapturePanelView(model: m, keys: m.shortcuts, holder: panel, actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        m.videos.zoom(CGRect(x: 0.5, y: 0.45, width: 0.4, height: 0.4), at: 0)
+        try await shoot("studio-zoom", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        m.videos.pick = .clip(m.videos.state.clips[0].id)
+        try await shoot("studio-passage", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.pick = .track(voice)
         try await shoot("studio-990", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.open(nil)

@@ -27,8 +27,9 @@ final class Playback: ObservableObject {
         /// Ce qui change les images et les sons lus.
         let clips: [Clip], tracks: [Track], pieces: [Piece], volume: Double
         /// Ce qui change seulement leur dessin.
-        let boxes: [CGRect], baked: [Note]
+        let boxes: [CGRect], baked: [Note], zooms: [Zoom]
         init(_ e: VideoEdit) {
+            zooms = e.zooms
             clips = e.clips; tracks = e.tracks; volume = e.volume
             pieces = e.pieces.map { var p = $0; p.box = .zero; return p }
             boxes = e.pieces.map(\.box)
@@ -36,7 +37,7 @@ final class Playback: ObservableObject {
             baked = e.notes.filter { $0.hides || over.contains($0.media) }
         }
         func sameFilm(_ o: Loaded) -> Bool { clips == o.clips && tracks == o.tracks && pieces == o.pieces && volume == o.volume }
-        func sameLook(_ o: Loaded) -> Bool { boxes == o.boxes && baked == o.baked }
+        func sameLook(_ o: Loaded) -> Bool { boxes == o.boxes && baked == o.baked && zooms == o.zooms }
     }
     private var rate: NSKeyValueObservation?
     private(set) var length = 0.0
@@ -53,7 +54,10 @@ final class Playback: ObservableObject {
     }
 
     /// À appeler à chaque changement enregistré : ne refait que ce qui a changé.
-    func show(_ r: VideoRecord, _ store: VideoStore) {
+    /// `flat` : image entière, le temps de régler un zoom.
+    func show(_ r: VideoRecord, _ store: VideoStore, flat: Bool = false) {
+        var r = r
+        if flat { r.edit.zooms = [] }
         let old = shown
         guard old?.edit != r.edit || old?.media != r.media else { return }
         let new = Loaded(r.edit), sameClips = loaded.map(new.sameFilm) ?? false && player.currentItem != nil

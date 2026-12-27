@@ -37,8 +37,8 @@ enum VideoBuilder {
 
     /// Sons d'une piste du montage : une piste d'Apple par son du fichier.
     private final class Voice {
-        var tracks: [AVMutableCompositionTrack] = [], levels: [[(CMTime, Float)]] = []
-        func add(_ asset: AVAsset, _ range: CMTimeRange, at: CMTime, speed: Double, volume: Double, only: [Int]?, to out: AVMutableComposition) async throws {
+        var tracks: [AVMutableCompositionTrack] = [], levels: [[(from: CMTime, until: CMTime, start: CMTime, volume: Float, fade: Fade)]] = []
+        func add(_ asset: AVAsset, _ range: CMTimeRange, at: CMTime, speed: Double, volume: Double, fade: Fade, only: [Int]?, to out: AVMutableComposition) async throws {
             for (k, t) in try await asset.loadTracks(withMediaType: .audio).enumerated() where only?.contains(k) ?? true {
                 while tracks.count <= k {
                     guard let new = out.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return }
@@ -49,14 +49,21 @@ enum VideoBuilder {
                 let shift = heard.start - range.start, place = at + (speed == 1 ? shift : CMTime(seconds: shift.seconds / speed, preferredTimescale: 48000))
                 try tracks[k].insertTimeRange(heard, of: t, at: place)
                 if speed != 1 { tracks[k].scaleTimeRange(CMTimeRange(start: place, duration: heard.duration), toDuration: CMTime(seconds: heard.duration.seconds / speed, preferredTimescale: 48000)) }
-                levels[k].append((place, Float(volume)))
+                levels[k].append((place, place + CMTime(seconds: heard.duration.seconds / speed, preferredTimescale: 48000), at, Float(volume), fade))
             }
         }
         var mix: [AVMutableAudioMixInputParameters] {
             zip(tracks, levels).map { track, list in
                 let p = AVMutableAudioMixInputParameters(track: track)
                 p.audioTimePitchAlgorithm = .spectral // la voix garde sa hauteur quand la vitesse change
-                for (t, v) in list { p.setVolume(v, at: t) }
+                for l in list {
+                    func ramp(_ a: Double, _ b: Double, _ from: Float, _ to: Float) {
+                        let r = CMTimeRange(start: l.start + CMTime(seconds: a, preferredTimescale: 48000), end: l.start + CMTime(seconds: b, preferredTimescale: 48000))
+                        p.setVolumeRamp(fromStartVolume: from, toEndVolume: to, timeRange: r)
+                    }
+                    if l.fade.into > 0 { ramp(0, l.fade.into, 0, l.volume) } else { p.setVolume(l.volume, at: l.from) }
+                    if l.fade.out > 0 { ramp(l.fade.length - l.fade.out, l.fade.length, l.volume, 0) }
+                }
                 return p
             }
         }
@@ -84,7 +91,7 @@ enum VideoBuilder {
             let range = time(clip.start, clip.end).intersection(whole)
             guard range.duration > .zero else { continue }
             try film.insertTimeRange(range, of: source, at: at)
-            try await voice.add(asset, range, at: at, speed: clip.speed, volume: clip.volume * rec.edit.volume, only: clip.sounds, to: out)
+            try await voice.add(asset, range, at: at, speed: clip.speed, volume: clip.volume * rec.edit.volume, fade: clip.fade, only: clip.sounds, to: out)
             var length = range.duration
             if clip.speed != 1 {
                 length = CMTime(seconds: range.duration.seconds / clip.speed, preferredTimescale: 600)
@@ -92,7 +99,7 @@ enum VideoBuilder {
             }
             let layers = rec.edit.notes.filter { $0.media == media.id && $0.end > clip.start && $0.start < clip.end && ($0.hides || shown($0)) }
                 .sorted { $0.hides && !$1.hides }.compactMap { Layer($0, media: media) }
-            let shot = Shot(timeRange: CMTimeRange(start: at, duration: length), track: film.trackID, from: range.start.seconds, speed: clip.speed, media: media, turn: turn, raw: size, layers: layers)
+            let shot = Shot(timeRange: CMTimeRange(start: at, duration: length), track: film.trackID, from: range.start.seconds, speed: clip.speed, media: media, turn: turn, raw: size, layers: layers, zooms: rec.edit.zooms.filter { $0.media == media.id }, fade: clip.fade)
             steps.append(Step(timeRange: shot.timeRange, base: shot))
             at = at + length
         }
@@ -107,7 +114,7 @@ enum VideoBuilder {
                 let range = time(p.start, p.end).intersection(whole), place = max(free, CMTime(seconds: p.at, preferredTimescale: 600))
                 guard range.duration > .zero else { continue }
                 let length = p.speed == 1 ? range.duration : CMTime(seconds: range.duration.seconds / p.speed, preferredTimescale: 600)
-                try await own.add(asset, range, at: place, speed: p.speed, volume: p.volume * track.volume, only: p.sounds, to: out)
+                try await own.add(asset, range, at: place, speed: p.speed, volume: p.volume * track.volume, fade: p.fade, only: p.sounds, to: out)
                 free = place + length
                 guard track.isVideo, let source = try await asset.loadTracks(withMediaType: .video).first else { continue }
                 if images == nil { images = out.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
@@ -119,7 +126,7 @@ enum VideoBuilder {
                 let lasts = p.speed == 1 ? shown.duration : CMTime(seconds: shown.duration.seconds / p.speed, preferredTimescale: 600)
                 if p.speed != 1 { images.scaleTimeRange(CMTimeRange(start: place + late, duration: shown.duration), toDuration: lasts) }
                 let layers = rec.edit.notes.filter { $0.media == media.id && $0.end > p.start && $0.start < p.end }.sorted { $0.hides && !$1.hides }.compactMap { Layer($0, media: media) }
-                overs.append(Shot(timeRange: CMTimeRange(start: place + late, duration: lasts), track: images.trackID, from: shown.start.seconds, speed: p.speed, media: media, turn: turn, raw: size, layers: layers, box: p.box))
+                overs.append(Shot(timeRange: CMTimeRange(start: place + late, duration: lasts), track: images.trackID, from: shown.start.seconds, speed: p.speed, media: media, turn: turn, raw: size, layers: layers, zooms: rec.edit.zooms.filter { $0.media == media.id }, fade: p.fade, late: late.seconds, box: p.box))
             }
         }
         // Un morceau dépasse la fin de la vidéo principale : la suite est sur fond noir.
@@ -217,6 +224,7 @@ enum VideoBuilder {
     /// Un morceau de fichier montré pendant un moment du montage.
     struct Shot: @unchecked Sendable {
         let timeRange: CMTimeRange, track: CMPersistentTrackID, from: Double, speed: Double, media: Media, turn: CGAffineTransform, raw: CGSize, layers: [Layer]
+        var zooms: [Zoom] = [], fade = Fade(nil, nil, length: 1), late = 0.0
         /// Place dans l'image, de 0 à 1, origine en haut à gauche.
         var box = CGRect(x: 0, y: 0, width: 1, height: 1)
 
@@ -240,11 +248,18 @@ enum VideoBuilder {
             layers.filter { !$0.note.hides && $0.note.shows(at: now) }.reduce(nil as CIImage?) { b, l in l.placed(on: b ?? CIImage(color: .clear).cropped(to: all), scale: media.scale) }?.cropped(to: all)
         }
         /// Met une image du fichier à sa place dans le montage.
-        func fitted(_ i: CIImage, in size: CGSize) -> CIImage {
+        func fitted(_ i: CIImage, in size: CGSize, at t: CMTime) -> CIImage {
             let r = CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
             let k = min(r.width / CGFloat(media.width), r.height / CGFloat(media.height))
-            return i.transformed(by: CGAffineTransform(scaleX: k, y: k), highQualityDownsample: true)
-                .transformed(by: CGAffineTransform(translationX: (r.midX - CGFloat(media.width) * k / 2).rounded(), y: (r.midY - CGFloat(media.height) * k / 2).rounded()))
+            let place = CGRect(x: (r.midX - CGFloat(media.width) * k / 2).rounded(), y: (r.midY - CGFloat(media.height) * k / 2).rounded(), width: CGFloat(media.width) * k, height: CGFloat(media.height) * k)
+            // Un zoom agrandit l'image dans la même place : ce qui dépasse est coupé.
+            let v = VideoEdit.view(zooms, at: moment(t), speed: speed), s = k / v.width
+            var o = i.transformed(by: CGAffineTransform(scaleX: s, y: s), highQualityDownsample: true)
+                .transformed(by: CGAffineTransform(translationX: place.minX - v.minX * CGFloat(media.width) * s, y: place.minY - (1 - v.maxY) * CGFloat(media.height) * s))
+            if v.width < 1 { o = o.cropped(to: place) }
+            let level = fade.level(at: late + (t - timeRange.start).seconds)
+            // Core Image mélange la lumière, pas ce que l'œil voit : sans cette courbe, le fondu irait trop vite.
+            return level >= 1 ? o : o.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: pow(level, 2.2))])
         }
     }
 
@@ -265,14 +280,14 @@ enum VideoBuilder {
         func image(at t: CMTime, in size: CGSize, _ frame: (CMPersistentTrackID) -> CIImage?) -> CIImage {
             let all = CGRect(origin: .zero, size: size)
             var i = CIImage(color: .black).cropped(to: all)
-            if let base, let f = frame(base.track) { i = base.fitted(base.upright(f, now: base.moment(t)), in: size).composited(over: i) }
+            if let base, let f = frame(base.track) { i = base.fitted(base.upright(f, now: base.moment(t)), in: size, at: t).composited(over: i) }
             for o in overs where o.timeRange.containsTime(t) {
                 guard let f = frame(o.track) else { continue }
                 let now = o.moment(t)
-                i = o.fitted(o.upright(f, now: now), in: size).composited(over: i)
-                if let m = o.marks(now: now) { i = o.fitted(m, in: size).composited(over: i) }
+                i = o.fitted(o.upright(f, now: now), in: size, at: t).composited(over: i)
+                if let m = o.marks(now: now) { i = o.fitted(m, in: size, at: t).composited(over: i) }
             }
-            if let base, let m = base.marks(now: base.moment(t)) { i = base.fitted(m, in: size).composited(over: i) }
+            if let base, let m = base.marks(now: base.moment(t)) { i = base.fitted(m, in: size, at: t).composited(over: i) }
             return i.cropped(to: all)
         }
     }

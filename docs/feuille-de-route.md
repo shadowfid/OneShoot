@@ -62,9 +62,11 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.27** Pistes dans le studio : son de la vidéo avec son onde, voix, musique, vidéos par-dessus. Enregistrement directement sur les pistes choisies. Enregistrement vidéo dans le widget.
 
+**0.28** Studio : zoom sur une zone, images fixes de la bibliothèque ou du Mac, fondus de l'image et du son. Les pistes suivent quand on coupe la vidéo principale.
+
 ## Plus tard, dans une version avancée
 
-- Studio vidéo : zoom sur une zone, images fixes, transitions
+- Studio vidéo : fondu d'un passage à l'autre, sous-titres
 
 ## Windows
 

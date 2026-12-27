@@ -124,3 +124,43 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
         #expect(CGRect(x: 0, y: 0, width: 1, height: 1).contains(b) && abs(b.width * 1920 / (b.height * 1080) - m.width / m.height) < 0.001)
     } }
 }
+
+@Test func tracksFollowTheirImages() {
+    var (e, voice, over) = tracked()
+    e.split(at: 4); e.split(at: 6)
+    let a = Piece(track: voice, media: other, at: 1, start: 0, end: 1), b = Piece(track: voice, media: other, at: 5, start: 0, end: 1), c = Piece(track: voice, media: other, at: 8, start: 0, end: 1), d = Piece(track: over, media: other, at: 11, start: 0, end: 1)
+    e.pieces = [a, b, c, d]
+    func at(_ x: VideoEdit) -> [Double] { x.pieces.map(\.at) }
+    var n = e
+    n.removeClip(n.clips[1].id); n.follow(e)
+    #expect(at(n) == [1, 4, 6, 9]) // celui du milieu se pose à la coupe
+    n = e; n.moveClip(n.clips[2].id, to: 0); n.follow(e)
+    #expect(at(n) == [5, 9, 2, 11])
+    n = e; n.clips[0].speed = 2; n.follow(e)
+    #expect(at(n) == [0.5, 3, 6, 9])
+    n = e; n.trim(n.clips[0].id, start: 2, limit: 10); n.follow(e)
+    #expect(at(n) == [0, 3, 6, 9])
+    n = e; n.clips.append(Clip(media: other, start: 0, end: 5)); n.follow(e)
+    #expect(at(n) == at(e)) // un ajout à la fin ne déplace rien
+    n = e; n.clips[1].volume = 0; n.follow(e)
+    #expect(at(n) == at(e))
+}
+
+@Test func zoomsApproachAndStayInside() {
+    let z = Zoom(media: film, start: 2, end: 6, area: CGRect(x: 0.9, y: -0.2, width: 0.3, height: 0.1))
+    #expect(abs(z.area.width - 0.3) < 0.001 && z.area.width == z.area.height && abs(z.area.maxX - 1) < 0.001 && z.area.minY == 0)
+    #expect(z.amount(at: 1.9, speed: 1) == 0 && z.amount(at: 2, speed: 1) == 0 && z.amount(at: 4, speed: 1) == 1 && z.amount(at: 6, speed: 1) == 0)
+    #expect(abs(z.amount(at: 2.3, speed: 1) - 0.5) < 0.001 && abs(z.amount(at: 2.6, speed: 2) - 0.5) < 0.001)
+    let e = { var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)]); e.zooms = [z]; return e }()
+    #expect(abs(e.view(of: film, at: 4, speed: 1).minX - z.area.minX) < 0.0001 && abs(e.view(of: film, at: 4, speed: 1).width - z.area.width) < 0.0001 && e.view(of: other, at: 4, speed: 1).width == 1 && e.spans(z) == [2...6])
+}
+
+@Test func fadesFitTheirClip() {
+    let f = Fade(1, 2, length: 10), short = Fade(2, 2, length: 2)
+    #expect(f.level(at: 0) == 0 && f.level(at: 0.5) == 0.5 && f.level(at: 5) == 1 && f.level(at: 9) == 0.5)
+    #expect(short.into == 1 && short.out == 1 && Fade(nil, nil, length: 3).level(at: 0) == 1)
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
+    e.clips[0].fadeIn = 1; e.clips[0].fadeOut = 2
+    e.split(at: 5)
+    #expect(e.clips[0].fadeIn == 1 && e.clips[0].fadeOut == nil && e.clips[1].fadeIn == nil && e.clips[1].fadeOut == 2)
+}

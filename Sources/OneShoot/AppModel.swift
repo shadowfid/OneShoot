@@ -285,6 +285,8 @@ final class AppModel: ObservableObject {
         stampFiles = store.stamps()
         undo.levelsOfUndo = 200
         videos.fail = { [weak self] in self?.error = $0 }
+        videos.captures = { [weak self] in self?.captures.sorted { $0.createdAt > $1.createdAt }.prefix(12).map { ($0.id, $0.title) } ?? [] }
+        videos.picture = { [weak self] id in self?.rendered(id).map { ($0.0, $0.1.scale) } }
         readTexts()
     }
 
