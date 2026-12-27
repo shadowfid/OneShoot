@@ -78,10 +78,14 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15
 
+## Mac App Store
+
+Plus tard. OneShoot reste d'abord sur GitHub. Les étapes, les risques et les décisions sont dans [app-store.md](app-store.md).
+
 ## Windows
 
 L'interface et la capture sont à réécrire : celles du Mac reposent sur des outils d'Apple. Le format des captures (`original.png` et `capture.json`) est simple à relire et peut rester commun aux deux versions.
 
 ## Installation sur plusieurs Mac
 
-Une signature Apple Developer (abonnement payant) supprimerait l'alerte au premier lancement.
+À partir de la 0.33, l'app est signée et validée par Apple : l'alerte au premier lancement disparaît.
