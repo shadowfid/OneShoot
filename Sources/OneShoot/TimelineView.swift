@@ -448,7 +448,7 @@ final class TimelineStrip: NSView {
             for k in Marker.Kind.allCases { add(k.title, to: kinds) { var n = f.marker; n.chosen = k; videos.update(n); videos.commit(tr("Changer le repère")) }.state = f.marker.kind == k ? .on : .off }
             let sort = NSMenuItem(title: tr("Sorte"), action: nil, keyEquivalent: ""); sort.submenu = kinds; m.addItem(sort)
             let colors = NSMenu(); colors.autoenablesItems = false
-            for (c, name) in Theme.inks { add(name, to: colors) { var n = f.marker; n.color = c; videos.update(n); videos.commit(tr("Changer la couleur")) }.state = f.marker.color == c ? .on : .off }
+            for (c, name) in Theme.markerInks { let i = add(name, to: colors) { videos.paint(f.marker, c) }; i.state = f.marker.color == c ? .on : .off; i.image = Theme.dot(c) }
             let i = NSMenuItem(title: tr("Couleur"), action: nil, keyEquivalent: ""); i.submenu = colors; m.addItem(i)
             m.addItem(.separator())
             _ = add(tr("Supprimer le repère")) { videos.pick = .marker(f.marker.id); videos.removePicked() }
@@ -457,6 +457,9 @@ final class TimelineStrip: NSView {
             _ = add(tr("Poser un repère ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row) }
             _ = add(tr("Poser un début ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, .start) }
             _ = add(tr("Poser une fin ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, .end) }
+            let colors = NSMenu(); colors.autoenablesItems = false
+            for (c, name) in Theme.markerInks { add(name, to: colors) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, ink: c) }.image = Theme.dot(c) }
+            let i = NSMenuItem(title: tr("Poser un repère de couleur"), action: nil, keyEquivalent: ""); i.submenu = colors; m.addItem(i)
         }
         return m
     }

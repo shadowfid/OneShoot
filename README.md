@@ -86,6 +86,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌘A | Choisir tous les éléments |
 | ⌘ pendant un déplacement | Déplacer sans aimant |
 | ⌥⌘↑ / ⌥⌘↓ | Mettre l'élément devant / derrière |
+| 1 à 8 | Studio vidéo : poser un repère de cette couleur |
 | M, puis ↑ / ↓ | Studio vidéo : poser un repère, puis aller au précédent / au suivant |
 | Maj pendant le tracé | Carré ou cercle, flèche à 45° |
 

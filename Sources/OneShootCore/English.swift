@@ -381,7 +381,7 @@ Raccourcir : tirez le bord d’un passage dans la frise.⇥Shorten: drag the edg
 Changer l’ordre : glissez un passage.⇥Change the order: drag a clip.
 Annoter : choisissez un outil à gauche, puis dessinez sur l’image.⇥Annotate: choose a tool on the left, then draw on the image.
 Ajouter une voix, une musique ou un sous-titre : « Ajouter ».⇥Add a voice, music or a caption: “Add”.
-Poser un repère : touche M, ou I pour un début et O pour une fin. ↑ et ↓ vont de l’un à l’autre.⇥Place a marker: M key, or I for a start and O for an end. ↑ and ↓ go from one to the next.
+Poser un repère : touche M, 1 à 8 pour choisir sa couleur, I pour un début et O pour une fin. ↑ et ↓ vont de l’un à l’autre.⇥Place a marker: M key, 1 to 8 to choose its color, I for a start and O for an end. ↑ and ↓ go from one to the next.
 Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer ».⇥Record on a track: turn on its red circle, then “Record”.
 Vos fichiers d’origine ne changent jamais.⇥Your original files never change.
 Passage⇥Clip
@@ -435,6 +435,12 @@ Repère précédent (↑)⇥Previous marker (↑)
 Repère suivant (↓)⇥Next marker (↓)
 Les repères ne se voient pas dans la vidéo exportée.⇥Markers do not appear in the exported video.
 Repères⇥Markers
+Poser un repère de couleur⇥Place Colored Marker
+Couleur des prochains repères⇥Color of Next Markers
+Différente à chaque fois⇥Different each time
+Violet⇥Purple
+Turquoise⇥Turquoise
+Rose⇥Pink
 Poser un repère ici⇥Place a marker here
 À la tête de lecture (M)⇥At the playhead (M)
 Copier la liste⇥Copy the list

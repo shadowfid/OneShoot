@@ -27,6 +27,8 @@ public struct Marker: Codable, Identifiable, Equatable, Sendable {
         guard t.isEmpty else { return t }
         switch kind { case .point: return tr("Repère"); case .start: return tr("Début"); case .end: return tr("Fin") }
     }
+    /// Couleurs des repères, dans l'ordre où elles sont prises : deux voisines ne se ressemblent pas.
+    public static let palette: [RGBA] = [.orange, .blue, .green, .red, RGBA(0.56, 0.32, 0.86), .yellow, RGBA(0.05, 0.68, 0.70), RGBA(0.93, 0.36, 0.62)]
     private var words: [String] { name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.map(String.init) }
     private static let starts: Set = ["debut", "start", "begin", "beginning"], ends: Set = ["fin", "end"]
     /// « Début de la narration » ouvre un passage, « Fin de la narration » le ferme.
@@ -98,16 +100,24 @@ extension VideoEdit {
     }
     /// Pose un repère, sur la première piste de repères si aucune n'est précisée. Elle est créée s'il n'y en a pas.
     /// Renvoie celui qui s'y trouve déjà, le cas échéant.
-    public mutating func addMarker(at t: Double, on track: UUID? = nil) -> UUID {
+    /// Sans couleur précisée, il prend celle qui a le moins servi.
+    public mutating func addMarker(at t: Double, on track: UUID? = nil, color: RGBA? = nil) -> UUID {
         let home = markerTracks.first { $0.id == track } ?? markerTracks.first ?? MarkerTrack(name: tr("Repères"))
         if !markerTracks.contains(where: { $0.id == home.id }) { markerTracks.append(home) }
         if let near = spots(on: home.id).first(where: { abs($0.at - t) < 0.04 }) { return near.marker.id }
-        // Même couleur que les autres de la piste ; une couleur différente d'une piste à l'autre.
-        let colors: [RGBA] = [.orange, .blue, .green, .yellow]
-        let color = markers.last { $0.track == home.id }?.color ?? colors[(markerTracks.firstIndex { $0.id == home.id } ?? 0) % colors.count]
-        let m = anchored(Marker(track: home.id, time: 0, color: color), at: t)
+        let m = anchored(Marker(track: home.id, time: 0, color: color ?? freshColor), at: t)
         markers.append(m)
         return m.id
+    }
+    private var freshColor: RGBA {
+        let used = Marker.palette.map { c in markers.filter { $0.color == c }.count }
+        return Marker.palette[used.firstIndex(of: used.min()!)!]
+    }
+    /// Une fin prend la couleur du début qu'elle ferme.
+    public mutating func matchColor(_ id: UUID) {
+        guard let i = markers.firstIndex(where: { $0.id == id }), markers[i].kind == .end,
+              let s = stretches(on: markers[i].track).first(where: { $0.end.id == id }) else { return }
+        markers[i].color = s.start.color
     }
     @discardableResult public mutating func addMarkerTrack() -> UUID {
         let used = Set(markerTracks.map(\.name)), base = tr("Repères")

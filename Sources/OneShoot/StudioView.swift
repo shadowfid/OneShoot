@@ -131,7 +131,7 @@ private struct Inspector: View {
     @ViewBuilder private var tips: some View {
         title(tr("Montage"))
         ForEach([tr("Couper : placez le trait rouge, puis « Couper ici »."), tr("Raccourcir : tirez le bord d’un passage dans la frise."), tr("Changer l’ordre : glissez un passage."),
-                 tr("Annoter : choisissez un outil à gauche, puis dessinez sur l’image."), tr("Ajouter une voix, une musique ou un sous-titre : « Ajouter »."), tr("Poser un repère : touche M, ou I pour un début et O pour une fin. ↑ et ↓ vont de l’un à l’autre."), tr("Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer »."), tr("Vos fichiers d’origine ne changent jamais.")], id: \.self) {
+                 tr("Annoter : choisissez un outil à gauche, puis dessinez sur l’image."), tr("Ajouter une voix, une musique ou un sous-titre : « Ajouter »."), tr("Poser un repère : touche M, 1 à 8 pour choisir sa couleur, I pour un début et O pour une fin. ↑ et ↓ vont de l’un à l’autre."), tr("Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer »."), tr("Vos fichiers d’origine ne changent jamais.")], id: \.self) {
             Text($0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -189,12 +189,12 @@ private struct Inspector: View {
     @ViewBuilder private func marker(_ m: Marker) -> some View {
         title(tr("Repère"))
         TextField(tr("Ex. : Début de la narration"), text: Binding(get: { m.name }, set: { var n = m; n.name = $0; videos.update(n) }))
-            .textFieldStyle(.roundedBorder).focused($writing).onSubmit { videos.commit(tr("Nommer le repère")); writing = false }
-            .onChange(of: writing) { _, on in if !on { videos.commit(tr("Nommer le repère")) } }
+            .textFieldStyle(.roundedBorder).focused($writing).onSubmit { videos.named(m.id); writing = false }
+            .onChange(of: writing) { _, on in if !on { videos.named(m.id) } }
             .onChange(of: videos.naming, initial: true) { _, id in if id == m.id { writing = true; videos.naming = nil } }
         Picker(tr("Sorte"), selection: Binding(get: { m.kind }, set: { var n = m; n.chosen = $0; videos.update(n); videos.commit(tr("Changer le repère")) })) { ForEach(Marker.Kind.allCases, id: \.self) { Text($0.title).tag($0) } }
             .pickerStyle(.segmented).labelsHidden()
-        swatches(m.color) { var n = m; n.color = $0; videos.update(n); videos.commit(tr("Changer la couleur")) }
+        swatches(m.color, Theme.markerInks, 18) { videos.paint(m, $0) }
         if videos.state.markerTracks.count > 1 {
             VStack(alignment: .leading, spacing: 6) {
                 label(tr("Piste"))
@@ -250,11 +250,11 @@ private struct Inspector: View {
             }
         }
     }
-    private func swatches(_ now: RGBA, _ set: @escaping (RGBA) -> Void) -> some View {
-        HStack(spacing: 5) {
-            ForEach(Theme.inks, id: \.1) { c, name in
+    private func swatches(_ now: RGBA, _ inks: [(RGBA, String)] = Theme.inks, _ size: CGFloat = 20, _ set: @escaping (RGBA) -> Void) -> some View {
+        HStack(spacing: size < 20 ? 3 : 5) {
+            ForEach(inks, id: \.1) { c, name in
                 Button { set(c) } label: {
-                    Circle().fill(Color(nsColor: c.nsColor)).frame(width: 20, height: 20).overlay(Circle().strokeBorder(Theme.line)).padding(2)
+                    Circle().fill(Color(nsColor: c.nsColor)).frame(width: size, height: size).overlay(Circle().strokeBorder(Theme.line)).padding(2)
                         .overlay(Circle().strokeBorder(now == c ? Theme.navy : .clear, lineWidth: 2))
                 }
                 .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(now == c ? .isSelected : [])

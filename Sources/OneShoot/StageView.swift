@@ -11,6 +11,11 @@ func studioKey(_ e: NSEvent, _ v: VideoModel, _ p: Playback) -> Bool {
     if e.charactersIgnoringModifiers?.lowercased() == "m" { v.addMarker(at: p.head.time, name: !p.head.playing); return true }
     // Comme dans les logiciels de montage : I pour l'entrée, O pour la sortie.
     if let k = ["i": Marker.Kind.start, "o": .end][e.charactersIgnoringModifiers?.lowercased() ?? ""] { v.addMarker(at: p.head.time, k, name: !p.head.playing); return true }
+    // 1 à 8 : un repère de cette couleur. D'après la place de la touche : sur un clavier français, les chiffres demandent Maj.
+    if let i = [18, 19, 20, 21, 23, 22, 26, 28].firstIndex(of: e.keyCode) ?? [83, 84, 85, 86, 87, 88, 89, 91].firstIndex(of: e.keyCode) {
+        v.addMarker(at: p.head.time, ink: Marker.palette[i], name: !p.head.playing)
+        return true
+    }
     switch e.keyCode {
     case 49: v.play(p)
     case 51, 117: v.removePicked()

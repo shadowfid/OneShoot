@@ -159,6 +159,16 @@ struct MarkerMenu: View {
             Button(tr("Poser un repère ici (M)")) { playback.pause(); videos.addMarker(at: playback.head.time) }
             Button(tr("Poser un début ici (I)")) { playback.pause(); videos.addMarker(at: playback.head.time, .start) }
             Button(tr("Poser une fin ici (O)")) { playback.pause(); videos.addMarker(at: playback.head.time, .end) }
+            Menu(tr("Poser un repère de couleur")) {
+                ForEach(Array(Theme.markerInks.enumerated()), id: \.offset) { i, ink in
+                    Button { playback.pause(); videos.addMarker(at: playback.head.time, ink: ink.0) } label: { Label { Text("\(ink.1) (\(i + 1))") } icon: { Image(nsImage: Theme.dot(ink.0)) } }
+                }
+            }
+            Picker(tr("Couleur des prochains repères"), selection: $videos.markerInk) {
+                Text(tr("Différente à chaque fois")).tag(RGBA?.none)
+                ForEach(Theme.markerInks, id: \.1) { c, name in Label { Text(name) } icon: { Image(nsImage: Theme.dot(c)) }.tag(RGBA?.some(c)) }
+            }
+            .pickerStyle(.menu)
             Button(tr("Nouvelle piste de repères")) { videos.addMarkerTrack() }
             ForEach(videos.state.markerTracks) { t in
                 let spots = videos.state.spots(on: t.id)

@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 final class VideoModel: ObservableObject {
     let store: VideoStore
     private let defaults: UserDefaults
+    /// Couleur des prochains repères ; aucune : une différente à chaque fois.
+    @Published var markerInk: RGBA? { didSet { defaults.set(markerInk.flatMap { Marker.palette.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, forKey: "couleurRepere") } }
     @Published private(set) var records: [VideoRecord] = []
     /// Vidéo ouverte ; sinon la liste est affichée.
     @Published private(set) var current: UUID?
@@ -51,6 +53,8 @@ final class VideoModel: ObservableObject {
     init(store: VideoStore, defaults: UserDefaults) {
         self.store = store; self.defaults = defaults
         options = RecordOptions.saved(defaults)
+        let ink = defaults.integer(forKey: "couleurRepere")
+        markerInk = Marker.palette.indices.contains(ink - 1) ? Marker.palette[ink - 1] : nil
         follows = !defaults.bool(forKey: "pistesFixes")
         bin = { try store.trash($0) }
         records = store.load()
@@ -243,15 +247,33 @@ final class VideoModel: ObservableObject {
     }
 
     /// Pose un repère, sur la piste de repères choisie s'il y en a une. `name` : on écrit aussitôt son étiquette.
-    func addMarker(at t: Double, on track: UUID? = nil, _ kind: Marker.Kind? = nil, name: Bool = true) {
+    /// `ink` : la couleur voulue ; sinon celle du menu, ou une nouvelle à chaque fois.
+    func addMarker(at t: Double, on track: UUID? = nil, _ kind: Marker.Kind? = nil, ink: RGBA? = nil, name: Bool = true) {
         commit(tr("Modifier"))
         var home = track ?? pickedMarker?.track
         if home == nil, case .markers(let id) = pick { home = id }
-        let id = state.addMarker(at: t, on: home)
-        if let kind, var m = state.markers.first(where: { $0.id == id }) { m.chosen = kind; update(m) }
+        let known = Set(state.markers.map(\.id)), wanted = ink ?? markerInk, id = state.addMarker(at: t, on: home, color: wanted)
+        if var m = state.markers.first(where: { $0.id == id }) {
+            if let kind { m.chosen = kind }
+            if let ink { m.color = ink } // il y en avait déjà un ici : il change de couleur
+            update(m)
+        }
+        if wanted == nil, !known.contains(id) { freeInks.insert(id) } else if ink != nil { freeInks.remove(id) }
+        matchInk(id)
         pick = .marker(id); tool = .select
         commit(tr("Poser un repère"))
         if name { naming = id }
+    }
+    /// Repères dont la couleur est venue toute seule : une fin peut alors prendre celle de son début.
+    private var freeInks: Set<UUID> = []
+    private func matchInk(_ id: UUID) { if freeInks.contains(id) { state.matchColor(id) } }
+    /// L'étiquette est écrite : « Fin de la voix » prend la couleur de « Début de la voix ».
+    func named(_ id: UUID) { matchInk(id); commit(tr("Nommer le repère")) }
+    func paint(_ m: Marker, _ c: RGBA) {
+        var m = m
+        m.color = c
+        freeInks.remove(m.id)
+        update(m); commit(tr("Changer la couleur"))
     }
     /// Pose la fin d'un passage à ce moment, avec l'étiquette et la couleur de son début.
     func closeStretch(_ start: Marker, at t: Double) {

@@ -80,6 +80,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.34.2** Après la réparation, OneShoot guide pour redonner l'accord, sans proposer de réparer encore.
 
+**0.35** Studio : repères de huit couleurs, choisies en les posant (touches 1 à 8, ou clic droit). Sans choix, chaque repère prend une couleur différente, et une fin celle de son début.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

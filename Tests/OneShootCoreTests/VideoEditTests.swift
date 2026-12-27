@@ -196,6 +196,22 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     #expect(parts.count > 4 && parts.allSatisfy { $0.text.count <= 76 && $0.end - $0.start <= 5.1 })
 }
 
+@Test func markersTakeDifferentColours() throws {
+    var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 60)])
+    for i in 0..<9 { _ = e.addMarker(at: Double(i) * 2) }
+    #expect(e.markers.prefix(8).map(\.color) == Marker.palette && e.markers[8].color == Marker.palette[0])
+    let chosen = e.addMarker(at: 30, color: .blue)
+    #expect(e.markers.last?.id == chosen && e.markers.last?.color == .blue)
+    // Une fin prend la couleur de son début ; seule, elle garde la sienne.
+    e.markers = []
+    let a = e.addMarker(at: 5), b = e.addMarker(at: 9)
+    e.markers[1].chosen = .end
+    e.matchColor(b); #expect(e.markers[1].color != e.markers[0].color)
+    e.markers[0].chosen = .start
+    e.matchColor(b); #expect(e.markers[1].color == e.markers[0].color)
+    e.matchColor(a); #expect(e.markers[0].color == Marker.palette[0])
+}
+
 @Test func markersFollowTheCuts() throws {
     var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10), Clip(media: other, start: 0, end: 10, speed: 2)]) // 10 s, puis 5 s
     let a = e.addMarker(at: 4), b = e.addMarker(at: 12), same = e.addMarker(at: 4.01)
