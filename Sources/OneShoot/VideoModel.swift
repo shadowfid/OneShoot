@@ -625,7 +625,7 @@ final class VideoModel: ObservableObject {
         guard progress == nil, let r = records.first(where: { $0.id == id }) else { return }
         let p = NSSavePanel()
         p.allowedContentTypes = [format.type]
-        p.nameFieldStringValue = r.title.components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: "-")
+        p.nameFieldStringValue = Self.fileName(r.title)
         guard p.runModal() == .OK, let url = p.url else { return }
         export(id, format, part: part, to: url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
@@ -643,6 +643,48 @@ final class VideoModel: ObservableObject {
                 try await VideoExport.write(r, store, format, to: url) { v in Task { @MainActor in if self?.progress != nil { self?.progress = v } } }
                 self?.progress = nil
                 done()
+            } catch {
+                self?.progress = nil
+                if !Task.isCancelled { self?.fail(tr("L’export a échoué. \(error.localizedDescription)")) }
+            }
+        }
+    }
+    static func fileName(_ s: String) -> String { String(s.components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: "-").prefix(120)) }
+
+    /// Un fichier par passage, dans un dossier choisi.
+    func exportPassages(_ id: UUID, _ format: VideoFormat, on track: UUID? = nil) {
+        commit(tr("Modifier"))
+        guard progress == nil else { return }
+        let p = NSOpenPanel()
+        p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true
+        p.message = tr("Choisissez le dossier où écrire les passages")
+        p.prompt = tr("Exporter ici")
+        guard p.runModal() == .OK, let dir = p.url else { return }
+        exportPassages(id, format, on: track, to: dir) { NSWorkspace.shared.activateFileViewerSelecting($0) }
+    }
+    func exportPassages(_ id: UUID, _ format: VideoFormat, on track: UUID? = nil, to dir: URL, done: @escaping ([URL]) -> Void = { _ in }) {
+        guard progress == nil, let whole = records.first(where: { $0.id == id }) else { return }
+        // Un passage après la fin de la vidéo principale n'a pas d'image à écrire.
+        let parts = whole.edit.passages(on: track).compactMap { p in whole.edit.excerpt(p.from, p.to).map { (p.name, $0) } }
+        guard !parts.isEmpty else { fail(tr("Ce passage est après la fin de la vidéo principale.")); return }
+        progress = 0
+        let store = store, count = Double(parts.count)
+        exportTask = Task { [weak self] in
+            var written: [URL] = []
+            do {
+                for (i, part) in parts.enumerated() {
+                    try Task.checkCancellation()
+                    var r = whole
+                    r.edit = part.1
+                    // Rien n'est remplacé dans le dossier : un nom déjà pris reçoit un numéro.
+                    let base = Self.fileName("\(i < 9 ? "0" : "")\(i + 1) - \(part.0)"), ext = format == .gif ? "gif" : "mp4"
+                    var url = dir.appendingPathComponent("\(base).\(ext)"), n = 2
+                    while FileManager.default.fileExists(atPath: url.path) { url = dir.appendingPathComponent("\(base) \(n).\(ext)"); n += 1 }
+                    try await VideoExport.write(r, store, format, to: url) { v in Task { @MainActor in if self?.progress != nil { self?.progress = (Double(i) + v) / count } } }
+                    written.append(url)
+                }
+                self?.progress = nil
+                done(written)
             } catch {
                 self?.progress = nil
                 if !Task.isCancelled { self?.fail(tr("L’export a échoué. \(error.localizedDescription)")) }

@@ -196,6 +196,21 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     #expect(parts.count > 4 && parts.allSatisfy { $0.text.count <= 76 && $0.end - $0.start <= 5.1 })
 }
 
+@Test func passagesAreNamedAfterTheirStart() throws {
+    var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 60)])
+    func put(_ t: Double, _ name: String, on track: UUID? = nil) { let id = e.addMarker(at: t, on: track); e.markers[e.markers.firstIndex { $0.id == id }!].name = name }
+    put(20, "Début de la voix"); put(25, "Fin de la voix"); put(30, "Début"); put(35, "Fin"); put(40, "Start of the demo"); put(45, "End of the demo"); put(50, "Début : l’accueil"); put(55, "Fin")
+    let other = e.addMarkerTrack()
+    put(2, "Début du ticket", on: other); put(4, "Fin du ticket", on: other)
+    #expect(e.passages().map(\.name) == ["ticket", "voix", "Passage", "demo", "l’accueil"] && e.passages().map(\.from) == [2, 20, 30, 40, 50])
+    #expect(e.passages(on: other).map(\.to) == [4])
+    // La liste d'une seule couleur, et les couleurs présentes.
+    e.markers = []
+    let home = e.markerTracks[0].id
+    _ = e.addMarker(at: 3, on: home, color: .blue); _ = e.addMarker(at: 6, on: home, color: .white); _ = e.addMarker(at: 9, on: home, color: .blue)
+    #expect(e.colors(on: home) == [.blue, .white] && e.list(of: home, color: .blue) == "0:03 Repère\n0:09 Repère" && e.list(of: home).split(separator: "\n").count == 3)
+}
+
 @Test func markersTakeDifferentColours() throws {
     var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 60)])
     for i in 0..<9 { _ = e.addMarker(at: Double(i) * 2) }

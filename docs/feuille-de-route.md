@@ -82,6 +82,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.35** Studio : repères de huit couleurs, choisies en les posant (touches 1 à 8, ou clic droit). Sans choix, chaque repère prend une couleur différente, et une fin celle de son début.
 
+**0.36** Studio : exporter tous les passages d'un coup, un fichier chacun. Liste des repères filtrée par couleur.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

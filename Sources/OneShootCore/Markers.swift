@@ -37,6 +37,19 @@ public struct Marker: Codable, Identifiable, Equatable, Sendable {
         guard let w = words.first else { return .point }
         return Self.starts.contains(w) ? .start : Self.ends.contains(w) ? .end : .point
     }
+    /// Nom du passage ouvert par ce début, sans « Début de la ».
+    var passage: String {
+        var w = name.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let first = w.first, Marker(track: track, time: 0, name: first).kind == .start else { return w.isEmpty ? tr("Passage") : w.joined(separator: " ") }
+        w.removeFirst()
+        if let k = w.first?.lowercased(), ["de", "du", "des", "of"].contains(k) {
+            w.removeFirst()
+            if k == "de" || k == "of", let k = w.first?.lowercased(), ["la", "the"].contains(k) { w.removeFirst() }
+        }
+        if let k = w.first { for e in ["d’", "d'", "l’", "l'"] where k.lowercased().hasPrefix(e) && k.count > 2 { w[0] = String(k.dropFirst(2)); break } }
+        while let k = w.first, k.allSatisfy({ !$0.isLetter && !$0.isNumber }) { w.removeFirst() }
+        return w.isEmpty ? tr("Passage") : w.joined(separator: " ")
+    }
     /// Ce dont parle l'étiquette, sans « début » ni « fin ».
     var subject: [String] { let w = words; return w.first.map { Self.starts.contains($0) || Self.ends.contains($0) } == true ? Array(w.dropFirst()) : w }
 }
@@ -64,6 +77,15 @@ extension VideoEdit {
             out.append((s.marker, all[e].marker, s.at, all[e].at))
         }
         return out
+    }
+    /// Tous les passages du montage, ou d'une piste, avec un nom : « Début de la narration » donne « narration ».
+    public func passages(on track: UUID? = nil) -> [(name: String, from: Double, to: Double)] {
+        markerTracks.filter { track == nil || $0.id == track }.flatMap { stretches(on: $0.id) }.sorted { $0.from < $1.from }.map { ($0.start.passage, $0.from, $0.to) }
+    }
+    /// Couleurs des repères visibles d'une piste, dans l'ordre de la palette.
+    public func colors(on track: UUID) -> [RGBA] {
+        let used = Set(spots(on: track).map(\.marker.color))
+        return Marker.palette.filter(used.contains) + used.subtracting(Marker.palette).sorted { ($0.r, $0.g, $0.b) < ($1.r, $1.g, $1.b) }
     }
     /// Le montage réduit à ce passage. Rien s'il n'y a plus d'image de la vidéo principale.
     public func excerpt(_ a: Double, _ b: Double) -> VideoEdit? {
@@ -135,5 +157,5 @@ extension VideoEdit {
         return forward ? all.first { $0.at > t + 0.02 } : all.last { $0.at < t - 0.02 }
     }
     /// « 0:12 Le ticket », un repère par ligne.
-    public func list(of track: UUID) -> String { spots(on: track).map { "\(clock($0.at)) \($0.marker.label)" }.joined(separator: "\n") }
+    public func list(of track: UUID, color: RGBA? = nil) -> String { spots(on: track).filter { color == nil || $0.marker.color == color }.map { "\(clock($0.at)) \($0.marker.label)" }.joined(separator: "\n") }
 }

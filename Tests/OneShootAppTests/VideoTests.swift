@@ -351,6 +351,35 @@ struct VideoTests {
         p.stop()
     }
 
+    @Test func everyPassageGetsItsFile() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        for (a, b, n) in [(0.2, 0.7, "Début de la voix"), (1.0, 1.8, "Début : prix/total")] {
+            v.addMarker(at: a, .start, name: false)
+            var s = try #require(v.pickedMarker)
+            s.name = n; v.update(s); v.closeStretch(s, at: b)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-passages-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Un fichier déjà là n'est pas remplacé.
+        let old = dir.appendingPathComponent("01 - voix.mp4")
+        try Data("à garder".utf8).write(to: old)
+        var written: [URL] = []
+        v.exportPassages(id, .light, to: dir) { written = $0 }
+        #expect(v.progress != nil)
+        await v.finishExport()
+        #expect(written.map(\.lastPathComponent) == ["01 - voix 2.mp4", "02 - prix-total.mp4"] && v.progress == nil)
+        #expect(try Data(contentsOf: old) == Data("à garder".utf8))
+        for (u, long) in zip(written, [0.5, 0.8]) { #expect(abs(try await AVURLAsset(url: u).load(.duration).seconds - long) < 0.1) }
+        // Arrêté, il n'annonce rien et rend la main.
+        written = []
+        v.exportPassages(id, .light, to: dir) { written = $0 }
+        v.cancelExport(); await v.finishExport()
+        #expect(written.isEmpty && v.progress == nil)
+    }
+
     @Test func markersArePlacedWithTheirColour() async throws {
         let (v, id, clean) = try await model()
         defer { clean() }
@@ -974,6 +1003,7 @@ struct VideoTests {
         m.videos.addMarkerTrack(); m.videos.addMarker(at: 3, name: false)
         if var k = m.videos.pickedMarker { k.name = "Musique plus forte"; m.videos.update(k); m.videos.commit("Nom") }
         try await shoot("studio-reperes", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        for (t, text) in [(0.0, "Début du ticket"), (0.2, "Fin du ticket")] { m.videos.addMarker(at: t, on: m.videos.state.markerTracks[0].id, name: false); if var k = m.videos.pickedMarker { k.name = text; m.videos.update(k); m.videos.named(k.id) } }
         m.videos.pick = .markers(m.videos.state.markerTracks[0].id)
         try await shoot("studio-liste", RootView(model: m) { _ in }, CGSize(width: 990, height: 700))
         m.videos.pick = .clip(m.videos.state.clips[0].id)

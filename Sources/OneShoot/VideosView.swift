@@ -138,6 +138,13 @@ struct ExportItems: View {
             ForEach(VideoFormat.allCases, id: \.self) { f in
                 Button(f.fits(record.edit.length) ? f.label : tr("GIF animé : une minute au plus")) { videos.export(record.id, f) }.disabled(videos.progress != nil || !f.fits(record.edit.length))
             }
+            let all = record.edit.passages()
+            if !all.isEmpty {
+                Divider()
+                Menu(tr("Chaque passage à part (\(all.count))")) {
+                    ForEach(VideoFormat.allCases, id: \.self) { f in Button(f.label) { videos.exportPassages(record.id, f) }.disabled(videos.progress != nil || !all.allSatisfy { f.fits($0.to - $0.from) }) }
+                }
+            }
         }
     }
 }

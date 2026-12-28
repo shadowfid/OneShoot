@@ -435,6 +435,14 @@ Repère précédent (↑)⇥Previous marker (↑)
 Repère suivant (↓)⇥Next marker (↓)
 Les repères ne se voient pas dans la vidéo exportée.⇥Markers do not appear in the exported video.
 Repères⇥Markers
+Chaque passage à part ({1})⇥Each Passage Separately ({1})
+Choisissez le dossier où écrire les passages⇥Choose the folder for the passages
+Exporter ici⇥Export Here
+Exporter les {1} passages⇥Export {1} Passages
+Un fichier par passage, dans le dossier de votre choix⇥One file per passage, in the folder you choose
+Montrer tous les repères⇥Show all markers
+Seulement cette couleur : {1}⇥Only this color: {1}
+Tous⇥All
 Poser un repère de couleur⇥Place Colored Marker
 Couleur des prochains repères⇥Color of Next Markers
 Différente à chaque fois⇥Different each time

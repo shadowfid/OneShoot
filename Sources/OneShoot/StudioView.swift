@@ -186,6 +186,7 @@ private struct Inspector: View {
         Button(tr("Supprimer")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
 
+    @ViewState private var inkOnly: RGBA?
     @ViewBuilder private func marker(_ m: Marker) -> some View {
         title(tr("Repère"))
         TextField(tr("Ex. : Début de la narration"), text: Binding(get: { m.name }, set: { var n = m; n.name = $0; videos.update(n) }))
@@ -219,20 +220,47 @@ private struct Inspector: View {
         Button(tr("Supprimer")) { videos.removePicked() }.buttonStyle(BoxButton())
         Divider()
         list(m.track, m.id)
+        passages(m.track)
         label(tr("Les repères ne se voient pas dans la vidéo exportée.")).fixedSize(horizontal: false, vertical: true)
+    }
+    /// Tous les passages de la piste, un fichier chacun.
+    @ViewBuilder private func passages(_ track: UUID) -> some View {
+        let all = videos.state.passages(on: track)
+        if all.count > 1 {
+            Menu(tr("Exporter les \(all.count) passages")) {
+                ForEach(VideoFormat.allCases, id: \.self) { f in Button(f.label) { playback.pause(); videos.exportPassages(record.id, f, on: track) }.disabled(!all.allSatisfy { f.fits($0.to - $0.from) }) }
+            }
+            .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.progress != nil).help(tr("Un fichier par passage, dans le dossier de votre choix"))
+        }
     }
     @ViewBuilder private func markers(_ id: UUID) -> some View {
         title(videos.state.markerTracks.first { $0.id == id }?.name ?? tr("Repères"))
         list(id, nil)
         Button(tr("Poser un repère ici")) { playback.pause(); videos.addMarker(at: playback.head.time, on: id) }.buttonStyle(BoxButton(filled: true)).help(tr("À la tête de lecture (M)"))
+        passages(id)
         if !videos.state.spots(on: id).isEmpty {
-            Button(tr("Copier la liste")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(videos.state.list(of: id), forType: .string) }.buttonStyle(BoxButton()).help(tr("Le moment et l’étiquette de chaque repère, un par ligne"))
+            Button(tr("Copier la liste")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(videos.state.list(of: id, color: shownInk(id)), forType: .string) }.buttonStyle(BoxButton()).help(tr("Le moment et l’étiquette de chaque repère, un par ligne"))
         }
         label(tr("Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer.")).fixedSize(horizontal: false, vertical: true)
         Button(tr("Supprimer la piste")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
+    /// Couleur gardée dans la liste ; aucune si la piste ne l'a plus.
+    private func shownInk(_ track: UUID) -> RGBA? { inkOnly.flatMap { videos.state.colors(on: track).contains($0) ? $0 : nil } }
     @ViewBuilder private func list(_ track: UUID, _ now: UUID?) -> some View {
-        let spots = videos.state.spots(on: track)
+        let colors = videos.state.colors(on: track), only = shownInk(track), spots = videos.state.spots(on: track).filter { only == nil || $0.marker.color == only }
+        if colors.count > 1 {
+            HStack(spacing: 3) {
+                ForEach(colors, id: \.self) { c in
+                    let name = (Theme.markerInks + Theme.inks).first { $0.0 == c }?.1 ?? tr("Couleur")
+                    Button { inkOnly = only == c ? nil : c } label: {
+                        Circle().fill(Color(nsColor: c.nsColor)).overlay(Circle().strokeBorder(Theme.line)).frame(width: 12, height: 12).padding(3)
+                            .overlay(Circle().strokeBorder(only == c ? Theme.navy : .clear, lineWidth: 2)).opacity(only == nil || only == c ? 1 : 0.35).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(only == c ? tr("Montrer tous les repères") : tr("Seulement cette couleur : \(name)")).accessibilityLabel(name).accessibilityAddTraits(only == c ? .isSelected : [])
+                }
+                if only != nil { Button(tr("Tous")) { inkOnly = nil }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.red).padding(.leading, 4) }
+            }
+        }
         if spots.isEmpty { label(tr("Aucun repère sur cette piste.")) } else {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(spots.enumerated()), id: \.offset) { _, s in
