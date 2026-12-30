@@ -25,12 +25,18 @@ final class VideoModel: ObservableObject {
     /// Écoute un fichier de son, dans cette langue ; remplacé dans les essais.
     var listen: (URL, String) async throws -> [Word] = Listener.words
     private var exportTask: Task<Void, Never>?
+    /// Ce qu'on cherche comme silences, et ceux du montage montré ; rien tant que le son n'a pas été écouté.
+    @Published var silence = SilenceRule()
+    @Published private(set) var quiet: [ClosedRange<Double>]?
+    private var sounds: [UUID: [[Float]]] = [:]
+    /// Range une image dans la bibliothèque, avec son échelle et son titre.
+    var keep: (CGImage, CGFloat, String) -> Void = { _, _, _ in }
     let undo = UndoManager()
     /// Montage de la vidéo ouverte, tel qu'on le voit. `commit` l'enregistre.
     @Published var state = VideoEdit()
     private var committed = VideoEdit()
     /// `track` peut être `VideoEdit.main` : le son de la vidéo principale.
-    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID), caption(UUID), marker(UUID), markers(UUID) }
+    enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID), caption(UUID), marker(UUID), markers(UUID), silences }
     @Published var pick: Pick?
     @Published var tool = VideoTool.select
     /// Repère dont on va écrire le nom.
@@ -110,7 +116,7 @@ final class VideoModel: ObservableObject {
         guard id != current else { return }
         commit(tr("Modifier")) // un texte en cours de saisie
         undo.removeAllActions()
-        pick = nil; tool = .select; armed = []
+        pick = nil; tool = .select; armed = []; quiet = nil; sounds = [:]
         current = id
         state = record?.edit ?? VideoEdit()
         committed = state
@@ -154,6 +160,7 @@ final class VideoModel: ObservableObject {
         // Seule la vidéo principale a changé : les pistes suivent.
         if follows, !back, state.pieces == committed.pieces { state.follow(committed) }
         let old = committed
+        if state.clips != old.clips || state.pieces != old.pieces || state.tracks != old.tracks || state.volume != old.volume { quiet = nil }
         undo.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.state = old; m.commit(name, back: true) } }
         undo.setActionName(name)
         committed = state
@@ -203,11 +210,11 @@ final class VideoModel: ObservableObject {
         case .markers(let id): state.removeMarkerTrack(id); commit(tr("Supprimer la piste de repères"))
         case .piece(let id): state.pieces.removeAll { $0.id == id }; commit(tr("Supprimer le morceau"))
         case .track(let id): if id != VideoEdit.main { removeTrack(id) }
-        case nil: break
+        case .silences, nil: break
         }
     }
     var canRemovePicked: Bool {
-        switch pick { case nil: false; case .clip: state.clips.count > 1; case .track(let id): id != VideoEdit.main; default: true }
+        switch pick { case .silences, nil: false; case .clip: state.clips.count > 1; case .track(let id): id != VideoEdit.main; default: true }
     }
     func update(_ c: Caption) { if let i = state.captions.firstIndex(where: { $0.id == c.id }) { state.captions[i] = c } }
     func update(_ m: Marker) { if let i = state.markers.firstIndex(where: { $0.id == m.id }) { state.markers[i] = m } }
@@ -581,6 +588,42 @@ final class VideoModel: ObservableObject {
             }
             commit(tr("Enregistrer sur les pistes"))
         } catch { fail(tr("La prise n’a pas pu être posée dans le montage. Son fichier reste dans le dossier de OneShoot. \(error.localizedDescription)")) }
+    }
+
+    // MARK: Silences et images
+
+    /// Cherche les silences du montage. Le son de chaque fichier n'est lu qu'une fois.
+    func findSilences() async {
+        guard let r = record else { return }
+        let used = Set(state.clips.map(\.media) + state.pieces.map(\.media))
+        for m in r.media where used.contains(m.id) && sounds[m.id] == nil {
+            let w = await Waves.read(store.url(m, of: r.id))
+            guard !Task.isCancelled, current == r.id else { return }
+            sounds[m.id] = w
+        }
+        let e = state, rule = silence, sounds = sounds, tracks = follows
+        let found = await Task.detached { e.silences(sounds, rate: Waves.rate, rule, tracks: tracks) }.value
+        guard !Task.isCancelled, current == r.id, state == e, silence == rule, follows == tracks else { return }
+        quiet = found
+    }
+    /// Retire d'un coup les silences montrés dans la frise.
+    func removeSilences() {
+        guard let quiet, state.cut(quiet, tracks: follows) else { return }
+        commit(tr("Retirer les silences"))
+    }
+
+    /// Range dans la bibliothèque l'image montrée à ce moment, avec ses annotations et ses floutages.
+    func snapshot(at t: Double) async {
+        commit(tr("Modifier"))
+        guard !importing, let r = record else { return }
+        importing = true
+        defer { importing = false }
+        do {
+            // Tout à la fin il n'y a plus d'image : on prend la dernière.
+            let at = CMTime(seconds: max(0, min(t, r.edit.length - 0.02)), preferredTimescale: 600)
+            let image = try await VideoBuilder.generator(VideoBuilder.build(r, store), largest: CGFloat(max(r.width, r.height))).image(at: at).image
+            keep(image, r.media.first?.scale ?? 1, tr("\(r.title) à \(clock(t, tenths: true))"))
+        } catch { fail(tr("L’image n’a pas pu être prise. \(error.localizedDescription)")) }
     }
 
     func detachSound(_ c: UUID) { if let p = state.detachSound(c) { pick = .piece(p); commit(tr("Détacher le son")) } }

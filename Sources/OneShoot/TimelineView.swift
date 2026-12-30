@@ -243,6 +243,17 @@ final class TimelineStrip: NSView {
                 ctx.restoreGState()
             }
         }
+        if videos.pick == .silences, let quiet = videos.quiet { // ce qui va partir
+            for r in quiet {
+                for l in lanes.rows {
+                    switch l.row { case .film, .sound: break; case .track where videos.follows: break; default: continue }
+                    let f = CGRect(x: x(r.lowerBound), y: l.y, width: max(2, x(r.upperBound) - x(r.lowerBound)), height: l.height)
+                    guard f.intersects(dirty) else { continue }
+                    Theme.redNS.withAlphaComponent(0.45).setFill(); f.fill(using: .sourceOver)
+                    Theme.redNS.setFill(); CGRect(x: f.minX, y: f.minY, width: 1.5, height: f.height).fill(); CGRect(x: f.maxX - 1.5, y: f.minY, width: 1.5, height: f.height).fill()
+                }
+            }
+        }
         draw(flags(), dirty, ctx)
         if let target {
             Theme.redNS.setFill(); CGRect(x: x(s.offset(target)) - 2, y: lanes.top - 4, width: 4, height: Lanes.film + 8).fill()

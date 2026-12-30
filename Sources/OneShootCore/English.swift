@@ -370,6 +370,26 @@ Couper ici⇥Split here
 Coupe en deux ce qui est choisi, sous la tête de lecture⇥Splits what is selected in two, under the playhead
 Ce qui est choisi dans la frise ou sur l’image (⌫)⇥What is selected in the timeline or on the image (⌫)
 Écoute de la voix…⇥Listening to the voice…
+Retirer les silences⇥Remove Silences
+Ranger cette image dans la bibliothèque, pour l’annoter⇥Put this image in the library, to annotate it
+Ranger cette image dans la bibliothèque⇥Put this image in the library
+{1} à {2}⇥{1} at {2}
+L’image n’a pas pu être prise. {1}⇥The image could not be taken. {1}
+Silences⇥Silences
+Retire de la vidéo les moments où l’on n’entend rien, image comprise.⇥Removes the moments where nothing is heard from the video, picture included.
+Durée minimale⇥Minimum length
+Bruit de fond⇥Background noise
+Faible⇥Low
+Normal⇥Normal
+Fort⇥High
+« Fort » : un souffle ou un ventilateur compte comme un silence. « Faible » : seul le vrai silence part.⇥“High”: hiss or a fan counts as silence. “Low”: only true silence goes.
+Aucun silence de cette durée.⇥No silence of this length.
+Une musique compte comme un son. Pour la laisser en place, cliquez sur le maillon, au-dessus de la frise.⇥Music counts as sound. To leave it in place, click the link button above the timeline.
+{1} en moins, en rouge dans la frise⇥{1} shorter, in red in the timeline
+Retirer 1 silence⇥Remove 1 Silence
+Retirer {1} silences⇥Remove {1} Silences
+⌘Z les remet tous d’un coup⇥⌘Z puts them all back at once
+Écoute du son…⇥Listening to the sound…
 Couper la vidéo déplace aussi les autres pistes. Cliquez pour les laisser en place.⇥Cutting the video also moves the other tracks. Click to leave them in place.
 Les autres pistes restent en place quand on coupe la vidéo. Cliquez pour qu’elles suivent.⇥The other tracks stay in place when the video is cut. Click to make them follow.
 Les pistes suivent la vidéo⇥Tracks follow the video

@@ -84,6 +84,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.36** Studio : exporter tous les passages d'un coup, un fichier chacun. Liste des repères filtrée par couleur.
 
+**0.37** Studio : retirer les silences, montrés en rouge dans la frise avant de partir. Ranger une image de la vidéo dans la bibliothèque, pour l'annoter.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

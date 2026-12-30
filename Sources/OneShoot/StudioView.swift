@@ -93,6 +93,10 @@ private struct Transport: View {
                 .buttonStyle(BoxButton()).disabled(!videos.canRemovePicked).help(tr("Ce qui est choisi dans la frise ou sur l’image (⌫)"))
             AddMenu(videos: videos, record: record)
             MarkerMenu(videos: videos, playback: playback)
+            Button { videos.pick = videos.pick == .silences ? nil : .silences; videos.tool = .select } label: { Image(systemName: "waveform.badge.minus").foregroundStyle(videos.pick == .silences ? Theme.deepRed : Theme.navy) }
+                .buttonStyle(BoxButton()).help(tr("Retirer les silences")).accessibilityLabel(tr("Retirer les silences")).accessibilityAddTraits(videos.pick == .silences ? .isSelected : [])
+            Button { playback.pause(); Task { await videos.snapshot(at: head.time) } } label: { Image(systemName: "camera") }
+                .buttonStyle(BoxButton()).disabled(videos.importing).help(tr("Ranger cette image dans la bibliothèque, pour l’annoter")).accessibilityLabel(tr("Ranger cette image dans la bibliothèque"))
             if videos.importing { ProgressView().controlSize(.small) }
             if videos.listening { Text(tr("Écoute de la voix…")).font(.system(size: 13)).foregroundStyle(Theme.slate).lineLimit(1) }
             Spacer(minLength: 0)
@@ -118,7 +122,7 @@ private struct Inspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if let c = videos.pickedCaption { caption(c).id(c.id) } else if let m = videos.pickedMarker { marker(m).id(m.id) } else if case .markers(let id) = videos.pick { markers(id) } else if case .track(let id) = videos.pick { track(id) } else { tips }
+                if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if let c = videos.pickedCaption { caption(c).id(c.id) } else if let m = videos.pickedMarker { marker(m).id(m.id) } else if case .markers(let id) = videos.pick { markers(id) } else if videos.pick == .silences { silences } else if case .track(let id) = videos.pick { track(id) } else { tips }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -134,6 +138,35 @@ private struct Inspector: View {
                  tr("Annoter : choisissez un outil à gauche, puis dessinez sur l’image."), tr("Ajouter une voix, une musique ou un sous-titre : « Ajouter »."), tr("Poser un repère : touche M, 1 à 8 pour choisir sa couleur, I pour un début et O pour une fin. ↑ et ↓ vont de l’un à l’autre."), tr("Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer »."), tr("Vos fichiers d’origine ne changent jamais.")], id: \.self) {
             Text($0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// Ce qui change les silences trouvés.
+    private struct Heard: Equatable { let clips: [Clip], tracks: [Track], pieces: [Piece], volume: Double, follows: Bool, rule: SilenceRule }
+    private var heard: Heard { let s = videos.state; return Heard(clips: s.clips, tracks: s.tracks, pieces: s.pieces, volume: s.volume, follows: videos.follows, rule: videos.silence) }
+    @ViewBuilder private var silences: some View {
+        title(tr("Silences"))
+        Text(tr("Retire de la vidéo les moments où l’on n’entend rien, image comprise.")).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            .task(id: heard) { await videos.findSilences() }
+        if let q = videos.quiet {
+            if q.isEmpty {
+                label(tr("Aucun silence de cette durée.")).fixedSize(horizontal: false, vertical: true)
+                if videos.follows, videos.state.tracks.contains(where: { !$0.isVideo && $0.on }) {
+                    label(tr("Une musique compte comme un son. Pour la laisser en place, cliquez sur le maillon, au-dessus de la frise.")).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(tr("\(clock(q.reduce(0) { $0 + $1.upperBound - $1.lowerBound }, tenths: true)) en moins, en rouge dans la frise")).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                Button(q.count == 1 ? tr("Retirer 1 silence") : tr("Retirer \(q.count) silences")) { playback.pause(); videos.removeSilences() }.buttonStyle(BoxButton(filled: true)).help(tr("⌘Z les remet tous d’un coup"))
+            }
+        } else { HStack(spacing: 6) { ProgressView().controlSize(.small); label(tr("Écoute du son…")) } }
+        VStack(alignment: .leading, spacing: 6) {
+            label(tr("Durée minimale"))
+            Picker(tr("Durée minimale"), selection: $videos.silence.least) { ForEach([0.5, 1, 2, 3], id: \.self) { Text("\($0.formatted(.number.locale(Language.locale))) s").tag($0) } }.pickerStyle(.segmented).labelsHidden()
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            label(tr("Bruit de fond"))
+            Picker(tr("Bruit de fond"), selection: $videos.silence.level) { Text(tr("Faible")).tag(SilenceRule.Level.strict); Text(tr("Normal")).tag(SilenceRule.Level.normal); Text(tr("Fort")).tag(SilenceRule.Level.wide) }.pickerStyle(.segmented).labelsHidden()
+        }
+        .help(tr("« Fort » : un souffle ou un ventilateur compte comme un silence. « Faible » : seul le vrai silence part."))
     }
 
     @ViewBuilder private func clip(_ c: Clip) -> some View {

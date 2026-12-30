@@ -313,6 +313,7 @@ final class AppModel: ObservableObject {
         updater.busy = { [weak self] in self.map { $0.videos.recording || $0.videos.importing || $0.videos.progress != nil } ?? false }
         videos.captures = { [weak self] in self?.captures.sorted { $0.createdAt > $1.createdAt }.prefix(12).map { ($0.id, $0.title) } ?? [] }
         videos.picture = { [weak self] id in self?.rendered(id).map { ($0.0, $0.1.scale) } }
+        videos.keep = { [weak self] i, k, title in self?.add(image: i, scale: k, title: title) }
         readTexts()
     }
 

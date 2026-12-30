@@ -279,3 +279,67 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     #expect(x.clips.count == 2 && abs(x.length - 3) < 0.001 && x.clips[0].start == 3 && x.clips[1].start == 10 && abs(x.clips[1].end - 14) < 0.001)
     #expect(e.excerpt(30, 40) == nil && e.excerpt(0, e.length)?.clips == e.clips)
 }
+
+/// Force du son, cinquante valeurs par seconde : forte pendant ces moments, un souffle ailleurs.
+private func wave(_ long: Double, _ loud: [ClosedRange<Double>], _ force: Float = 0.3) -> [Float] {
+    (0..<Int(long * 50)).map { i in loud.contains { $0.contains((Double(i) + 0.5) / 50) } ? force : 0.004 }
+}
+private func near(_ a: [ClosedRange<Double>], _ b: [ClosedRange<Double>]) -> Bool {
+    a.count == b.count && zip(a, b).allSatisfy { abs($0.lowerBound - $1.lowerBound) < 0.03 && abs($0.upperBound - $1.upperBound) < 0.03 }
+}
+
+@Test func silencesAreFoundAgainstTheVoice() {
+    let e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
+    let talk = [film: [wave(10, [1...3, 5...6, 6.6...8])]]
+    let found = e.silences(talk, rate: 50, SilenceRule(), tracks: true)
+    #expect(near(found, [0...0.85, 3.15...4.85, 8.15...10]), "\(found)")
+    #expect(e.silences(talk, rate: 50, SilenceRule(least: 0.5), tracks: true).count == 4)
+    // Un micro faible, un clic isolé au milieu d'un silence.
+    let weak = [film: [wave(10, [1...3, 4...4.03, 5...8], 0.06)]]
+    #expect(near(e.silences(weak, rate: 50, SilenceRule(), tracks: true), [0...0.85, 3.15...4.85, 8.15...10]))
+    // Rien à entendre, ou un son continu : rien à retirer.
+    #expect(e.silences([:], rate: 50, SilenceRule(), tracks: true).isEmpty)
+    #expect(e.silences([film: [wave(10, [0...10])]], rate: 50, SilenceRule(), tracks: true).isEmpty)
+    // Deux fois plus vite : les moments du montage suivent.
+    var fast = e
+    fast.clips[0].speed = 2
+    #expect(near(fast.silences(talk, rate: 50, SilenceRule(), tracks: true), [1.65...2.35, 4.15...5]))
+}
+
+@Test func silencesListenToTheOtherTracks() {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
+    let voice = Track(name: "Voix", source: .mic), mic = UUID()
+    e.tracks = [voice]
+    e.pieces = [Piece(track: voice.id, media: mic, at: 4, start: 0, end: 3)]
+    let w = [film: [wave(10, [0...3])], mic: [wave(3, [0...3])]]
+    #expect(near(e.silences(w, rate: 50, SilenceRule(), tracks: true), [3.15...3.85, 7.15...10]))
+    #expect(near(e.silences(w, rate: 50, SilenceRule(), tracks: false), [3.15...10]))
+    // Une image fixe sans son reste.
+    e.clips.append(Clip(media: other, start: 0, end: 4))
+    #expect(near(e.silences(w, rate: 50, SilenceRule(), tracks: true), [3.15...3.85, 7.15...9.85]))
+}
+
+@Test func cuttingSilencesKeepsEverythingInStep() {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)], notes: [note(1, 9)])
+    e.clips[0].fadeIn = 1; e.clips[0].fadeOut = 1
+    let voice = Track(name: "Voix", source: .mic)
+    e.tracks = [voice]
+    e.pieces = [Piece(track: voice.id, media: other, at: 1, start: 0, end: 8)]
+    var start = Marker(track: UUID(), media: film, time: 4.5, name: "Début"), end = Marker(track: start.track, media: film, time: 7.5, name: "Fin")
+    start.id = UUID(); end.id = UUID()
+    e.markers = [start, end]
+    var still = e
+    let done = e.cut([4...5, 7...8], tracks: true)
+    #expect(done && e.filmLength == 8 && e.clips.map(\.start) == [0, 5, 8] && e.clips.map(\.end) == [4, 7, 10])
+    #expect(e.clips.map(\.fadeIn) == [1, nil, nil] && e.clips.map(\.fadeOut) == [nil, nil, 1] && Set(e.clips.map(\.id)).count == 3)
+    // La voix perd les mêmes moments, et reste en face des mêmes images.
+    #expect(e.pieces.map(\.at) == [1, 4, 6] && e.pieces.map(\.start) == [0, 4, 7] && e.pieces.map(\.end) == [3, 6, 8])
+    #expect(e.spans(e.notes[0]) == [1...7])
+    // Les repères posés dans un silence rejoignent la parole.
+    let at = e.markers.flatMap(e.moments)
+    #expect(at.count == 2 && abs(at[0] - 4) < 0.02 && abs(at[1] - 6) < 0.02, "\(at)")
+    let apart = still.cut([4...5, 7...8], tracks: false)
+    #expect(apart && still.pieces.count == 1 && still.pieces[0].at == 1)
+    let nothing = still.cut([], tracks: true), all = still.cut([0...8], tracks: true)
+    #expect(!nothing && !all && still.filmLength == 8)
+}

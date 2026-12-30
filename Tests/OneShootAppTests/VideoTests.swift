@@ -20,12 +20,12 @@ private func still(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> CVPi
     CVPixelBufferUnlockBaseAddress(b!, [])
     return b!
 }
-private func tone(at t: Double, count: Int = 1024) -> CMSampleBuffer {
+private func tone(at t: Double, count: Int = 1024, force: Double = 8000) -> CMSampleBuffer {
     var f = AudioStreamBasicDescription(mSampleRate: 48000, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
                                         mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
     var d: CMAudioFormatDescription?, block: CMBlockBuffer?, out: CMSampleBuffer?
     CMAudioFormatDescriptionCreate(allocator: nil, asbd: &f, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &d)
-    let pcm = (0..<count).flatMap { i -> [Int16] in let v = Int16(8000 * sin(2 * .pi * 440 * (t + Double(i) / 48000))); return [v, v] }
+    let pcm = (0..<count).flatMap { i -> [Int16] in let v = Int16(force * sin(2 * .pi * 440 * (t + Double(i) / 48000))); return [v, v] }
     CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: count * 4, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: count * 4, flags: 0, blockBufferOut: &block)
     CMBlockBufferReplaceDataBytes(with: pcm, blockBuffer: block!, offsetIntoDestination: 0, dataLength: count * 4)
     CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: d!, sampleCount: count, presentationTimeStamp: CMTime(seconds: t, preferredTimescale: 48000), packetDescriptions: nil, sampleBufferOut: &out)
@@ -39,7 +39,7 @@ private let red: (CGFloat, CGFloat, CGFloat) = (0.9, 0.1, 0.1), green: (CGFloat,
 @Suite(.serialized)
 struct VideoTests {
     /// Rouge pendant une seconde, puis vert, puis bleu. Une pause d'une demi-seconde au milieu du vert, retirée du fichier.
-    private func movie(_ url: URL, _ w: Int = 640, _ h: Int = 360, sound: Bool = true) async throws -> Double {
+    private func movie(_ url: URL, _ w: Int = 640, _ h: Int = 360, sound: Bool = true, hush: ClosedRange<Double>? = nil) async throws -> Double {
         let m = try MovieWriter(url: url, width: w, height: h, fps: 30, sounds: sound ? [.system] : [])
         let images = [red, green, blue].map { still(w, h, $0) }
         var said = 100.0
@@ -49,7 +49,7 @@ struct VideoTests {
             if n == 60 { m.resume(at: at(t)) }
             let real = n < 45 ? n : max(45, n - 15)
             m.frame(images[min(2, real / 30)], at: at(t))
-            while sound, said < t { m.sound(tone(at: said), .system); said += 1024 / 48000 }
+            while sound, said < t { m.sound(tone(at: said, force: hush?.contains(said - 100) == true ? 60 : 8000), .system); said += 1024 / 48000 }
             try await Task.sleep(for: .milliseconds(3))
         }
         return try await m.finish(at: at(103.5))
@@ -349,6 +349,59 @@ struct VideoTests {
         v.undo.undo()
         #expect(v.state.markers.count == 2 && v.store.load()[0].edit == v.state)
         p.stop()
+    }
+
+    @Test func silencesGoWithTheirImages() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        await v.findSilences()
+        #expect(v.quiet == []) // le son est continu
+        // Le même film, avec un souffle entre 0,5 et 1,4 s.
+        let other = UUID()
+        _ = try await movie(v.store.prepare(other, file: "a.mov"), hush: 0.5...1.4)
+        await v.add(other, file: "a.mov", scale: 2, title: "Pause")
+        v.open(other)
+        await v.findSilences()
+        #expect(v.quiet == []) // moins d'une seconde
+        v.silence.least = 0.5
+        await v.findSilences()
+        let q = try #require(v.quiet)
+        #expect(q.count == 1 && abs(q[0].lowerBound - 0.65) < 0.07 && abs(q[0].upperBound - 1.25) < 0.07, "\(q)")
+        let long = v.state.length
+        v.removeSilences()
+        #expect(v.state.clips.count == 2 && abs(long - v.state.length - 0.6) < 0.1 && v.quiet == nil)
+        #expect(v.record?.edit == v.state)
+        let r = try #require(v.record)
+        let before = try await image(r, v, 0.4), after = try await image(r, v, 0.9)
+        #expect(shows(pixel(before, 0.75, 0.75), red) && shows(pixel(after, 0.75, 0.75), green))
+        await v.findSilences()
+        #expect(v.quiet == [])
+        v.undo.undo()
+        #expect(v.state.clips.count == 1 && abs(v.state.length - long) < 0.001)
+        v.pick = .silences
+        #expect(!v.canRemovePicked)
+    }
+
+    @Test func anImageOfTheVideoGoesToTheLibrary() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString)")
+        let name = "oneshoot-image-\(UUID().uuidString)", d = try #require(UserDefaults(suiteName: name)), board = NSPasteboard(name: NSPasteboard.Name("oneshoot-image-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: root); d.removePersistentDomain(forName: name); board.releaseGlobally() }
+        let m = AppModel(store: try CaptureStore(root: root), defaults: d, pasteboard: board), id = UUID()
+        _ = try await movie(m.videos.store.prepare(id, file: "a.mov"))
+        await m.videos.add(id, file: "a.mov", scale: 2, title: "Essai")
+        m.tab = .videos; m.videos.open(id)
+        var box = Annotation(kind: .rectangle, start: CGPoint(x: 200, y: 100), end: CGPoint(x: 300, y: 170))
+        box.filled = true; box.color = .white
+        m.videos.add(box, at: 1.2)
+        await m.videos.snapshot(at: 1.5)
+        let c = try #require(m.record), i = try #require(m.image)
+        #expect(m.tab == .editor && c.pixelWidth == 640 && c.pixelHeight == 360 && c.scale == 2 && c.title.hasPrefix("Essai"))
+        #expect(shows(pixel(i, 0.6, 0.2), green) && shows(pixel(i, 0.78, 0.75), (1, 1, 1))) // l'annotation est dans l'image
+        #expect(m.videos.current == id && !m.videos.importing)
+        await m.videos.snapshot(at: 99) // après la fin : la dernière image
+        let last = try #require(m.image)
+        #expect(m.captures.count == 2 && shows(pixel(last, 0.6, 0.2), blue))
     }
 
     @Test func everyPassageGetsItsFile() async throws {
@@ -1006,6 +1059,16 @@ struct VideoTests {
         for (t, text) in [(0.0, "Début du ticket"), (0.2, "Fin du ticket")] { m.videos.addMarker(at: t, on: m.videos.state.markerTracks[0].id, name: false); if var k = m.videos.pickedMarker { k.name = text; m.videos.update(k); m.videos.named(k.id) } }
         m.videos.pick = .markers(m.videos.state.markerTracks[0].id)
         try await shoot("studio-liste", RootView(model: m) { _ in }, CGSize(width: 990, height: 700))
+        let calm = UUID()
+        _ = try await movie(m.videos.store.prepare(calm, file: "a.mov"), 1280, 720, hush: 0.6...1.8)
+        await m.videos.add(calm, file: "a.mov", scale: 2, title: "Avec une pause", date: Date(timeIntervalSinceNow: -200_000))
+        m.videos.open(calm); m.videos.silence.least = 0.5; m.videos.pick = .silences
+        await m.videos.findSilences()
+        try await shoot("studio-silences", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
+        m.videos.silence.least = 3; m.videos.addTrack(.mic, armed: false); m.videos.pick = .silences
+        await m.videos.findSilences()
+        try await shoot("studio-silences-aucun", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
+        m.videos.open(home)
         m.videos.pick = .clip(m.videos.state.clips[0].id)
         try await shoot("studio-passage", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.pick = .track(voice)
