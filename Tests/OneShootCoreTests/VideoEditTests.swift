@@ -347,8 +347,8 @@ private func near(_ a: [ClosedRange<Double>], _ b: [ClosedRange<Double>]) -> Boo
 @Test func theMusicFollowsTheSpeech() {
     let d = Ducking([2...4, 4.5...6, 9...10])
     #expect(d.speech == [2...6, 9...10]) // entre deux phrases, elle ne remonte pas
-    #expect(d.level(at: 1) == 1 && d.level(at: 3) == Ducking.low && d.level(at: 4.2) == Ducking.low && d.level(at: 8) == 1)
-    #expect(d.level(at: 1.85) < 1 && d.level(at: 1.85) > Ducking.low && d.level(at: 6.3) < 1)
+    #expect(d.level(at: 1) == 1 && d.level(at: 3) == 0.25 && d.level(at: 4.2) == 0.25 && Ducking([2...4], low: 0.5).level(at: 3) == 0.5 && d.level(at: 8) == 1)
+    #expect(d.level(at: 1.85) < 1 && d.level(at: 1.85) > 0.25 && d.level(at: 6.3) < 1)
     #expect(Ducking([]).level(at: 3) == 1 && Ducking([]).points(1, 2) == [1, 2])
     var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
     var music = Track(name: "Musique", source: .system)

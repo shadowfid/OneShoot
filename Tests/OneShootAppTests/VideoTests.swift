@@ -996,6 +996,36 @@ struct VideoTests {
         #expect(loud(soft, 0.5, 1) > 0.1 && loud(soft, 2, 2.6) > 0.1)
     }
 
+    @Test func theVideoFitsAPhone() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.addCaption(at: 0)
+        if var c = v.pickedCaption { c.text = "Ouvrez la caisse"; v.update(c); v.commit("Texte") }
+        let r = try #require(v.record)
+        for (f, w, h) in [(VideoFormat.vertical, 1080, 1920), (.square, 1080, 1080)] {
+            let url = v.store.root.appendingPathComponent("\(f.rawValue).mp4")
+            try await VideoExport.write(r, v.store, f, to: url) { _ in }
+            let m = try await VideoBuilder.inspect(url, scale: 1)
+            #expect(m.width == w && m.height == h && abs(m.duration - 3) < 0.15)
+            let i = try await VideoBuilder.generator(VideoBuilder.build(r, v.store, canvas: f.canvas), largest: 2000).image(at: at(1.5)).image
+            // Au milieu, l'image entière ; autour, la même en plus sombre, sans bande noire.
+            #expect(shows(pixel(i, 0.75, 0.55), green), "\(pixel(i, 0.75, 0.55))")
+            let edge = pixel(i, 0.75, 0.98)
+            #expect(edge[1] > 60 && edge[1] < 200 && edge[1] > edge[0] + 30, "\(edge)")
+            // Ni trait sombre au bord de l'image, ni fond qui noircit en haut et en bas.
+            let top = 0.5 - 607.5 / Double(h) / 2
+            for y in [top + 2 / Double(h), 1 - top - 3 / Double(h)] { #expect(shows(pixel(i, 0.75, y), green), "\(f) \(y) \(pixel(i, 0.75, y))") }
+            #expect(shows(pixel(i, 0.999, 0.55), green), "\(pixel(i, 0.999, 0.55))")
+            for y in [0.001, 0.999] { #expect(abs(pixel(i, 0.75, y)[1] - pixel(i, 0.75, y < 0.5 ? 0.12 : 0.9)[1]) < 25, "\(f) \(y) \(pixel(i, 0.75, y))") }
+            if let out = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").last {
+                try NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: String(out)).appendingPathComponent("export-\(f.rawValue).png"))
+            }
+        }
+        // Les formats d'avant ne changent pas de forme.
+        #expect(VideoFormat.full.canvas == nil && VideoFormat.light.canvas == nil && VideoFormat.vertical.type == .mpeg4Movie)
+    }
+
     @Test func aSoundBarelyLongerThanTheFilmStillExports() async throws {
         let (v, id, clean) = try await model()
         defer { clean() }
@@ -1030,6 +1060,10 @@ struct VideoTests {
         let soft = try await heard(try #require(v.record), v)
         #expect(loud(plain, 0.2, 0.8) > 0.1 && loud(soft, 0.2, 0.8) < loud(plain, 0.2, 0.8) * 0.45, "\(loud(plain, 0.2, 0.8)) \(loud(soft, 0.2, 0.8))")
         #expect(loud(soft, 2.1, 2.7) > loud(plain, 2.1, 2.7) * 0.85)
+        t.duckLevel = 0.5; v.update(t); v.commit("Un peu")
+        let less = try await heard(try #require(v.record), v)
+        #expect(loud(less, 0.2, 0.8) > loud(soft, 0.2, 0.8) * 1.4 && loud(less, 0.2, 0.8) < loud(plain, 0.2, 0.8) * 0.7)
+        t.duckLevel = nil; v.update(t); v.commit("Bien")
         // Avec un fondu en plus, rien ne se recouvre et le montage se lit.
         v.state.pieces[0].fadeIn = 1; v.state.pieces[0].fadeOut = 2; v.commit("Fondu")
         let both = try await heard(try #require(v.record), v)
@@ -1120,6 +1154,7 @@ struct VideoTests {
         m.videos.silence.least = 0.5; m.videos.hurry = true
         await m.videos.findSilences()
         try await shoot("studio-silences-vite", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
+        m.videos.state.tracks[0].ducks = true; m.videos.commit("Musique")
         m.videos.pick = .track(m.videos.state.tracks[0].id)
         try await shoot("studio-musique", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.open(home)

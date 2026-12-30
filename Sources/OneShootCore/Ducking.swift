@@ -3,11 +3,13 @@ import Foundation
 /// Volume d'une musique de fond : entier, puis plus bas pendant les paroles.
 public struct Ducking: Equatable, Sendable {
     /// Part du volume gardée pendant les paroles, durée de la descente avant elles et de la remontée après.
-    public static let low = 0.25, down = 0.3, up = 0.7
+    public static let usual = 0.25, down = 0.3, up = 0.7
     /// Moments où l'on parle, dans l'ordre.
     public let speech: [ClosedRange<Double>]
+    public let low: Double
     /// Deux paroles proches n'en font qu'une : la musique ne remonte pas entre deux phrases.
-    public init(_ speech: [ClosedRange<Double>]) {
+    public init(_ speech: [ClosedRange<Double>], low: Double = usual) {
+        self.low = max(0, min(1, low))
         self.speech = speech.reduce(into: []) { out, r in
             if let l = out.last, r.lowerBound - l.upperBound < Self.down + Self.up + 0.5 { out[out.count - 1] = l.lowerBound...max(l.upperBound, r.upperBound) } else { out.append(r) }
         }
@@ -16,7 +18,7 @@ public struct Ducking: Equatable, Sendable {
         var v = 1.0
         for r in speech {
             let k = t < r.lowerBound ? (r.lowerBound - t) / Self.down : t > r.upperBound ? (t - r.upperBound) / Self.up : 0
-            v = min(v, Self.low + (1 - Self.low) * min(1, k))
+            v = min(v, low + (1 - low) * min(1, k))
         }
         return v
     }

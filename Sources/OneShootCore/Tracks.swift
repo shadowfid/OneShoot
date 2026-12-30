@@ -13,6 +13,8 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public var volume = 1.0
     /// Musique de fond : elle baisse quand on parle, et ne compte pas comme une parole.
     public var ducks: Bool?
+    /// Part du volume gardée pendant les paroles ; un quart si rien n'est précisé.
+    public var duckLevel: Double?
     public var isBackground: Bool { ducks == true && !isVideo }
     public init(name: String, source: Source) { self.name = name; self.source = source }
     public var isVideo: Bool { source == .image }

@@ -29,7 +29,8 @@ final class VideoModel: ObservableObject {
     @Published var silence = SilenceRule()
     /// Passe les silences en accéléré au lieu de les retirer.
     @Published var hurry = false
-    static let hurrySpeed = 4.0
+    @Published var hurrySpeed: Double { didSet { defaults.set(hurrySpeed, forKey: "vitesseSilences") } }
+    static let hurrySpeeds = [2.0, 4, 8]
     @Published private(set) var quiet: [ClosedRange<Double>]?
     private var sounds: [UUID: [[Float]]] = [:]
     /// Range une image dans la bibliothèque, avec son échelle et son titre.
@@ -62,6 +63,8 @@ final class VideoModel: ObservableObject {
     init(store: VideoStore, defaults: UserDefaults) {
         self.store = store; self.defaults = defaults
         options = RecordOptions.saved(defaults)
+        let pace = defaults.double(forKey: "vitesseSilences")
+        hurrySpeed = Self.hurrySpeeds.contains(pace) ? pace : 4
         let ink = defaults.integer(forKey: "couleurRepere")
         markerInk = Marker.palette.indices.contains(ink - 1) ? Marker.palette[ink - 1] : nil
         follows = !defaults.bool(forKey: "pistesFixes")
@@ -611,7 +614,7 @@ final class VideoModel: ObservableObject {
     }
     /// Retire d'un coup les silences montrés dans la frise, ou les accélère.
     func removeSilences() {
-        guard let quiet, state.cut(quiet, tracks: follows, hurry: hurry ? Self.hurrySpeed : nil) else { return }
+        guard let quiet, state.cut(quiet, tracks: follows, hurry: hurry ? hurrySpeed : nil) else { return }
         commit(hurry ? tr("Accélérer les silences") : tr("Retirer les silences"))
     }
 

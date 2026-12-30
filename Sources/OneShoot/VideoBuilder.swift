@@ -98,7 +98,7 @@ enum VideoBuilder {
     }
 
     /// `longest` réduit l'image. `with` choisit les éléments dessinés sur la vidéo principale ; un floutage l'est toujours, et tout ce qui est sur une vidéo ajoutée aussi.
-    static func build(_ rec: VideoRecord, _ store: VideoStore, longest: CGFloat = .infinity, captions: Bool = true, with shown: @Sendable (Note) -> Bool = { _ in true }) async throws -> Built {
+    static func build(_ rec: VideoRecord, _ store: VideoStore, longest: CGFloat = .infinity, canvas: CGSize? = nil, captions: Bool = true, with shown: @Sendable (Note) -> Bool = { _ in true }) async throws -> Built {
         let out = AVMutableComposition()
         guard let film = out.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw Failure.missing }
         let voice = Voice()
@@ -145,15 +145,15 @@ enum VideoBuilder {
         }
         guard !steps.isEmpty else { throw Failure.missing }
         var overs: [Shot] = []
-        var duck: Ducking?
+        var speech: [ClosedRange<Double>] = []
         if rec.edit.tracks.contains(where: { $0.on && $0.isBackground }) {
             var waves: [UUID: [[Float]]] = [:]
             for m in rec.media where rec.edit.clips.contains(where: { $0.media == m.id }) || rec.edit.pieces.contains(where: { $0.media == m.id }) { waves[m.id] = await Waves.cached(store.url(m, of: rec.id)) }
-            duck = Ducking(rec.edit.speech(waves, rate: Waves.rate))
+            speech = rec.edit.speech(waves, rate: Waves.rate)
         }
         for track in rec.edit.tracks where track.on {
             let own = Voice()
-            if track.isBackground { own.duck = duck }
+            if track.isBackground { own.duck = Ducking(speech, low: track.duckLevel ?? Ducking.usual) }
             voices.append(own)
             var images: AVMutableCompositionTrack?, free = CMTime.zero
             for p in rec.edit.pieces(on: track.id) {
@@ -187,15 +187,22 @@ enum VideoBuilder {
         }
         steps = steps.map { s in Step(timeRange: s.timeRange, base: s.base, overs: overs.filter { $0.timeRange.intersection(s.timeRange).duration > .zero }) }
         let k = min(1, longest / CGFloat(max(rec.width, rec.height)))
+        if let canvas { // l'image entière, au milieu
+            let z = min(canvas.width / CGFloat(rec.width), canvas.height / CGFloat(rec.height)), w = (CGFloat(rec.width) * z).rounded(), h = (CGFloat(rec.height) * z).rounded()
+            let stage = CGRect(x: ((canvas.width - w) / 2).rounded(), y: ((canvas.height - h) / 2).rounded(), width: w, height: h)
+            for s in steps { s.stage = stage }
+        }
         let video = AVMutableVideoComposition()
         video.customVideoCompositorClass = Compositor.self
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(rate))
-        video.renderSize = CGSize(width: max(2, (CGFloat(rec.width) * k / 2).rounded(.down) * 2), height: max(2, (CGFloat(rec.height) * k / 2).rounded(.down) * 2))
+        video.renderSize = canvas ?? CGSize(width: max(2, (CGFloat(rec.width) * k / 2).rounded(.down) * 2), height: max(2, (CGFloat(rec.height) * k / 2).rounded(.down) * 2))
         video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         video.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         if captions {
-            let art = Dictionary(uniqueKeysWithValues: rec.edit.captions.map { ($0.id, Self.art($0.text, rec.edit.captionLook, video.renderSize)) })
+            // Debout, les applications de téléphone couvrent le haut et le bas : les sous-titres s'en écartent.
+            let size = video.renderSize, edge = canvas != nil && size.height > size.width ? (size.height * 0.12).rounded() : 0
+            let art = Dictionary(uniqueKeysWithValues: rec.edit.captions.map { ($0.id, Self.art($0.text, rec.edit.captionLook, CGSize(width: size.width, height: size.height - 2 * edge))?.transformed(by: CGAffineTransform(translationX: 0, y: edge))) })
             let lines = rec.edit.lines.compactMap { l in art[l.caption.id].flatMap { $0 }.map { Line(from: l.from, to: l.to, image: $0) } }
             for s in steps { s.lines = lines.filter { $0.to > s.timeRange.start.seconds && $0.from < s.timeRange.end.seconds } }
         }
@@ -356,6 +363,8 @@ enum VideoBuilder {
         let base: Shot?, overs: [Shot]
         /// Fixés avant de donner le montage au lecteur.
         fileprivate(set) var lines: [Line] = []
+        /// Place de la vidéo dans une image d'une autre forme.
+        fileprivate(set) var stage: CGRect?
 
         init(timeRange: CMTimeRange, base: Shot?, overs: [Shot] = []) {
             self.timeRange = timeRange; self.base = base; self.overs = overs
@@ -363,6 +372,28 @@ enum VideoBuilder {
         }
 
         func image(at t: CMTime, in size: CGSize, _ frame: (CMPersistentTrackID) -> CIImage?) -> CIImage {
+            var i = film(at: t, in: stage?.size ?? size, frame)
+            let all = CGRect(origin: .zero, size: size)
+            if let stage {
+                /// L'image agrandie autour de son centre, posée au milieu. Un rien plus grande : agrandir assombrit le tout dernier pixel des bords.
+                func spread(_ z: CGFloat) -> CIImage {
+                    let z = z * (1 + 6 / min(stage.width, stage.height))
+                    return i.transformed(by: CGAffineTransform(scaleX: z, y: z)).transformed(by: CGAffineTransform(translationX: stage.midX - stage.width * z / 2, y: stage.midY - stage.height * z / 2))
+                }
+                let front = spread(1).cropped(to: stage)
+                if stage.width < size.width - 1 || stage.height < size.height - 1 {
+                    // La même image, agrandie pour tout couvrir, floue et assombrie.
+                    let z = max(size.width / stage.width, size.height / stage.height)
+                    let back = spread(z).cropped(to: all).clampedToExtent().applyingGaussianBlur(sigma: 36).applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.12, kCIInputSaturationKey: 0.9]).cropped(to: all)
+                    i = front.composited(over: back)
+                } else { i = front }
+            }
+            let s = t.seconds + 0.0005
+            if let l = lines.last(where: { $0.from <= s && s < $0.to }) { i = l.image.composited(over: i) }
+            return i.cropped(to: all)
+        }
+        /// Le montage de ce moment, sans les sous-titres.
+        private func film(at t: CMTime, in size: CGSize, _ frame: (CMPersistentTrackID) -> CIImage?) -> CIImage {
             let all = CGRect(origin: .zero, size: size)
             var i = CIImage(color: .black).cropped(to: all)
             if let base, let f = frame(base.track) { i = base.fitted(base.upright(f, now: base.moment(t)), in: size, at: t).composited(over: i) }
@@ -374,8 +405,6 @@ enum VideoBuilder {
                 if let m = o.marks(now: now) { i = o.fitted(m, in: size, at: t).composited(over: i) }
             }
             if let base, let m = base.marks(now: base.moment(t)) { i = base.fitted(m, in: size, at: t).composited(over: i) }
-            let s = t.seconds + 0.0005
-            if let l = lines.last(where: { $0.from <= s && s < $0.to }) { i = l.image.composited(over: i) }
             return i.cropped(to: all)
         }
     }

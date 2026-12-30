@@ -379,10 +379,13 @@ Silences⇥Silences
 Trouve les moments où l’on n’entend rien.⇥Finds the moments where nothing is heard.
 Retirer⇥Remove
 Accélérer⇥Speed Up
-« Accélérer » garde l’image, quatre fois plus vite et sans le son : utile quand l’écran bouge encore.⇥“Speed Up” keeps the picture, four times faster and without sound: useful when the screen is still moving.
+« Accélérer » garde l’image, plus vite et sans le son : utile quand l’écran bouge encore.⇥“Speed Up” keeps the picture, faster and without sound: useful when the screen is still moving.
 Accélérer les silences⇥Speed Up Silences
 Accélérer 1 silence⇥Speed Up 1 Silence
 Accélérer {1} silences⇥Speed Up {1} Silences
+Volume pendant les paroles⇥Volume during speech
+MP4 vertical pour téléphone, 1080 × 1920⇥Vertical MP4 for phones, 1080 × 1920
+MP4 carré, 1080 × 1080⇥Square MP4, 1080 × 1080
 Baisser quand on parle⇥Lower During Speech
 Pour une musique : toute la piste s’adoucit pendant les paroles, puis remonte⇥For music: the whole track softens during speech, then comes back up
 Durée minimale⇥Minimum length

@@ -148,7 +148,10 @@ private struct Inspector: View {
         Text(tr("Trouve les moments où l’on n’entend rien.")).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             .task(id: heard) { await videos.findSilences() }
         Picker(tr("Silences"), selection: $videos.hurry) { Text(tr("Retirer")).tag(false); Text(tr("Accélérer")).tag(true) }.pickerStyle(.segmented).labelsHidden()
-            .help(tr("« Accélérer » garde l’image, quatre fois plus vite et sans le son : utile quand l’écran bouge encore."))
+            .help(tr("« Accélérer » garde l’image, plus vite et sans le son : utile quand l’écran bouge encore."))
+        if videos.hurry {
+            Picker(tr("Vitesse"), selection: $videos.hurrySpeed) { ForEach(VideoModel.hurrySpeeds, id: \.self) { Text("\($0.formatted(.number.locale(Language.locale)))×").tag($0) } }.pickerStyle(.segmented).labelsHidden()
+        }
         if let q = videos.quiet {
             if q.isEmpty {
                 label(tr("Aucun silence de cette durée.")).fixedSize(horizontal: false, vertical: true)
@@ -156,7 +159,7 @@ private struct Inspector: View {
                     label(tr("Une musique compte comme un son, sauf si « Baisser quand on parle » est allumé sur sa piste.")).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Text(tr("\(clock(q.reduce(0) { $0 + $1.upperBound - $1.lowerBound } * (videos.hurry ? 1 - 1 / VideoModel.hurrySpeed : 1), tenths: true)) en moins, en rouge dans la frise")).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(tr("\(clock(q.reduce(0) { $0 + $1.upperBound - $1.lowerBound } * (videos.hurry ? 1 - 1 / videos.hurrySpeed : 1), tenths: true)) en moins, en rouge dans la frise")).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 Button(videos.hurry ? (q.count == 1 ? tr("Accélérer 1 silence") : tr("Accélérer \(q.count) silences")) : q.count == 1 ? tr("Retirer 1 silence") : tr("Retirer \(q.count) silences")) { playback.pause(); videos.removeSilences() }.buttonStyle(BoxButton(filled: true)).help(tr("⌘Z les remet tous d’un coup"))
             }
         } else { HStack(spacing: 6) { ProgressView().controlSize(.small); label(tr("Écoute du son…")) } }
@@ -386,6 +389,13 @@ private struct Inspector: View {
         if !t.isVideo {
             Toggle(tr("Baisser quand on parle"), isOn: Binding(get: { t.isBackground }, set: { on in var n = t; n.ducks = on ? true : nil; videos.update(n); videos.commit(tr("Baisser quand on parle")) }))
                 .toggleStyle(.switch).controlSize(.small).font(.system(size: 13)).help(tr("Pour une musique : toute la piste s’adoucit pendant les paroles, puis remonte"))
+            if t.isBackground {
+                label(tr("Volume pendant les paroles"))
+                Picker(tr("Volume pendant les paroles"), selection: Binding(get: { t.duckLevel ?? Ducking.usual }, set: { var n = t; n.duckLevel = $0 == Ducking.usual ? nil : $0; videos.update(n); videos.commit(tr("Volume pendant les paroles")) })) {
+                    Text("50 %").tag(0.5); Text("25 %").tag(Ducking.usual); Text("10 %").tag(0.1)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
         }
     }
 

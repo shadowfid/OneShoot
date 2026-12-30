@@ -4,10 +4,12 @@ import OneShootCore
 import UniformTypeIdentifiers
 
 enum VideoFormat: String, CaseIterable, Codable {
-    case full, light, gif
+    case full, light, vertical, square, gif
     var label: String {
-        switch self { case .full: tr("MP4, qualité d’origine"); case .light: tr("MP4 léger, 1280 pixels"); case .gif: tr("GIF animé, sans son") }
+        switch self { case .full: tr("MP4, qualité d’origine"); case .light: tr("MP4 léger, 1280 pixels"); case .vertical: tr("MP4 vertical pour téléphone, 1080 × 1920"); case .square: tr("MP4 carré, 1080 × 1080"); case .gif: tr("GIF animé, sans son") }
     }
+    /// Taille imposée ; la vidéo y est posée entière, sur un fond flou tiré de son image.
+    var canvas: CGSize? { switch self { case .vertical: CGSize(width: 1080, height: 1920); case .square: CGSize(width: 1080, height: 1080); default: nil } }
     var type: UTType { self == .gif ? .gif : .mpeg4Movie }
     /// Un GIF plus long pèserait trop lourd pour servir.
     static let longestGIF = 60.0
@@ -23,7 +25,7 @@ enum VideoExport {
         if format == .gif {
             try await gif(VideoBuilder.build(rec, store, longest: 800), length: rec.edit.length, to: part, progress)
         } else {
-            let b = try await VideoBuilder.build(rec, store, longest: format == .light ? 1280 : .infinity)
+            let b = try await VideoBuilder.build(rec, store, longest: format == .light ? 1280 : .infinity, canvas: format.canvas)
             guard let s = AVAssetExportSession(asset: b.asset, presetName: AVAssetExportPresetHighestQuality) else { throw VideoBuilder.Failure.missing }
             s.videoComposition = b.video
             s.audioMix = b.audio
