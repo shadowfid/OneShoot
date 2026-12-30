@@ -4,6 +4,16 @@ import AVFoundation
 enum Waves {
     static let rate = 50.0
 
+    /// Sons déjà lus : un fichier filmé ne change jamais.
+    private static let known = NSCache<NSString, Box>()
+    private final class Box { let waves: [[Float]]; init(_ w: [[Float]]) { waves = w } }
+    static func cached(_ url: URL) async -> [[Float]] {
+        if let b = known.object(forKey: url.path as NSString) { return b.waves }
+        let w = await read(url)
+        if !Task.isCancelled { known.setObject(Box(w), forKey: url.path as NSString) }
+        return w
+    }
+
     /// Une liste par son du fichier.
     static func read(_ url: URL) async -> [[Float]] {
         let asset = AVURLAsset(url: url)

@@ -86,7 +86,7 @@ final class Playback: ObservableObject {
         for m in r.media where waves[m.id] == nil {
             waves[m.id] = []
             let url = store.url(m, of: r.id)
-            Task { [weak self] in let w = await Waves.read(url); self?.waves[m.id] = w }
+            Task { [weak self] in let w = await Waves.cached(url); self?.waves[m.id] = w }
         }
         for m in r.media where m.hasImage && strips[m.id] == nil {
             strips[m.id] = []

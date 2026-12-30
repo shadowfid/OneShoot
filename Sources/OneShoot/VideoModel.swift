@@ -27,6 +27,9 @@ final class VideoModel: ObservableObject {
     private var exportTask: Task<Void, Never>?
     /// Ce qu'on cherche comme silences, et ceux du montage montré ; rien tant que le son n'a pas été écouté.
     @Published var silence = SilenceRule()
+    /// Passe les silences en accéléré au lieu de les retirer.
+    @Published var hurry = false
+    static let hurrySpeed = 4.0
     @Published private(set) var quiet: [ClosedRange<Double>]?
     private var sounds: [UUID: [[Float]]] = [:]
     /// Range une image dans la bibliothèque, avec son échelle et son titre.
@@ -597,7 +600,7 @@ final class VideoModel: ObservableObject {
         guard let r = record else { return }
         let used = Set(state.clips.map(\.media) + state.pieces.map(\.media))
         for m in r.media where used.contains(m.id) && sounds[m.id] == nil {
-            let w = await Waves.read(store.url(m, of: r.id))
+            let w = await Waves.cached(store.url(m, of: r.id))
             guard !Task.isCancelled, current == r.id else { return }
             sounds[m.id] = w
         }
@@ -606,10 +609,10 @@ final class VideoModel: ObservableObject {
         guard !Task.isCancelled, current == r.id, state == e, silence == rule, follows == tracks else { return }
         quiet = found
     }
-    /// Retire d'un coup les silences montrés dans la frise.
+    /// Retire d'un coup les silences montrés dans la frise, ou les accélère.
     func removeSilences() {
-        guard let quiet, state.cut(quiet, tracks: follows) else { return }
-        commit(tr("Retirer les silences"))
+        guard let quiet, state.cut(quiet, tracks: follows, hurry: hurry ? Self.hurrySpeed : nil) else { return }
+        commit(hurry ? tr("Accélérer les silences") : tr("Retirer les silences"))
     }
 
     /// Range dans la bibliothèque l'image montrée à ce moment, avec ses annotations et ses floutages.

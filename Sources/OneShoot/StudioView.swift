@@ -145,17 +145,19 @@ private struct Inspector: View {
     private var heard: Heard { let s = videos.state; return Heard(clips: s.clips, tracks: s.tracks, pieces: s.pieces, volume: s.volume, follows: videos.follows, rule: videos.silence) }
     @ViewBuilder private var silences: some View {
         title(tr("Silences"))
-        Text(tr("Retire de la vidéo les moments où l’on n’entend rien, image comprise.")).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+        Text(tr("Trouve les moments où l’on n’entend rien.")).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             .task(id: heard) { await videos.findSilences() }
+        Picker(tr("Silences"), selection: $videos.hurry) { Text(tr("Retirer")).tag(false); Text(tr("Accélérer")).tag(true) }.pickerStyle(.segmented).labelsHidden()
+            .help(tr("« Accélérer » garde l’image, quatre fois plus vite et sans le son : utile quand l’écran bouge encore."))
         if let q = videos.quiet {
             if q.isEmpty {
                 label(tr("Aucun silence de cette durée.")).fixedSize(horizontal: false, vertical: true)
-                if videos.follows, videos.state.tracks.contains(where: { !$0.isVideo && $0.on }) {
-                    label(tr("Une musique compte comme un son. Pour la laisser en place, cliquez sur le maillon, au-dessus de la frise.")).fixedSize(horizontal: false, vertical: true)
+                if videos.follows, videos.state.tracks.contains(where: { !$0.isVideo && $0.on && !$0.isBackground }) {
+                    label(tr("Une musique compte comme un son, sauf si « Baisser quand on parle » est allumé sur sa piste.")).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Text(tr("\(clock(q.reduce(0) { $0 + $1.upperBound - $1.lowerBound }, tenths: true)) en moins, en rouge dans la frise")).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                Button(q.count == 1 ? tr("Retirer 1 silence") : tr("Retirer \(q.count) silences")) { playback.pause(); videos.removeSilences() }.buttonStyle(BoxButton(filled: true)).help(tr("⌘Z les remet tous d’un coup"))
+                Text(tr("\(clock(q.reduce(0) { $0 + $1.upperBound - $1.lowerBound } * (videos.hurry ? 1 - 1 / VideoModel.hurrySpeed : 1), tenths: true)) en moins, en rouge dans la frise")).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                Button(videos.hurry ? (q.count == 1 ? tr("Accélérer 1 silence") : tr("Accélérer \(q.count) silences")) : q.count == 1 ? tr("Retirer 1 silence") : tr("Retirer \(q.count) silences")) { playback.pause(); videos.removeSilences() }.buttonStyle(BoxButton(filled: true)).help(tr("⌘Z les remet tous d’un coup"))
             }
         } else { HStack(spacing: 6) { ProgressView().controlSize(.small); label(tr("Écoute du son…")) } }
         VStack(alignment: .leading, spacing: 6) {
@@ -175,7 +177,7 @@ private struct Inspector: View {
         VStack(alignment: .leading, spacing: 6) {
             label(tr("Vitesse"))
             Picker(tr("Vitesse"), selection: Binding(get: { c.speed }, set: { var n = c; n.speed = $0; videos.update(n); videos.commit(tr("Changer la vitesse")) })) {
-                ForEach(Self.speeds, id: \.self) { Text($0 == 1 ? tr("Normale") : "\($0.formatted(.number.locale(Language.locale)))×").tag($0) }
+                ForEach(Self.speeds + (Self.speeds.contains(c.speed) ? [] : [c.speed]), id: \.self) { Text($0 == 1 ? tr("Normale") : "\($0.formatted(.number.locale(Language.locale)))×").tag($0) }
             }
             .labelsHidden()
         }
@@ -348,6 +350,7 @@ private struct Inspector: View {
             }
         }
         volume(p.volume) { var q = p; q.volume = $0; videos.update(q) }
+        if let t { duck(t) }
         fades(p.fadeIn, p.fadeOut) { var q = p; q.fadeIn = $0; q.fadeOut = $1; videos.update(q); videos.commit(tr("Fondu")) }
     }
 
@@ -378,6 +381,14 @@ private struct Inspector: View {
     }
     private func place(_ p: Piece, _ box: CGRect) { var q = p; q.box = box; videos.update(q); videos.commit(tr("Placer la vidéo")) }
 
+    /// Pour une musique de fond.
+    @ViewBuilder private func duck(_ t: Track) -> some View {
+        if !t.isVideo {
+            Toggle(tr("Baisser quand on parle"), isOn: Binding(get: { t.isBackground }, set: { on in var n = t; n.ducks = on ? true : nil; videos.update(n); videos.commit(tr("Baisser quand on parle")) }))
+                .toggleStyle(.switch).controlSize(.small).font(.system(size: 13)).help(tr("Pour une musique : toute la piste s’adoucit pendant les paroles, puis remonte"))
+        }
+    }
+
     @ViewBuilder private func track(_ id: UUID) -> some View {
         if let t = videos.state.track(id) {
             title(t.name)
@@ -391,6 +402,7 @@ private struct Inspector: View {
                 }
             }
             volume(t.volume) { var n = t; n.volume = $0; videos.update(n) }
+            duck(t)
             Button(videos.armed.contains(id) ? tr("Ne plus enregistrer ici") : tr("Enregistrer sur cette piste")) { videos.arm(id) }.buttonStyle(BoxButton())
             label(tr("L’enregistrement commence à la tête de lecture et remplace ce qui se trouve dessous.")).fixedSize(horizontal: false, vertical: true)
             Button(tr("Supprimer la piste")) { videos.removeTrack(id) }.buttonStyle(BoxButton())

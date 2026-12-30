@@ -11,6 +11,9 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     /// Éteinte, elle ne se voit pas et ne s'entend pas.
     public var on = true
     public var volume = 1.0
+    /// Musique de fond : elle baisse quand on parle, et ne compte pas comme une parole.
+    public var ducks: Bool?
+    public var isBackground: Bool { ducks == true && !isVideo }
     public init(name: String, source: Source) { self.name = name; self.source = source }
     public var isVideo: Bool { source == .image }
 }

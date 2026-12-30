@@ -38,6 +38,8 @@ enum VideoBuilder {
     /// Sons d'une piste du montage : une piste d'Apple par son du fichier.
     private final class Voice {
         var tracks: [AVMutableCompositionTrack] = [], levels: [[(from: CMTime, until: CMTime, start: CMTime, volume: Float, fade: Fade)]] = []
+        /// Musique de fond : son volume suit les paroles.
+        var duck: Ducking?
         func add(_ asset: AVAsset, _ range: CMTimeRange, at: CMTime, speed: Double, volume: Double, fade: Fade, only: [Int]?, to out: AVMutableComposition) async throws {
             for (k, t) in try await asset.loadTracks(withMediaType: .audio).enumerated() where only?.contains(k) ?? true {
                 while tracks.count <= k {
@@ -57,6 +59,16 @@ enum VideoBuilder {
                 let p = AVMutableAudioMixInputParameters(track: track)
                 p.audioTimePitchAlgorithm = .spectral // la voix garde sa hauteur quand la vitesse change
                 for l in list {
+                    if let duck {
+                        // Des rampes bout à bout, qui portent à la fois les fondus et la baisse : deux rampes ne doivent jamais se recouvrir.
+                        let a = l.from.seconds, b = l.until.seconds, s = l.start.seconds, f = l.fade
+                        let marks = (duck.points(a, b) + [s + f.into, s + f.length - f.out].filter { $0 > a && $0 < b }).sorted()
+                        func level(_ t: Double) -> Float { l.volume * Float(f.level(at: t - s) * duck.level(at: t)) }
+                        for (x, y) in zip(marks, marks.dropFirst()) where y - x > 0.001 {
+                            p.setVolumeRamp(fromStartVolume: level(x), toEndVolume: level(y), timeRange: CMTimeRange(start: CMTime(seconds: x, preferredTimescale: 48000), end: CMTime(seconds: y, preferredTimescale: 48000)))
+                        }
+                        continue
+                    }
                     func ramp(_ a: Double, _ b: Double, _ from: Float, _ to: Float) {
                         let r = CMTimeRange(start: l.start + CMTime(seconds: a, preferredTimescale: 48000), end: l.start + CMTime(seconds: b, preferredTimescale: 48000))
                         p.setVolumeRamp(fromStartVolume: from, toEndVolume: to, timeRange: r)
@@ -133,8 +145,15 @@ enum VideoBuilder {
         }
         guard !steps.isEmpty else { throw Failure.missing }
         var overs: [Shot] = []
+        var duck: Ducking?
+        if rec.edit.tracks.contains(where: { $0.on && $0.isBackground }) {
+            var waves: [UUID: [[Float]]] = [:]
+            for m in rec.media where rec.edit.clips.contains(where: { $0.media == m.id }) || rec.edit.pieces.contains(where: { $0.media == m.id }) { waves[m.id] = await Waves.cached(store.url(m, of: rec.id)) }
+            duck = Ducking(rec.edit.speech(waves, rate: Waves.rate))
+        }
         for track in rec.edit.tracks where track.on {
             let own = Voice()
+            if track.isBackground { own.duck = duck }
             voices.append(own)
             var images: AVMutableCompositionTrack?, free = CMTime.zero
             for p in rec.edit.pieces(on: track.id) {
@@ -162,6 +181,9 @@ enum VideoBuilder {
             let end = max(out.duration, CMTime(seconds: rec.edit.length, preferredTimescale: 600))
             film.insertEmptyTimeRange(CMTimeRange(start: at, end: end))
             steps.append(Step(timeRange: CMTimeRange(start: at, end: end), base: nil))
+        } else if out.duration > at {
+            // Un son qui dépasse de quelques millièmes laisserait un instant sans image, et l'export échouerait.
+            out.removeTimeRange(CMTimeRange(start: at, end: out.duration))
         }
         steps = steps.map { s in Step(timeRange: s.timeRange, base: s.base, overs: overs.filter { $0.timeRange.intersection(s.timeRange).duration > .zero }) }
         let k = min(1, longest / CGFloat(max(rec.width, rec.height)))

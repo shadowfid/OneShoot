@@ -379,6 +379,12 @@ struct VideoTests {
         #expect(v.quiet == [])
         v.undo.undo()
         #expect(v.state.clips.count == 1 && abs(v.state.length - long) < 0.001)
+        // En accéléré : les images restent, quatre fois plus vite et muettes.
+        await v.findSilences()
+        v.hurry = true; v.removeSilences()
+        #expect(v.state.clips.map(\.speed) == [1, 4, 1] && v.state.clips[1].volume == 0 && abs(long - v.state.length - 0.45) < 0.1)
+        await v.findSilences()
+        #expect(v.quiet == []) // déjà accélérés
         v.pick = .silences
         #expect(!v.canRemovePicked)
     }
@@ -990,6 +996,49 @@ struct VideoTests {
         #expect(loud(soft, 0.5, 1) > 0.1 && loud(soft, 2, 2.6) > 0.1)
     }
 
+    @Test func aSoundBarelyLongerThanTheFilmStillExports() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let song = v.store.root.appendingPathComponent("musique.m4a")
+        try await take(song, sounds: [.system], long: 4)
+        await v.append(file: song, onto: v.addTrack(.mic, named: "Musique"))
+        for extra in [0.002, 0.015, 0.025] {
+            v.state.pieces[0].end = v.state.filmLength + extra; v.commit("Longueur")
+            let w = try await heard(try #require(v.record), v)
+            #expect(loud(w, 1, 2) > 0.1, "\(extra)")
+        }
+    }
+
+    @Test func theMusicSoftensDuringSpeech() async throws {
+        let (v, _, clean) = try await model()
+        defer { clean() }
+        // On parle pendant la première seconde seulement ; une musique dure tout du long.
+        let id = UUID()
+        _ = try await movie(v.store.prepare(id, file: "a.mov"), hush: 1.0...4)
+        await v.add(id, file: "a.mov", scale: 2, title: "Voix")
+        v.open(id)
+        let song = v.store.root.appendingPathComponent("musique.m4a")
+        try await take(song, sounds: [.system], long: 3)
+        let track = v.addTrack(.mic, named: "Musique")
+        await v.append(file: song, onto: track)
+        v.state.clips[0].volume = 0.05 // la voix reste détectée, mais on n'entend que la musique dans la mesure
+        v.commit("Son")
+        let plain = try await heard(try #require(v.record), v)
+        var t = try #require(v.state.track(track))
+        t.ducks = true; v.update(t); v.commit("Musique")
+        let soft = try await heard(try #require(v.record), v)
+        #expect(loud(plain, 0.2, 0.8) > 0.1 && loud(soft, 0.2, 0.8) < loud(plain, 0.2, 0.8) * 0.45, "\(loud(plain, 0.2, 0.8)) \(loud(soft, 0.2, 0.8))")
+        #expect(loud(soft, 2.1, 2.7) > loud(plain, 2.1, 2.7) * 0.85)
+        // Avec un fondu en plus, rien ne se recouvre et le montage se lit.
+        v.state.pieces[0].fadeIn = 1; v.state.pieces[0].fadeOut = 2; v.commit("Fondu")
+        let both = try await heard(try #require(v.record), v)
+        #expect(loud(both, 0.05, 0.2) < loud(soft, 0.6, 0.8) && loud(both, 2.7, 2.9) < loud(soft, 2.1, 2.7) * 0.5)
+        // Elle ne cache plus les silences.
+        await v.findSilences()
+        #expect(v.quiet?.count == 1)
+    }
+
     @Test func screens() async throws {
         guard let paths = ProcessInfo.processInfo.environment["ONESHOOT_VUES"]?.split(separator: ":").map(String.init), paths.count == 2 else { return }
         if ProcessInfo.processInfo.environment["ONESHOOT_LANGUE"] == "en" { Language.current = .en } // à lancer seul : la langue vaut pour tous les essais
@@ -1068,6 +1117,11 @@ struct VideoTests {
         m.videos.silence.least = 3; m.videos.addTrack(.mic, armed: false); m.videos.pick = .silences
         await m.videos.findSilences()
         try await shoot("studio-silences-aucun", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
+        m.videos.silence.least = 0.5; m.videos.hurry = true
+        await m.videos.findSilences()
+        try await shoot("studio-silences-vite", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
+        m.videos.pick = .track(m.videos.state.tracks[0].id)
+        try await shoot("studio-musique", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))
         m.videos.open(home)
         m.videos.pick = .clip(m.videos.state.clips[0].id)
         try await shoot("studio-passage", RootView(model: m) { _ in }, CGSize(width: 990, height: 600))

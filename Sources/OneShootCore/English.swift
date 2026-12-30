@@ -376,7 +376,15 @@ Ranger cette image dans la bibliothèque⇥Put this image in the library
 {1} à {2}⇥{1} at {2}
 L’image n’a pas pu être prise. {1}⇥The image could not be taken. {1}
 Silences⇥Silences
-Retire de la vidéo les moments où l’on n’entend rien, image comprise.⇥Removes the moments where nothing is heard from the video, picture included.
+Trouve les moments où l’on n’entend rien.⇥Finds the moments where nothing is heard.
+Retirer⇥Remove
+Accélérer⇥Speed Up
+« Accélérer » garde l’image, quatre fois plus vite et sans le son : utile quand l’écran bouge encore.⇥“Speed Up” keeps the picture, four times faster and without sound: useful when the screen is still moving.
+Accélérer les silences⇥Speed Up Silences
+Accélérer 1 silence⇥Speed Up 1 Silence
+Accélérer {1} silences⇥Speed Up {1} Silences
+Baisser quand on parle⇥Lower During Speech
+Pour une musique : toute la piste s’adoucit pendant les paroles, puis remonte⇥For music: the whole track softens during speech, then comes back up
 Durée minimale⇥Minimum length
 Bruit de fond⇥Background noise
 Faible⇥Low
@@ -384,7 +392,7 @@ Normal⇥Normal
 Fort⇥High
 « Fort » : un souffle ou un ventilateur compte comme un silence. « Faible » : seul le vrai silence part.⇥“High”: hiss or a fan counts as silence. “Low”: only true silence goes.
 Aucun silence de cette durée.⇥No silence of this length.
-Une musique compte comme un son. Pour la laisser en place, cliquez sur le maillon, au-dessus de la frise.⇥Music counts as sound. To leave it in place, click the link button above the timeline.
+Une musique compte comme un son, sauf si « Baisser quand on parle » est allumé sur sa piste.⇥Music counts as sound, unless “Lower During Speech” is on for its track.
 {1} en moins, en rouge dans la frise⇥{1} shorter, in red in the timeline
 Retirer 1 silence⇥Remove 1 Silence
 Retirer {1} silences⇥Remove {1} Silences

@@ -246,7 +246,7 @@ final class TimelineStrip: NSView {
         if videos.pick == .silences, let quiet = videos.quiet { // ce qui va partir
             for r in quiet {
                 for l in lanes.rows {
-                    switch l.row { case .film, .sound: break; case .track where videos.follows: break; default: continue }
+                    switch l.row { case .film, .sound: break; case .track(let t) where videos.follows && !t.isBackground: break; default: continue }
                     let f = CGRect(x: x(r.lowerBound), y: l.y, width: max(2, x(r.upperBound) - x(r.lowerBound)), height: l.height)
                     guard f.intersects(dirty) else { continue }
                     Theme.redNS.withAlphaComponent(0.45).setFill(); f.fill(using: .sourceOver)

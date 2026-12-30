@@ -343,3 +343,37 @@ private func near(_ a: [ClosedRange<Double>], _ b: [ClosedRange<Double>]) -> Boo
     let nothing = still.cut([], tracks: true), all = still.cut([0...8], tracks: true)
     #expect(!nothing && !all && still.filmLength == 8)
 }
+
+@Test func theMusicFollowsTheSpeech() {
+    let d = Ducking([2...4, 4.5...6, 9...10])
+    #expect(d.speech == [2...6, 9...10]) // entre deux phrases, elle ne remonte pas
+    #expect(d.level(at: 1) == 1 && d.level(at: 3) == Ducking.low && d.level(at: 4.2) == Ducking.low && d.level(at: 8) == 1)
+    #expect(d.level(at: 1.85) < 1 && d.level(at: 1.85) > Ducking.low && d.level(at: 6.3) < 1)
+    #expect(Ducking([]).level(at: 3) == 1 && Ducking([]).points(1, 2) == [1, 2])
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
+    var music = Track(name: "Musique", source: .system)
+    let song = UUID()
+    e.tracks = [music]; e.pieces = [Piece(track: music.id, media: song, at: 0, start: 0, end: 10)]
+    let w = [film: [wave(10, [1...3])], song: [wave(10, [0...10])]]
+    #expect(e.silences(w, rate: 50, SilenceRule(), tracks: true).isEmpty)
+    music.ducks = true; e.tracks = [music]
+    #expect(near(e.speech(w, rate: 50), [1...3]))
+    #expect(near(e.silences(w, rate: 50, SilenceRule(), tracks: true), [0...0.85, 3.15...10]))
+    // Les silences partent : la musique n'est pas coupée au milieu, et finit avec la vidéo.
+    let done = e.cut([0...1, 4...6], tracks: true)
+    #expect(done && e.filmLength == 7 && e.length == 7 && e.pieces.count == 1 && e.pieces[0].start == 0 && e.pieces[0].end == 7)
+}
+
+@Test func silencesCanBeSpedUp() {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
+    let voice = Track(name: "Voix", source: .mic), over = Track(name: "Vidéo 2", source: .image)
+    e.tracks = [voice, over]
+    e.pieces = [Piece(track: voice.id, media: other, at: 0, start: 0, end: 10), Piece(track: over.id, media: other, at: 0, start: 0, end: 10)]
+    let m = Marker(track: UUID(), media: film, time: 6)
+    e.markers = [m]
+    let done = e.cut([4...8], tracks: true, hurry: 4)
+    #expect(done && e.filmLength == 7 && e.clips.map(\.speed) == [1, 4, 1] && e.clips.map(\.volume) == [1, 0, 1] && e.clips.map(\.length) == [4, 1, 2])
+    #expect(e.pieces(on: voice.id).map(\.at) == [0, 5] && e.pieces(on: voice.id).map(\.start) == [0, 8])
+    #expect(e.pieces(on: over.id).map(\.at) == [0, 4, 5] && e.pieces(on: over.id).map(\.speed) == [1, 4, 1])
+    #expect(e.moments(e.markers[0]) == [4.5]) // le repère reste sur son image
+}
