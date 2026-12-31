@@ -7,6 +7,8 @@ struct TrackNames: View {
     static let width: CGFloat = 168
     @ViewState private var renaming: UUID?
     @ViewState private var name = ""
+    /// Piste qu'on est en train de glisser parmi les autres.
+    @ViewState private var moving: UUID?
 
     var body: some View {
         let lanes = Lanes(videos.state)
@@ -14,12 +16,12 @@ struct TrackNames: View {
             Color.white
             ForEach(Array(lanes.rows.enumerated()), id: \.offset) { _, l in
                 switch l.row {
-                case .markers(let t): markers(t).frame(height: l.height).offset(y: l.y)
+                case .markers(let t): markers(t).background(t.id == moving ? Theme.navy.opacity(0.1) : .clear).frame(height: l.height).simultaneousGesture(slide(t.id)).offset(y: l.y)
                 case .film: line(tr("Vidéo"), "film", VideoEdit.main, on: nil, arm: tr("Enregistrer à la suite")).frame(height: l.height).offset(y: l.y)
                 case .sound: line(tr("Son de la vidéo"), "waveform", nil, on: videos.state.volume > 0, arm: nil).frame(height: l.height).offset(y: l.y)
                 case .track(let t):
-                    line(t.name, Self.symbol(t.source), t.id, on: t.on, arm: tr("Enregistrer sur cette piste")).frame(height: l.height).offset(y: l.y)
-                        .contextMenu { items(t) }
+                    line(t.name, Self.symbol(t.source), t.id, on: t.on, arm: tr("Enregistrer sur cette piste")).background(t.id == moving ? Theme.navy.opacity(0.1) : .clear).frame(height: l.height)
+                        .contextMenu { items(t) }.simultaneousGesture(slide(t.id)).offset(y: l.y)
                 case .caption:
                     Label(tr("Sous-titres"), systemImage: "captions.bubble").font(.system(size: 12, weight: .semibold)).labelStyle(.titleAndIcon)
                         .padding(.leading, 8).frame(width: Self.width, height: l.height, alignment: .leading).offset(y: l.y)
@@ -27,7 +29,7 @@ struct TrackNames: View {
                 }
             }
         }
-        .frame(width: Self.width, height: lanes.height)
+        .frame(width: Self.width, height: lanes.height).coordinateSpace(name: "pistes")
         .alert(tr("Renommer la piste"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField(tr("Nom"), text: $name)
             Button(tr("Renommer")) {
@@ -37,6 +39,26 @@ struct TrackNames: View {
                 videos.commit(tr("Renommer la piste"))
             }
             Button(tr("Annuler"), role: .cancel) {}
+        }
+    }
+    /// Glisser le nom d'une piste la fait passer au-dessus ou en dessous de ses voisines.
+    private func slide(_ id: UUID) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("pistes"))
+            .onChanged { d in
+                if moving != id { videos.commit(tr("Modifier")); moving = id }
+                Self.drop(id, at: d.location.y, videos)
+            }
+            .onEnded { _ in moving = nil; videos.commit(tr("Déplacer la piste")) }
+    }
+    /// Échange la piste avec celle dont la souris a passé le milieu.
+    static func drop(_ id: UUID, at y: CGFloat, _ videos: VideoModel) {
+        func row(_ k: UUID) -> (y: CGFloat, height: CGFloat)? { let l = Lanes(videos.state); return l.markers(k) ?? l.track(k) }
+        for _ in 0..<64 {
+            let marks = videos.state.markerTracks.map(\.id), all = marks.contains(id) ? marks : (videos.state.track(id)?.isVideo == true ? videos.state.screens : videos.state.voices).map(\.id)
+            guard let i = all.firstIndex(of: id) else { return }
+            let up: Bool
+            if i > 0, let r = row(all[i - 1]), y < r.y + r.height / 2 { up = true } else if i + 1 < all.count, let r = row(all[i + 1]), y > r.y + r.height / 2 { up = false } else { return }
+            if marks.contains(id) { videos.state.moveMarkerTrack(id, by: up ? -1 : 1) } else { videos.state.moveTrack(id, up: up) }
         }
     }
     static func symbol(_ s: Track.Source) -> String { switch s { case .image: "rectangle.on.rectangle"; case .mic: "mic"; case .system: "speaker.wave.2" } }
@@ -58,6 +80,9 @@ struct TrackNames: View {
         .padding(.leading, 8).padding(.trailing, 6).frame(width: Self.width)
         .contextMenu {
             Button(tr("Renommer…")) { name = t.name; renaming = t.id }
+            Button(tr("Monter")) { videos.moveMarkerTrack(t.id, by: -1) }.disabled(videos.state.markerTracks.first?.id == t.id)
+            Button(tr("Descendre")) { videos.moveMarkerTrack(t.id, by: 1) }.disabled(videos.state.markerTracks.last?.id == t.id)
+            Button(tr("Nouvelle piste de repères")) { videos.addMarkerTrack() }
             Divider()
             Button(tr("Supprimer la piste"), role: .destructive) { videos.pick = .markers(t.id); videos.removePicked() }
         }
@@ -79,7 +104,7 @@ struct TrackNames: View {
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help(title)
+            .buttonStyle(.plain).help(isMain ? title : tr("\(title) : glissez pour changer l’ordre des pistes"))
             if let on {
                 Button { toggle(id) } label: { Image(systemName: isMain || videos.state.track(id!)?.isVideo == false ? (on ? "speaker.wave.2.fill" : "speaker.slash.fill") : (on ? "eye" : "eye.slash")).font(.system(size: 12)).foregroundStyle(on ? Theme.navy : Theme.slate).frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help(on ? tr("Éteindre la piste") : tr("Allumer la piste")).accessibilityLabel(on ? tr("Éteindre \(title)") : tr("Allumer \(title)"))
@@ -102,6 +127,8 @@ struct TrackNames: View {
         if t.isVideo { Button(tr("Poser une vidéo du Mac…")) { if let u = videos.chooseFile() { Task { await videos.append(file: u, onto: t.id) } } } } else {
             Button(tr("Poser un son du Mac…")) { if let u = videos.chooseFile(sound: true) { Task { await videos.append(file: u, onto: t.id) } } }
         }
+        Button(t.isVideo ? tr("Monter, devant les autres") : tr("Monter")) { videos.moveTrack(t.id, up: true) }.disabled(!videos.state.canMoveTrack(t.id, up: true))
+        Button(t.isVideo ? tr("Descendre, derrière les autres") : tr("Descendre")) { videos.moveTrack(t.id, up: false) }.disabled(!videos.state.canMoveTrack(t.id, up: false))
         Divider()
         Button(tr("Supprimer la piste"), role: .destructive) { videos.removeTrack(t.id) }
     }
@@ -147,7 +174,7 @@ struct AddMenu: View {
 }
 
 extension Marker.Kind {
-    var title: String { switch self { case .point: tr("Simple"); case .start: tr("Début"); case .end: tr("Fin") } }
+    var title: String { switch self { case .point: tr("Simple"); case .start: tr("Début"); case .end: tr("Fin"); case .region: tr("Région") } }
 }
 
 /// Les repères, à portée de main quel que soit ce qui est choisi.
@@ -157,6 +184,7 @@ struct MarkerMenu: View {
     var body: some View {
         Menu {
             Button(tr("Poser un repère ici (M)")) { playback.pause(); videos.addMarker(at: playback.head.time) }
+            Button(tr("Poser une région ici")) { playback.pause(); videos.addRegion(playback.head.time, min(videos.state.length, playback.head.time + videos.usualRegion)) }
             Button(tr("Poser un début ici (I)")) { playback.pause(); videos.addMarker(at: playback.head.time, .start) }
             Button(tr("Poser une fin ici (O)")) { playback.pause(); videos.addMarker(at: playback.head.time, .end) }
             Menu(tr("Poser un repère de couleur")) {

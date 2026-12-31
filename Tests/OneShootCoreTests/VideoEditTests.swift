@@ -227,6 +227,56 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     e.matchColor(a); #expect(e.markers[0].color == Marker.palette[0])
 }
 
+@Test func regionsFollowTheCuts() throws {
+    let film = UUID()
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10), Clip(media: film, start: 10, end: 20)])
+    let a = e.addRegion(2, 6, name: "Question 1"), b = e.addRegion(6, 10, name: "Answer 1"), track = e.markerTracks[0].id
+    func span(_ id: UUID) -> [Double] { e.spots().filter { $0.marker.id == id }.flatMap { [$0.at, $0.to] }.map { ($0 * 100).rounded() / 100 } }
+    #expect(span(a) == [2, 6] && span(b) == [6, 10] && e.markers.map(\.kind) == [.region, .region] && e.lines(on: track) == [0, 0])
+    // Une fin posée sur une coupe reste sur l'image d'avant : déplacer le passage d'après ne la change pas.
+    #expect(e.markers[1].tail?.time == 10)
+    #expect(e.passages().map(\.name) == ["Question 1", "Answer 1"] && e.passages().map(\.to) == [6, 10])
+    // Coupée au milieu, elle rétrécit ; coupée au début, il en reste la fin ; retirée, elle revient avec son passage.
+    let whole = e.clips
+    e.clips = [Clip(media: film, start: 0, end: 3), Clip(media: film, start: 5, end: 20)]
+    #expect(span(a) == [2, 4] && span(b) == [4, 8])
+    e.clips = [Clip(media: film, start: 4, end: 20)]
+    #expect(span(a) == [0, 2])
+    e.clips = [Clip(media: film, start: 12, end: 20)]
+    #expect(e.spots().isEmpty)
+    e.clips = whole
+    // Accéléré deux fois, tout se resserre.
+    e.clips[0].speed = 2
+    #expect(span(a) == [1, 3] && span(b) == [3, 5])
+    e.clips = whole
+    // Celles qui se chevauchent vont l'une sous l'autre ; un repère au milieu aussi.
+    _ = e.addRegion(4, 8); let p = e.addMarker(at: 5)
+    #expect(e.lines(on: track) == [0, 1, 2, 0])
+    #expect(e.spots(on: track).map(\.marker.id)[2] == p)
+    // Refermée, elle redevient un instant ; et l'inverse.
+    e.markers[0] = e.spread(e.markers[0], 3, 3)
+    #expect(e.markers[0].tail == nil && e.markers[0].kind == .point && e.markers[0].name == "Question 1")
+    e.makeRegion(a, end: 5)
+    #expect(span(a) == [3, 5])
+    // Sur disque, et sans rien qu'une version d'avant ne sache lire.
+    let data = try JSONEncoder().encode(e)
+    #expect(try JSONDecoder().decode(VideoEdit.self, from: data) == e && !String(decoding: data, as: UTF8.self).contains("region"))
+}
+
+@Test func aStartAndItsEndBecomeOneRegion() {
+    var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 20)])
+    let a = e.addMarker(at: 2), b = e.addMarker(at: 7)
+    e.markers[0].name = "Début de la voix"; e.markers[1].name = "Fin de la voix"
+    e.makeRegion(b, end: 9)
+    #expect(e.markers.count == 1 && e.markers[0].id == b && e.markers[0].name == "voix" && e.spots().map(\.to) == [7] && a != b)
+    // Les silences retirés resserrent la région.
+    let cut = e.cut([4...5, 6...9], tracks: true)
+    #expect(cut && e.spots().map { ($0.to * 10).rounded() / 10 } == [5] && e.spots().map(\.at) == [2])
+    let second = e.addMarkerTrack(), first = e.markerTracks[0].id
+    e.moveMarkerTrack(second, by: -1); e.moveMarkerTrack(second, by: -1)
+    #expect(e.markerTracks.map(\.id) == [second, first])
+}
+
 @Test func markersFollowTheCuts() throws {
     var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10), Clip(media: other, start: 0, end: 10, speed: 2)]) // 10 s, puis 5 s
     let a = e.addMarker(at: 4), b = e.addMarker(at: 12), same = e.addMarker(at: 4.01)

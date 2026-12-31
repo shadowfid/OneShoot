@@ -5,16 +5,18 @@ import SwiftUI
 /// Rangées de la frise, de haut en bas. Partagé par la frise et les noms des pistes à sa gauche.
 struct Lanes {
     enum Row { case markers(MarkerTrack), film, sound, caption, zoom(Int), track(Track), note(Int) }
-    static let ruler: CGFloat = 20, film: CGFloat = 54, sound: CGFloat = 34, video: CGFloat = 46, note: CGFloat = 24, gap: CGFloat = 4
+    static let ruler: CGFloat = 20, film: CGFloat = 54, sound: CGFloat = 34, video: CGFloat = 46, note: CGFloat = 24, label: CGFloat = 22, gap: CGFloat = 4
     let rows: [(row: Row, y: CGFloat, height: CGFloat)]
     let height: CGFloat
 
     init(_ e: VideoEdit) {
         var out: [(Row, CGFloat, CGFloat)] = [], y = Self.ruler
         func add(_ r: Row, _ h: CGFloat) { out.append((r, y, h)); y += h + Self.gap }
-        for t in e.markerTracks { add(.markers(t), Self.note) } // en haut : leurs traits descendent sur toutes les autres
+        for t in e.markerTracks { add(.markers(t), Self.note + CGFloat(e.lines(on: t.id).max() ?? 0) * Self.label) } // en haut : leurs traits descendent sur toutes les autres
+        // Comme sur l'image : la piste du dessus passe devant les autres, et toutes devant la vidéo principale.
+        for t in e.screens { add(.track(t), Self.video) }
         add(.film, Self.film); add(.sound, Self.sound)
-        for t in e.tracks { add(.track(t), t.isVideo ? Self.video : Self.sound) }
+        for t in e.voices { add(.track(t), Self.sound) }
         if e.captions.contains(where: { !e.spans($0).isEmpty }) { add(.caption, Self.note) }
         for (i, z) in e.zooms.enumerated() where !e.spans(z).isEmpty { out.append((.zoom(i), y, Self.note - 4)); y += Self.note }
         for (i, n) in e.notes.enumerated() where !e.spans(n).isEmpty { out.append((.note(i), y, Self.note - 4)); y += Self.note }
@@ -45,7 +47,7 @@ final class TimelineStrip: NSView {
     /// Agrandissement choisi ; à 1, tout le montage tient dans la largeur.
     var zoom = 1.0 { didSet { if zoom != oldValue { fit() } } }
     static let side: CGFloat = 14
-    private enum Drag { case head, trim(Clip, left: Bool, CGFloat), clip(UUID, CGFloat), note(Note, Part, CGFloat, speed: Double), piece(Piece, Part, CGFloat), zoom(Zoom, Part, CGFloat, speed: Double), caption(Caption, Part, CGFloat, speed: Double), marker(Marker, Double, CGFloat) }
+    private enum Drag { case head, trim(Clip, left: Bool, CGFloat), clip(UUID, CGFloat), note(Note, Part, CGFloat, speed: Double), piece(Piece, Part, CGFloat), zoom(Zoom, Part, CGFloat, speed: Double), caption(Caption, Part, CGFloat, speed: Double), marker(Flag, Hold, CGFloat, mate: Flag?) }
     enum Part { case left, body, right }
     private var drag: Drag?
     /// Rang où tombera le passage déplacé.
@@ -106,51 +108,88 @@ final class TimelineStrip: NSView {
         return videos.state.spans(videos.state.captions[i]).map { CGRect(x: x($0.lowerBound), y: l.y, width: max(6, CGFloat($0.upperBound - $0.lowerBound) * pace), height: l.height) }
     }
 
+    /// Un repère tel qu'on le voit : son étiquette, et ses poignées à `at` et `to`.
+    struct Flag {
+        let marker: Marker, at: Double, to: Double, frame: CGRect
+        var hasHandles: Bool { [.point, .region].contains(marker.kind) }
+    }
+    /// Ce qu'on saisit : toute l'étiquette, son début ou sa fin.
+    enum Hold { case all, start, end }
+    /// Demi-largeur des poignées « < o > ».
+    static let grip: CGFloat = 11
+
     /// Étiquettes des repères. Un début s'étend à droite de son trait, une fin à gauche : elles entourent leur passage.
-    func flags() -> [(marker: Marker, at: Double, frame: CGRect)] {
+    func flags() -> [Flag] {
         let s = videos.state, lanes = lanes
-        return s.markerTracks.flatMap { t -> [(marker: Marker, at: Double, frame: CGRect)] in
+        return s.markerTracks.flatMap { t -> [Flag] in
             guard let l = lanes.markers(t.id) else { return [] }
-            let spots = s.spots(on: t.id)
-            let wide = spots.map { m in min(200, (m.marker.label as NSString).size(withAttributes: [.font: Self.flagFont]).width.rounded(.up) + (m.marker.kind == .point ? 13 : 25)) }
+            let spots = s.spots(on: t.id), lines = s.lines(on: t.id)
+            func pad(_ i: Int) -> CGFloat { [.point, .region].contains(spots[i].marker.kind) ? Self.grip : 0 }
+            let wide = spots.map { m in min(200, (m.marker.label as NSString).size(withAttributes: [.font: Self.flagFont]).width.rounded(.up) + ([.point, .region].contains(m.marker.kind) ? 13 : 25)) }
             /// Place de l'étiquette `i` entre deux traits, partagée si les deux s'y étendent.
             func room(_ i: Int, left: Bool) -> CGFloat {
-                let j = left ? i - 1 : i + 1
-                guard spots.indices.contains(j) else { return left ? x(spots[i].at) : .infinity }
-                let gap = abs(x(spots[j].at) - x(spots[i].at)) - 2, shares = left ? spots[j].marker.kind != .end : spots[j].marker.kind == .end
+                guard let j = left ? spots.indices.last(where: { $0 < i && lines[$0] == lines[i] }) : spots.indices.first(where: { $0 > i && lines[$0] == lines[i] }) else { return left ? x(spots[i].at) : .infinity }
+                let gap = abs(x(left ? spots[j].to : spots[j].at) - x(spots[i].at)) - 2 - pad(i) - pad(j), shares = left ? ![.end, .region].contains(spots[j].marker.kind) : spots[j].marker.kind == .end
                 return shares ? max(gap / 2, gap - wide[j] - 2) : gap
             }
             return spots.enumerated().map { i, m in
+                let y = l.y + 2 + CGFloat(lines[i]) * Lanes.label, high = Lanes.note - 4
+                if m.marker.kind == .region { // au milieu de sa ligne
+                    let a = x(m.at) + 6, b = x(m.to) - 6, w = max(0, min(wide[i], b - a))
+                    return Flag(marker: m.marker, at: m.at, to: m.to, frame: CGRect(x: (a + b - w) / 2, y: y, width: w, height: high))
+                }
                 let left = m.marker.kind == .end, w = max(8, min(wide[i], room(i, left: left)))
-                return (m.marker, m.at, CGRect(x: x(m.at) - (left ? w : 0), y: l.y + 2, width: w, height: l.height - 4))
+                return Flag(marker: m.marker, at: m.at, to: m.at, frame: CGRect(x: left ? x(m.at) - w : x(m.at) + pad(i), y: y, width: w, height: high))
             }
         }
     }
     private static let flagFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     /// Étiquette sous ce point ; la dernière posée d'abord, si elles se touchent.
-    private func flag(at p: CGPoint) -> (marker: Marker, at: Double, frame: CGRect)? { flags().last { $0.frame.contains(p) } ?? flags().last { $0.frame.insetBy(dx: -2, dy: -2).contains(p) } }
+    private func flag(at p: CGPoint) -> Flag? { hold(at: p)?.flag }
+    /// Ce qui se trouve sous ce point. Le rond d'une frontière commune tient les deux régions ; un chevron, seulement la sienne.
+    func hold(at p: CGPoint) -> (flag: Flag, part: Hold, mate: Flag?)? {
+        let all = flags(), near = all.filter { abs(p.y - $0.frame.midY) <= $0.frame.height / 2 + 2 }
+        for f in near.reversed() where f.hasHandles {
+            let a = p.x - x(f.at), b = p.x - x(f.to)
+            if f.marker.kind == .point {
+                if abs(a) <= 4 { return (f, .all, nil) }
+                if abs(a) <= Self.grip { return (f, a < 0 ? .start : .end, nil) }
+                continue
+            }
+            let left = a >= -Self.grip && a <= 4, right = b >= -4 && b <= Self.grip
+            guard left || right else { continue }
+            let part: Hold = left && right ? (abs(a) < abs(b) ? .start : .end) : left ? .start : .end, d = part == .start ? a : b
+            let other = near.first { $0.marker.id != f.marker.id && $0.marker.kind == .region && $0.marker.track == f.marker.track && abs(part == .start ? $0.to - f.at : $0.at - f.to) < 0.03 }
+            // Hors du rond, d'une frontière commune, chaque chevron est à celle qu'il montre.
+            if let other, abs(d) > 4, part == .start ? d > 0 : d < 0 { return (other, part == .start ? .end : .start, nil) }
+            return (f, part, abs(d) <= 4 ? other : nil)
+        }
+        if let f = near.last(where: { $0.frame.contains(p) }) ?? near.last(where: { $0.marker.kind == .region && p.x > x($0.at) && p.x < x($0.to) }) ?? near.last(where: { $0.frame.insetBy(dx: -2, dy: 0).contains(p) }) { return (f, .all, nil) }
+        return nil
+    }
 
-    private func draw(_ flags: [(marker: Marker, at: Double, frame: CGRect)], _ dirty: NSRect, _ ctx: CGContext) {
+    private func draw(_ flags: [Flag], _ dirty: NSRect, _ ctx: CGContext) {
         let s = videos.state, lanes = lanes
         // Le passage entre un début et sa fin : une bande sur sa piste, et un voile léger sur les autres.
         for t in s.markerTracks {
             guard let l = lanes.markers(t.id) else { continue }
             for r in s.stretches(on: t.id) {
                 let a = x(r.from), w = x(r.to) - a, color = r.start.color.nsColor
-                color.withAlphaComponent(0.32).setFill(); CGRect(x: a, y: l.y + 2, width: w, height: l.height - 4).fill(using: .sourceOver)
+                if r.start.id != r.end.id { color.withAlphaComponent(0.32).setFill(); CGRect(x: a, y: l.y + 2, width: w, height: Lanes.note - 4).fill(using: .sourceOver) }
                 if t.on { color.withAlphaComponent(0.09).setFill(); CGRect(x: a, y: l.y + l.height, width: w, height: bounds.height).fill(using: .sourceOver) }
             }
         }
         for f in flags {
             let on = videos.pick == .marker(f.marker.id), shown = s.markerTracks.first { $0.id == f.marker.track }?.on == true, kind = f.marker.kind
-            let color = f.marker.color.nsColor, wide: CGFloat = on ? 3 : kind == .point ? 1.5 : 2.5, at = x(f.at)
-            if shown || on { // liseré clair : le trait se voit aussi sur une image de sa couleur
+            let color = f.marker.color.nsColor, wide: CGFloat = on ? 3 : f.hasHandles ? 1.5 : 2.5
+            for at in kind == .region ? [x(f.at), x(f.to)] : [x(f.at)] where shown || on { // liseré clair : le trait se voit aussi sur une image de sa couleur
                 let line = CGRect(x: at - wide / 2, y: f.frame.minY, width: wide, height: bounds.height - f.frame.minY)
                 (f.marker.color == .white ? Theme.navyNS : NSColor.white).withAlphaComponent(0.6).setFill(); line.insetBy(dx: -1, dy: 0).fill(using: .sourceOver)
                 color.setFill()
                 if kind == .end { for y in stride(from: line.minY, to: line.maxY, by: 9) { CGRect(x: line.minX, y: y, width: wide, height: 6).fill() } } else { line.fill() } // une fin est en pointillé
             }
-            guard f.frame.insetBy(dx: -4, dy: -4).intersects(dirty) else { continue }
+            if f.hasHandles { handles(f, on: on, dirty) }
+            guard f.frame.width > 0, f.frame.insetBy(dx: -4, dy: -4).intersects(dirty) else { continue }
             let b = NSBezierPath(roundedRect: f.frame.insetBy(dx: kind == .end ? 1 : 0, dy: kind == .end ? 1 : 0), xRadius: 4, yRadius: 4)
             (kind == .end ? NSColor.white : color).setFill(); b.fill()
             // Début : fond plein. Fin : fond blanc et contour de couleur.
@@ -166,12 +205,35 @@ final class TimelineStrip: NSView {
             case .end: // ■ contre le trait
                 CGRect(x: f.frame.maxX - 13, y: f.frame.midY - 3.5, width: 7, height: 7).fill()
                 text.size.width -= 11
-            case .point: break
+            case .point, .region: break
             }
             guard text.width > 8 else { continue }
             let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
             f.marker.label.draw(with: text, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: Self.flagFont, .foregroundColor: ink, .paragraphStyle: p])
         }
+    }
+
+    /// « < o > » sur un instant ; « < o » et « o > » aux bouts d'une région, reliés par une ligne sous son nom.
+    private func handles(_ f: Flag, on: Bool, _ dirty: NSRect) {
+        let y = f.frame.midY, a = x(f.at), b = x(f.to), region = f.marker.kind == .region
+        guard CGRect(x: a - 14, y: f.frame.minY, width: b - a + 28, height: f.frame.height).intersects(dirty) else { return }
+        let ink = on ? Theme.redNS : Theme.navyNS, color = f.marker.color.nsColor
+        if region {
+            color.withAlphaComponent(0.28).setFill(); CGRect(x: a, y: f.frame.minY, width: b - a, height: f.frame.height).fill(using: .sourceOver)
+            ink.setFill(); CGRect(x: a, y: y - 1, width: b - a, height: 2).fill()
+        }
+        func chevron(_ at: CGFloat, _ way: CGFloat) {
+            let p = NSBezierPath()
+            p.move(to: CGPoint(x: at + way * 5.5, y: y - 5)); p.line(to: CGPoint(x: at + way * 10, y: y)); p.line(to: CGPoint(x: at + way * 5.5, y: y + 5))
+            p.lineWidth = 2; p.lineCapStyle = .round; p.lineJoinStyle = .round
+            ink.setStroke(); p.stroke()
+        }
+        func ring(_ at: CGFloat) {
+            let o = NSBezierPath(ovalIn: CGRect(x: at - 4, y: y - 4, width: 8, height: 8))
+            NSColor.white.setFill(); o.fill(); o.lineWidth = 1.75; ink.setStroke(); o.stroke()
+        }
+        chevron(a, -1); chevron(b, 1); ring(a)
+        if region { ring(b) }
     }
 
     // MARK: Dessin
@@ -322,6 +384,7 @@ final class TimelineStrip: NSView {
     override func resetCursorRects() {
         let frames = videos.state.clips.indices.map(clipFrame) + videos.state.pieces.map(pieceFrame) + videos.state.notes.indices.flatMap(bars) + videos.state.zooms.indices.flatMap(zoomBars) + videos.state.captions.indices.flatMap(captionBars)
         for f in frames where f.width > 16 { for e in [f.minX, f.maxX - 7] { addCursorRect(CGRect(x: e, y: f.minY, width: 7, height: f.height), cursor: .resizeLeftRight) } }
+        for f in flags() where f.hasHandles { for at in [f.at, f.to] { addCursorRect(CGRect(x: x(at) - Self.grip, y: f.frame.minY, width: 2 * Self.grip, height: f.frame.height), cursor: .resizeLeftRight) } }
     }
     private func part(_ x: CGFloat, _ f: CGRect) -> Part {
         let edge = min(7, f.width / 4)
@@ -335,10 +398,12 @@ final class TimelineStrip: NSView {
         held = nil
         held = pace
         drag = nil
-        if let f = flag(at: p) {
+        if let h = hold(at: p) {
+            let f = h.flag
             videos.pick = .marker(f.marker.id)
-            playback.seek(f.at)
-            if e.clickCount == 2 { videos.naming = f.marker.id } else { drag = .marker(f.marker, f.at, p.x) }
+            playback.seek(h.part == .end ? f.to : f.at)
+            // Maj déplace toujours, sans étirer.
+            if e.clickCount == 2 { videos.naming = f.marker.id } else if e.modifierFlags.contains(.shift) { drag = .marker(f, .all, p.x, mate: nil) } else { drag = .marker(f, h.part, p.x, mate: h.mate) }
         } else if e.clickCount == 2, let row = lanes.markers(at: p.y) {
             playback.seek(time(p.x))
             videos.addMarker(at: playback.head.time, on: row)
@@ -379,9 +444,9 @@ final class TimelineStrip: NSView {
     }
 
     /// Accroche aux coupes, au début, aux repères et à la tête de lecture, à six points près.
-    private func snapped(_ t: Double, length: Double, but marker: UUID? = nil) -> Double {
-        let s = videos.state, on = Set(s.markerTracks.filter(\.on).map(\.id)), head = marker == nil ? [playback.head.time] : [] // un repère tiré emmène la tête de lecture
-        let marks = [0] + head + s.clips.indices.map { s.offset($0 + 1) } + s.spots().filter { on.contains($0.marker.track) && $0.marker.id != marker }.map(\.at), near = Double(6 / pace)
+    private func snapped(_ t: Double, length: Double, but moved: Set<UUID> = []) -> Double {
+        let s = videos.state, on = Set(s.markerTracks.filter(\.on).map(\.id)), head = moved.isEmpty ? [playback.head.time] : [] // un repère tiré emmène la tête de lecture
+        let marks = [0] + head + s.clips.indices.map { s.offset($0 + 1) } + s.spots().filter { on.contains($0.marker.track) && !moved.contains($0.marker.id) }.flatMap { [$0.at, $0.to] }, near = Double(6 / pace)
         let moves = marks.flatMap { [$0 - t, $0 - t - length] }.filter { abs($0) < near }
         return t + (moves.min { abs($0) < abs($1) } ?? 0)
     }
@@ -428,13 +493,32 @@ final class TimelineStrip: NSView {
             (c.start, c.end) = slid(c.start, c.end, part, Double((p.x - from) / pace) * speed, c.media)
             if part == .body { c.start = max(low, min(high - long, c.start)); c.end = c.start + long } else { c.start = max(low, c.start); c.end = min(high, c.end) }
             videos.update(c)
-        case .marker(let old, let at, let from):
-            var m = videos.state.markers.first { $0.id == old.id } ?? old
+        case .marker(let f, let part, let from, let mate):
+            var m = f.marker, d = Double((p.x - from) / pace), now = part == .end ? f.to : f.at
+            let moved = Set([m.id] + (mate.map { [$0.marker.id] } ?? [])), s = videos.state
             // Un simple clic, même tremblant, ne le déplace pas.
-            if abs(p.x - from) >= 3 { m = videos.state.anchored(m, at: snapped(at + Double((p.x - from) / pace), length: 0, but: old.id)) } else { m.media = old.media; m.time = old.time }
-            if let row = lanes.markers(at: p.y) { m.track = row }
+            let still = abs(p.x - from) < 3
+            if part == .all {
+                if !still {
+                    let long = f.to - f.at
+                    now = max(0, min(s.length - long, snapped(f.at + d, length: long, but: moved)))
+                    d = now - f.at
+                    m = m.tail == nil ? s.anchored(m, at: now) : s.spread(m, now, now + long)
+                }
+                if let row = lanes.markers(at: p.y) { m.track = row }
+            } else if !still {
+                let fixed = part == .start ? f.to : f.at
+                now = max(0, min(s.length, snapped(now + d, length: 0, but: moved)))
+                if let mate { // la frontière reste commune, sans avaler l'une des deux
+                    let a = part == .start ? mate.at : f.at, b = part == .start ? f.to : mate.to, least = min(0.05, (b - a) / 4)
+                    now = max(a + least, min(b - least, now))
+                    videos.update(part == .start ? s.spread(mate.marker, mate.at, now) : s.spread(mate.marker, now, mate.to))
+                }
+                // Refermée sur elle-même, la région redevient un instant.
+                if CGFloat(abs(now - fixed)) * pace < 4 { m = s.spread(m, fixed, fixed); now = fixed } else { m = s.spread(m, now, fixed); m.chosen = nil }
+            } else if let mate { videos.update(mate.marker) }
             videos.update(m)
-            if let now = videos.state.moments(m).min(by: { abs($0 - time(p.x)) < abs($1 - time(p.x)) }) { playback.seek(now) }
+            playback.seek(now)
         case nil: break
         }
         if drag != nil { autoscroll(with: e) }
@@ -456,7 +540,7 @@ final class TimelineStrip: NSView {
             videos.pick = .marker(f.marker.id)
             _ = add(tr("Renommer")) { videos.naming = f.marker.id }
             let kinds = NSMenu(); kinds.autoenablesItems = false
-            for k in Marker.Kind.allCases { add(k.title, to: kinds) { var n = f.marker; n.chosen = k; videos.update(n); videos.commit(tr("Changer le repère")) }.state = f.marker.kind == k ? .on : .off }
+            for k in Marker.Kind.allCases { add(k.title, to: kinds) { videos.change(f.marker, to: k) }.state = f.marker.kind == k ? .on : .off }
             let sort = NSMenuItem(title: tr("Sorte"), action: nil, keyEquivalent: ""); sort.submenu = kinds; m.addItem(sort)
             let colors = NSMenu(); colors.autoenablesItems = false
             for (c, name) in Theme.markerInks { let i = add(name, to: colors) { videos.paint(f.marker, c) }; i.state = f.marker.color == c ? .on : .off; i.image = Theme.dot(c) }
@@ -466,6 +550,7 @@ final class TimelineStrip: NSView {
         } else {
             let at = max(0, min(videos.state.length, time(p.x))), row = lanes.markers(at: p.y)
             _ = add(tr("Poser un repère ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row) }
+            _ = add(tr("Poser une région ici")) { playback.pause(); playback.seek(at); videos.addRegion(at, min(videos.state.length, at + videos.usualRegion), on: row) }
             _ = add(tr("Poser un début ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, .start) }
             _ = add(tr("Poser une fin ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, .end) }
             let colors = NSMenu(); colors.autoenablesItems = false

@@ -154,7 +154,7 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     public func spans(_ n: Note) -> [ClosedRange<Double>] { spans(n.media, n.start, n.end) }
     public func spans(_ c: Caption) -> [ClosedRange<Double>] { spans(c.media, c.start, c.end) }
     public func spans(_ z: Zoom) -> [ClosedRange<Double>] { spans(z.media, z.start, z.end) }
-    private func spans(_ media: UUID, _ start: Double, _ end: Double) -> [ClosedRange<Double>] {
+    func spans(_ media: UUID, _ start: Double, _ end: Double) -> [ClosedRange<Double>] {
         var out: [ClosedRange<Double>] = [], at = 0.0
         for c in clips {
             let a = max(start, c.start), b = min(end, c.end)

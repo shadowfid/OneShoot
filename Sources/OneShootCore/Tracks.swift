@@ -118,6 +118,20 @@ extension VideoEdit {
         pieces = kept + [p]
     }
 
+    /// Pistes comme on les voit dans la frise : devant en haut pour les images, puis les sons.
+    public var screens: [Track] { tracks.filter(\.isVideo).reversed() }
+    public var voices: [Track] { tracks.filter { !$0.isVideo } }
+    public func canMoveTrack(_ id: UUID, up: Bool) -> Bool {
+        let all = track(id)?.isVideo == true ? screens : voices
+        return (up ? all.first : all.last).map { $0.id != id } ?? false
+    }
+    /// Échange une piste avec sa voisine dans la frise. Une image plus haut passe devant.
+    public mutating func moveTrack(_ id: UUID, up: Bool) {
+        guard canMoveTrack(id, up: up), let t = track(id), let i = tracks.firstIndex(where: { $0.id == id }) else { return }
+        let all = t.isVideo ? screens : voices, k = all.firstIndex { $0.id == id }!
+        tracks.swapAt(i, tracks.firstIndex { $0.id == all[k + (up ? -1 : 1)].id }!)
+    }
+
     public mutating func removeTrack(_ id: UUID) {
         tracks.removeAll { $0.id == id }
         pieces.removeAll { $0.track == id }

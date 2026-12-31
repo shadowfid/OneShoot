@@ -109,6 +109,11 @@ extension VideoEdit {
         guard !gone.isEmpty, !new.isEmpty else { return false }
         for i in markers.indices {
             let m = markers[i]
+            if let tail = m.tail { // une région se resserre autour de ce qui reste
+                if tail.media == nil { if tracks { markers[i].tail?.time = now(tail.time) } } else if hurry == nil, let r = old.ranges(m).first, let g = gone.first(where: { $0.lowerBound < r.upperBound && r.upperBound <= $0.upperBound }) {
+                    markers[i].tail = g.lowerBound > r.lowerBound ? old.tail(at: g.lowerBound) : nil
+                }
+            }
             if m.media == nil { if tracks { markers[i].time = now(m.time) }; continue }
             // Un repère posé dans un silence retiré rejoint la parole la plus proche : après lui, ou avant si c'est une fin.
             let all = old.moments(m)

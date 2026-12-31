@@ -341,7 +341,7 @@ struct VideoTests {
         // Clic droit : poser sur la vidéo, ou régler une étiquette.
         func menu(_ at: CGPoint) -> [String] { t.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: t.convert(at, to: nil), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)?.items.map(\.title) ?? [] }
         let onFilm = menu(CGPoint(x: t.x(0.5), y: t.clipFrame(0).midY)), onFlag = menu(CGPoint(x: t.flags()[0].frame.minX + 4, y: t.flags()[0].frame.midY))
-        #expect(onFilm == ["Poser un repère ici", "Poser un début ici", "Poser une fin ici", "Poser un repère de couleur"] && onFlag.first == "Renommer" && onFlag.contains("Couleur"))
+        #expect(onFilm == ["Poser un repère ici", "Poser une région ici", "Poser un début ici", "Poser une fin ici", "Poser un repère de couleur"] && onFlag.first == "Renommer" && onFlag.contains("Couleur"))
         // Supprimer la piste emporte ses repères ; ⌘Z les ramène.
         v.pick = .markers(second)
         step { key(t, 51) }
@@ -468,6 +468,48 @@ struct VideoTests {
         #expect(start.color == Marker.palette[2] && end.color == start.color)
         v.paint(end, .red); v.named(end.id)
         #expect(v.pickedMarker?.color == .red && v.store.load()[0].edit == v.state)
+        p.stop()
+    }
+
+    @Test func regionsAreStretchedByTheirHandles() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.undo.groupsByEvent = false
+        func step(_ body: () -> Void) { v.undo.beginUndoGrouping(); body(); v.undo.endUndoGrouping() }
+        v.open(id)
+        let p = Playback()
+        p.show(try #require(v.record), v.store); await p.settled()
+        let t = TimelineStrip(v, p), w = hold(t, CGSize(width: 628, height: 260))
+        #expect(w.contentView != nil)
+        func span(_ i: Int) -> [Double] { t.flags().filter { $0.marker.id == v.state.markers[i].id }.flatMap { [$0.at, $0.to] }.map { ($0 * 20).rounded() / 20 } }
+        step { v.addMarker(at: 1, name: false) }
+        var y = t.flags()[0].frame.midY
+        // Le rond déplace, le chevron de droite étend.
+        step { drag(t, CGPoint(x: t.x(1), y: y), CGPoint(x: t.x(0.5), y: y)) }
+        #expect(span(0) == [0.5, 0.5])
+        step { drag(t, CGPoint(x: t.x(0.5) + 8, y: y), CGPoint(x: t.x(1.2) + 8, y: y)) }
+        #expect(span(0) == [0.5, 1.2] && v.state.markers[0].kind == .region && abs(p.head.time - 1.2) < 0.02)
+        // La seconde région la touche : le rond commun déplace la frontière des deux.
+        step { v.addRegion(1.2, 2, on: v.state.markerTracks[0].id, name: false) }
+        step { drag(t, CGPoint(x: t.x(1.2), y: y), CGPoint(x: t.x(1.5), y: y)) }
+        #expect(span(0) == [0.5, 1.5] && span(1) == [1.5, 2])
+        v.undo.undo()
+        #expect(span(0) == [0.5, 1.2] && span(1) == [1.2, 2])
+        // Un chevron n'emmène que la sienne : « > » est la fin de la première.
+        step { drag(t, CGPoint(x: t.x(1.2) + 8, y: y), CGPoint(x: t.x(0.9) + 8, y: y)) }
+        #expect(span(0) == [0.5, 0.9] && span(1) == [1.2, 2])
+        // Par le milieu, elle se déplace entière, même vers une autre piste.
+        let f = t.flags()[1].frame
+        step { drag(t, CGPoint(x: f.midX, y: y), CGPoint(x: f.midX + t.pace * 0.4, y: y)) }
+        #expect(span(1) == [1.6, 2.4])
+        // Tirée par-dessus l'autre, elle passe sur une seconde ligne, et la vidéo descend d'autant.
+        let film = t.clipFrame(0).minY
+        step { drag(t, CGPoint(x: t.x(0.9), y: y), CGPoint(x: t.x(2), y: y)) }
+        #expect(span(0) == [0.5, 2] && t.clipFrame(0).minY == film + Lanes.label && t.flags()[1].frame.minY > t.flags()[0].frame.maxY)
+        // Refermée sur son début, elle redevient un instant.
+        y = t.flags()[0].frame.midY
+        step { drag(t, CGPoint(x: t.x(2), y: y), CGPoint(x: t.x(0.5) + 1, y: y)) }
+        #expect(span(0) == [0.5, 0.5] && v.state.markers[0].kind == .point && v.store.load()[0].edit == v.state)
         p.stop()
     }
 
@@ -730,6 +772,32 @@ struct VideoTests {
         #expect(e.tracks.map(\.name) == ["Prise retrouvée"] && !e.tracks[0].on && e.pieces.count == 1 && abs(e.length - 3) < 0.1)
     }
 
+    @Test func theUpperVideoTrackIsInFront() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        func step(_ body: () -> Void) { body() }
+        v.open(id)
+        let film = v.record!.media[0].id, a = v.addTrack(.image, armed: false), voice = v.addTrack(.mic, armed: false), b = v.addTrack(.image, armed: false), music = v.addTrack(.system, armed: false)
+        // Deux images au même endroit : la rouge du début sur a, la bleue de la fin sur b.
+        v.state.pieces = [Piece(track: a, media: film, at: 1, start: 0, end: 0.9), Piece(track: b, media: film, at: 1, start: 2.05, end: 2.95)]
+        step { v.commit("Préparer") }
+        func front() async throws -> [Int] { try await pixel(VideoBuilder.generator(VideoBuilder.build(try #require(v.record), v.store), largest: 640).image(at: at(1.4)).image, 0.75, 0.75) }
+        func order() -> [UUID] { Lanes(v.state).rows.compactMap { if case .track(let t) = $0.row { t.id } else { nil } } }
+        #expect(order() == [b, a, voice, music])
+        let blue = try await front()
+        #expect(blue[2] > 150 && blue[0] < 100, "\(blue)")
+        // On glisse le nom de la piste a au-dessus de b.
+        let up = Lanes(v.state).track(b)!
+        step { TrackNames.drop(a, at: up.y + 4, v); v.commit("Déplacer la piste") }
+        #expect(order() == [a, b, voice, music])
+        let red = try await front()
+        #expect(red[0] > 150 && red[2] < 100, "\(red)")
+        // Une piste d'image ne descend pas parmi les sons ; un son ne monte pas devant les images.
+        TrackNames.drop(a, at: 2000, v); #expect(order() == [b, a, voice, music])
+        TrackNames.drop(music, at: 0, v); #expect(order() == [b, a, music, voice] && !v.state.canMoveTrack(music, up: true))
+        v.commit("Déplacer la piste")
+    }
+
     @Test func piecesMoveInTheTimelineAndOnTheImage() async throws {
         let (v, id, clean) = try await model()
         defer { clean() }
@@ -746,7 +814,7 @@ struct VideoTests {
         p.seek(2.7)
         // Glisser d'une seconde et demie, et sur l'autre piste vidéo.
         var f = t.pieceFrame(film)
-        let down = CGPoint(x: f.midX + 1.5 * t.pace, y: t.pieceFrame(film).midY + Lanes.video + Lanes.gap)
+        let down = CGPoint(x: f.midX + 1.5 * t.pace, y: t.pieceFrame(film).midY - Lanes.video - Lanes.gap)
         drag(t, CGPoint(x: f.midX, y: f.midY), down)
         #expect(abs(v.state.pieces[0].at - 1.5) < 0.05 && v.state.pieces[0].track == b)
         // Un son ne va pas sur une piste vidéo.
@@ -1139,6 +1207,15 @@ struct VideoTests {
         m.videos.addMarkerTrack(); m.videos.addMarker(at: 3, name: false)
         if var k = m.videos.pickedMarker { k.name = "Musique plus forte"; m.videos.update(k); m.videos.commit("Nom") }
         try await shoot("studio-reperes", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        let whole = m.videos.state
+        m.videos.state.markers = []; m.videos.state.markerTracks = [MarkerTrack(name: "Entretien"), MarkerTrack(name: "Montage")]
+        let two = m.videos.state.markerTracks.map(\.id), long = m.videos.state.length
+        for (i, n) in ["Question 1", "Réponse 1", "Question 2", "Réponse 2"].enumerated() { _ = m.videos.state.addRegion([0, 0.3, 0.5, 0.72][i] * long, [0.3, 0.5, 0.72, 1][i] * long, on: two[0], name: n) }
+        _ = m.videos.state.addRegion(0.1 * long, 0.45 * long, on: two[1], name: "À raccourcir"); _ = m.videos.state.addRegion(0.4 * long, 0.8 * long, on: two[1], name: "Musique plus forte")
+        let dot = m.videos.state.addMarker(at: 0.88 * long, on: two[1]); m.videos.state.markers[m.videos.state.markers.firstIndex { $0.id == dot }!].name = "Ici"
+        m.videos.pick = .marker(m.videos.state.markers[1].id)
+        try await shoot("studio-regions", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        m.videos.state = whole
         for (t, text) in [(0.0, "Début du ticket"), (0.2, "Fin du ticket")] { m.videos.addMarker(at: t, on: m.videos.state.markerTracks[0].id, name: false); if var k = m.videos.pickedMarker { k.name = text; m.videos.update(k); m.videos.named(k.id) } }
         m.videos.pick = .markers(m.videos.state.markerTracks[0].id)
         try await shoot("studio-liste", RootView(model: m) { _ in }, CGSize(width: 990, height: 700))

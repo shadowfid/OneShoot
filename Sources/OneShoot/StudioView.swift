@@ -231,8 +231,8 @@ private struct Inspector: View {
             .textFieldStyle(.roundedBorder).focused($writing).onSubmit { videos.named(m.id); writing = false }
             .onChange(of: writing) { _, on in if !on { videos.named(m.id) } }
             .onChange(of: videos.naming, initial: true) { _, id in if id == m.id { writing = true; videos.naming = nil } }
-        Picker(tr("Sorte"), selection: Binding(get: { m.kind }, set: { var n = m; n.chosen = $0; videos.update(n); videos.commit(tr("Changer le repère")) })) { ForEach(Marker.Kind.allCases, id: \.self) { Text($0.title).tag($0) } }
-            .pickerStyle(.segmented).labelsHidden()
+        Picker(tr("Sorte"), selection: Binding(get: { m.kind }, set: { videos.change(m, to: $0) })) { ForEach(Marker.Kind.allCases, id: \.self) { Text($0.title).tag($0) } }
+            .pickerStyle(.menu).labelsHidden().fixedSize()
         swatches(m.color, Theme.markerInks, 18) { videos.paint(m, $0) }
         if videos.state.markerTracks.count > 1 {
             VStack(alignment: .leading, spacing: 6) {
@@ -242,7 +242,7 @@ private struct Inspector: View {
         }
         if let r = videos.state.stretches(on: m.track).first(where: { $0.start.id == m.id || $0.end.id == m.id }) {
             VStack(alignment: .leading, spacing: 6) {
-                label(tr("Passage de \(clock(r.to - r.from, tenths: true)), du début à la fin"))
+                label(m.kind == .region ? tr("Région de \(clock(r.to - r.from, tenths: true)). Tirez ses poignées pour la régler.") : tr("Passage de \(clock(r.to - r.from, tenths: true)), du début à la fin")).fixedSize(horizontal: false, vertical: true)
                 Menu(tr("Exporter ce passage")) {
                     ForEach(VideoFormat.allCases, id: \.self) { f in Button(f.label) { playback.pause(); videos.export(record.id, f, part: r.from...r.to) }.disabled(!f.fits(r.to - r.from)) }
                 }
@@ -279,7 +279,7 @@ private struct Inspector: View {
         if !videos.state.spots(on: id).isEmpty {
             Button(tr("Copier la liste")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(videos.state.list(of: id, color: shownInk(id)), forType: .string) }.buttonStyle(BoxButton()).help(tr("Le moment et l’étiquette de chaque repère, un par ligne"))
         }
-        label(tr("Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer.")).fixedSize(horizontal: false, vertical: true)
+        label(tr("Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer, ou un chevron « < > » pour l’étendre sur une région.")).fixedSize(horizontal: false, vertical: true)
         Button(tr("Supprimer la piste")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
     /// Couleur gardée dans la liste ; aucune si la piste ne l'a plus.

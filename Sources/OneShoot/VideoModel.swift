@@ -277,6 +277,28 @@ final class VideoModel: ObservableObject {
         commit(tr("Poser un repère"))
         if name { naming = id }
     }
+    /// Pose une étiquette sur toute une plage.
+    func addRegion(_ a: Double, _ b: Double, on track: UUID? = nil, name: Bool = true) {
+        commit(tr("Modifier"))
+        var home = track ?? pickedMarker?.track
+        if home == nil, case .markers(let id) = pick { home = id }
+        let id = state.addRegion(a, b, on: home, color: markerInk)
+        pick = .marker(id); tool = .select
+        commit(tr("Poser une région"))
+        if name { naming = id }
+    }
+    /// Longueur d'une région posée d'un clic : un dixième de la vidéo, entre une demi-seconde et cinq.
+    var usualRegion: Double { min(5, max(0.5, state.length / 10)) }
+    func change(_ m: Marker, to k: Marker.Kind) {
+        if k == .region { state.makeRegion(m.id, end: min(state.length, (state.moments(m).first ?? 0) + usualRegion)) } else {
+            var n = m
+            n.tail = nil; n.chosen = k
+            update(n)
+        }
+        commit(tr("Changer le repère"))
+    }
+    func moveTrack(_ id: UUID, up: Bool) { commit(tr("Modifier")); state.moveTrack(id, up: up); commit(tr("Déplacer la piste")) }
+    func moveMarkerTrack(_ id: UUID, by d: Int) { commit(tr("Modifier")); state.moveMarkerTrack(id, by: d); commit(tr("Déplacer la piste")) }
     /// Repères dont la couleur est venue toute seule : une fin peut alors prendre celle de son début.
     private var freeInks: Set<UUID> = []
     private func matchInk(_ id: UUID) { if freeInks.contains(id) { state.matchColor(id) } }
@@ -398,6 +420,7 @@ final class VideoModel: ObservableObject {
                     var n = m
                     n.id = UUID()
                     if let old = m.media { guard let new = ids[old] else { return nil }; n.media = new }
+                    if let old = m.tail?.media { if let new = ids[old] { n.tail?.media = new } else { n.tail = nil } }
                     return (t.name, n)
                 }, tracks: other.edit.tracks, pieces: other.edit.pieces.compactMap { p in
                  guard let m = ids[p.media] else { return nil }
@@ -450,6 +473,7 @@ final class VideoModel: ObservableObject {
             var n = m
             if let t = state.markerTracks.first(where: { $0.name == name }) { n.track = t.id } else { let t = MarkerTrack(name: name); state.markerTracks.append(t); n.track = t.id }
             if n.media == nil { n.time += at }
+            if let t = n.tail, t.media == nil { n.tail?.time += at }
             state.markers.append(n)
         }
         // Les pistes de l'autre vidéo suivent, au même endroit.

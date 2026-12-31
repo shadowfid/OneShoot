@@ -90,6 +90,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.39** Studio : export vertical ou carré, pour téléphone et réseaux sociaux. Baisse de la musique et vitesse des silences au choix.
 
+**0.40** Studio : étiquettes de région, avec une poignée à chaque bout, sur autant de pistes de repères qu'on veut. Pistes à glisser au-dessus ou en dessous des autres : la vidéo du haut passe devant.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

@@ -456,6 +456,16 @@ Sorte⇥Type
 Changer le repère⇥Change Marker
 Piste⇥Track
 Déplacer le repère⇥Move Marker
+Région⇥Region
+Région de {1}. Tirez ses poignées pour la régler.⇥Region of {1}. Drag its handles to adjust it.
+Poser une région⇥Place Region
+Poser une région ici⇥Place a region here
+Monter⇥Move Up
+Monter, devant les autres⇥Move Up, in Front of Others
+Descendre, derrière les autres⇥Move Down, Behind Others
+{1} : glissez pour changer l’ordre des pistes⇥{1}: drag to change the track order
+Descendre⇥Move Down
+Déplacer la piste⇥Move Track
 Passage de {1}, du début à la fin⇥Section of {1}, from start to end
 Exporter ce passage⇥Export this section
 Écrit seulement cette partie de la vidéo⇥Writes only this part of the video
@@ -484,7 +494,7 @@ Poser un repère ici⇥Place a marker here
 À la tête de lecture (M)⇥At the playhead (M)
 Copier la liste⇥Copy the list
 Le moment et l’étiquette de chaque repère, un par ligne⇥The time and label of each marker, one per line
-Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer.⇥Double-click the track to place one at that point. Drag a label to move it.
+Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer, ou un chevron « < > » pour l’étendre sur une région.⇥Double-click the track to place one at that point. Drag a label to move it, or a chevron “< >” to stretch it into a region.
 Supprimer la piste⇥Delete Track
 Aucun repère sur cette piste.⇥No marker on this track.
 Aller à ce repère⇥Go to this marker
