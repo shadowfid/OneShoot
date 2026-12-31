@@ -658,7 +658,7 @@ final class AppModel: ObservableObject {
     func perform(_ c: Command) -> Bool {
         let editing = tab == .editor && current != nil
         switch c {
-        case .captureRegion, .captureScreen, .captureAgain, .captureScroll, .record, .preset: return false
+        case .captureRegion, .captureScreen, .captureAgain, .captureScroll, .captureSelf, .record, .preset: return false
         case _ where tab == .videos: return false
         case .export: guard current != nil || !targets.isEmpty else { return false }; export()
         case .copyText: guard current != nil else { return false }; copyText()

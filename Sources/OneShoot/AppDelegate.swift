@@ -145,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let k = model.shortcuts
         func title(_ c: Command) -> String { k.label(c).map { "\(c.label)  (\($0))" } ?? c.label }
         return [item(title(.captureRegion), #selector(captureInteractive)), item(title(.captureScreen), #selector(captureFullScreen)),
-                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item(title(.record), #selector(toggleFilm)), item(tr("Widget de capture"), #selector(toggleWidget)), item(tr("Minuteur"), #selector(toggleTimer)), item(tr("Inclure OneShoot"), #selector(toggleSelf))]
+                item(title(.captureAgain), #selector(captureSameRegion)), item(title(.captureScroll), #selector(captureScrolling)), item(title(.captureSelf), #selector(captureItself)), item(title(.record), #selector(toggleFilm)), item(tr("Widget de capture"), #selector(toggleWidget)), item(tr("Minuteur"), #selector(toggleTimer)), item(tr("Inclure OneShoot"), #selector(toggleSelf))]
     }
 
     // MARK: Raccourcis
@@ -154,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let keys = model.shortcuts
         keys.declare = { [weak self] wanted in
             HotKeys.unregisterAll()
-            let modes: [(Command, CaptureMode)] = [(.captureRegion, .interactive), (.captureScreen, .fullScreen), (.captureAgain, .sameRegion), (.captureScroll, .scrolling)]
+            let modes: [(Command, CaptureMode)] = [(.captureRegion, .interactive), (.captureScreen, .fullScreen), (.captureAgain, .sameRegion), (.captureScroll, .scrolling), (.captureSelf, .itself)]
             var refused = Set<Command>()
             for (i, (command, mode)) in modes.enumerated() {
                 guard let s = wanted[command] else { continue }
@@ -201,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func captureFullScreen() { capture(.fullScreen) }
     @objc private func captureSameRegion() { capture(.sameRegion) }
     @objc private func captureScrolling() { capture(.scrolling) }
+    @objc private func captureItself() { capture(.itself) }
     @objc private func toggleTimer() { model.timer.on.toggle() }
     @objc private func toggleSelf() { model.includeSelf.toggle() }
 
@@ -214,13 +215,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.endTextEditing()
         recipe = chosen ?? model.recipe
         let previous = NSWorkspace.shared.frontmostApplication
-        let timer = recipe.timer, shown = model.includeSelf
+        let timer = recipe.timer, itself = mode == .itself, shown = itself || model.includeSelf
         Task {
             defer { capturing = false; panel.resume() }
             do {
                 try ScreenCapture.ensureAllowed()
-                // Le temps que le volet Options, d'où part le clic, ait fini de se fermer.
-                if shown, fromWindow { try await Task.sleep(for: .milliseconds(300)) }
+                // Le temps que la fenêtre arrive devant, ou que le volet Options, d'où part le clic, ait fini de se fermer.
+                if itself { showWindow() }
+                if shown, fromWindow || itself { try await Task.sleep(for: .milliseconds(300)) }
                 let shots = try await ScreenCapture.grabScreens(includingSelf: shown, pointer: recipe.pointer)
                 let choice: Selection?
                 if mode == .fullScreen {
@@ -231,9 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 } else {
                     let windows = ScreenCapture.windows(includingSelf: shown)
                     NSApp.activate(ignoringOtherApps: true) // sinon le curseur en croix ne s'affiche pas
-                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, hint: mode == .scrolling ? tr("Glissez autour de la partie qui défile, ou cliquez sur une fenêtre   ·   Échap : annuler") : nil) { self.model.reticle = $0 }
+                    choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, hint: mode == .scrolling ? tr("Glissez autour de la partie qui défile, ou cliquez sur une fenêtre   ·   Échap : annuler") : itself ? tr("Cliquez sur la fenêtre de OneShoot, ou glissez pour choisir une zone   ·   Échap : annuler") : nil) { self.model.reticle = $0 }
                 }
-                let mine = previous?.processIdentifier == getpid()
+                let mine = itself || previous?.processIdentifier == getpid()
                 guard var choice else {
                     if !mine { previous?.activate() }
                     return

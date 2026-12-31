@@ -331,7 +331,7 @@ struct GestureTests {
         k.receive(taken)
         #expect(k.label(.captureScreen) == "⌃⇧3" && k.message != nil)
         k.stopRecording()
-        #expect(declared.count == Command.captures.count)
+        #expect(declared.count == Command.captures.filter { $0.standard != nil }.count)
         k.record(.captureScreen); k.receive(press(kVK_F14, [.control, .option]))
         #expect(declared[.captureScreen]?.label == "⌃⌥F14")
     }
@@ -2142,6 +2142,15 @@ struct SelectionTests {
         try #require(Renderer.pngData(ctx.makeImage()!, scale: 1)).write(to: URL(fileURLWithPath: paths[1]))
     }
 
+    @Test func oneShootItselfIsAChoice() throws {
+        #expect(CaptureMode.allCases.contains(.itself) && CaptureMode.itself.command == .captureSelf && Command.captureSelf.isGlobal && Command.captureSelf.standard == nil)
+        let r = Recipe(mode: .itself, copies: .none), back = try JSONDecoder().decode(Recipe.self, from: JSONEncoder().encode(r))
+        #expect(back == r)
+        // Un mode d'une version plus récente : le reste du préréglage est gardé.
+        let odd = try JSONDecoder().decode(Recipe.self, from: Data(#"{"mode":"plus tard","copies":"text"}"#.utf8))
+        #expect(odd.mode == .interactive && odd.copies == .text)
+    }
+
     /// Écrans de l'app à regarder : ONESHOOT_VUES=bibliothèque:dossier
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ONESHOOT_VUES"] != nil)) func writeScreens() async throws {
         let paths = try #require(ProcessInfo.processInfo.environment["ONESHOOT_VUES"]).split(separator: ":").map(String.init)
@@ -2182,6 +2191,9 @@ struct SelectionTests {
         defer { holderDefaults.removePersistentDomain(forName: holderName) }
         model.shortcuts.record(.preset(model.presets[1].id)); model.shortcuts.receive(Shortcut(kVK_ANSI_7, [.control, .shift]))
         try await shoot("panneau", CapturePanelView(model: model, keys: model.shortcuts, holder: CapturePanel(defaults: holderDefaults), actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        model.mode = .itself
+        try await shoot("panneau-app", CapturePanelView(model: model, keys: model.shortcuts, holder: CapturePanel(defaults: holderDefaults), actions: .init(capture: { _ in }, open: {}, quit: {})), CapturePanel.size)
+        model.mode = .interactive
         holderDefaults.set("{10, 10}", forKey: "placeWidget")
         try await shoot("panneau-nom", CapturePanelView(model: model, keys: model.shortcuts, holder: CapturePanel(defaults: holderDefaults), actions: .init(capture: { _ in }, open: {}, quit: {}), renaming: model.presets[0].id), CapturePanel.size)
         try await shoot("mire", CaptureOptions(model: model, keys: model.shortcuts, page: .reticle) { _ in }.background(Color.white), CGSize(width: 320, height: 580))

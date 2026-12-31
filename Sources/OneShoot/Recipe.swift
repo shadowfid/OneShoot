@@ -24,7 +24,7 @@ extension Recipe {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
-        mode = try c.decodeIfPresent(CaptureMode.self, forKey: .mode) ?? mode
+        mode = (try? c.decodeIfPresent(CaptureMode.self, forKey: .mode)) ?? mode
         vignette = try c.decodeIfPresent(Bool.self, forKey: .vignette) ?? vignette
         pointer = try c.decodeIfPresent(Bool.self, forKey: .pointer) ?? pointer
         copies = try c.decodeIfPresent(Copies.self, forKey: .copies) ?? copies

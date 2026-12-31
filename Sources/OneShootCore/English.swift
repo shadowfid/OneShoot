@@ -32,6 +32,8 @@ L’enregistrement s’est arrêté. Ce qui était filmé est gardé. {1}⇥The 
 La vidéo n’a pas pu être terminée. {1}⇥The video could not be finished. {1}
 Cette zone est trop petite pour une page longue. Choisissez toute la partie qui défile.⇥This area is too small for a long page. Choose the whole part that scrolls.
 Page longue⇥Long page
+L’app OneShoot⇥The OneShoot app
+Cliquez sur la fenêtre de OneShoot, ou glissez pour choisir une zone   ·   Échap : annuler⇥Click the OneShoot window, or drag to select an area   ·   Esc: cancel
 La page est très longue : la capture s’est arrêtée à la hauteur maximale.⇥The page is very long: the capture stopped at the maximum height.
 Plein écran⇥Full screen
 Zone⇥Area

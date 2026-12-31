@@ -87,13 +87,13 @@ struct Shortcut: Codable, Hashable {
 
 /// Actions qui ont un raccourci réglable.
 enum Command: Hashable, CaseIterable {
-    case captureRegion, captureScreen, captureAgain, captureScroll, record
+    case captureRegion, captureScreen, captureAgain, captureScroll, captureSelf, record
     case tool(Tool)
     /// Lance un préréglage de capture. Leur nombre varie : ils ne sont pas dans `allCases`.
     case preset(UUID)
     case duplicate, copyItem, copyStyle, pasteStyle, front, back, bold, italic, underline, pickColor, export, copyText, readCodes, pin, fit, actual
 
-    static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll, .record]
+    static let captures: [Command] = [.captureRegion, .captureScreen, .captureAgain, .captureScroll, .captureSelf, .record]
     static let tools = Tool.allCases.map(Command.tool)
     static let edits: [Command] = [.duplicate, .copyItem, .copyStyle, .pasteStyle, .front, .back, .bold, .italic, .underline, .pickColor, .export, .copyText, .readCodes, .pin, .fit, .actual]
     static let allCases = captures + tools + edits
@@ -113,6 +113,7 @@ enum Command: Hashable, CaseIterable {
         case .captureScreen: return tr("Plein écran")
         case .captureAgain: return tr("Même zone")
         case .captureScroll: return tr("Page longue")
+        case .captureSelf: return tr("L’app OneShoot")
         case .record: return tr("Enregistrer une vidéo")
         case .tool(let t): return t.label
         case .preset: return tr("Un préréglage de capture")
@@ -136,7 +137,7 @@ enum Command: Hashable, CaseIterable {
     }
     var standard: Shortcut? {
         switch self {
-        case .preset: return nil
+        case .preset, .captureSelf: return nil
         case .captureRegion: return Shortcut(kVK_ANSI_4, [.control, .shift])
         case .captureScreen: return Shortcut(kVK_ANSI_3, [.control, .shift])
         case .captureAgain: return Shortcut(kVK_ANSI_5, [.control, .shift])

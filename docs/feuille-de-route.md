@@ -102,6 +102,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.44.1** Serveur MCP : une capture demandée par un assistant se fait sans question, avec une option pour être consulté ; l'alerte avant la corbeille peut s'éteindre.
 
+**0.45** Capturer OneShoot elle-même : un choix du widget et des menus. Sa fenêtre vient devant et reste à l'écran, prête à être capturée.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

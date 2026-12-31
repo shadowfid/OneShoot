@@ -2,13 +2,15 @@ import Foundation
 
 enum CaptureMode: String, Codable, CaseIterable {
     case interactive, fullScreen, sameRegion, scrolling
+    /// OneShoot elle-même : sa fenêtre vient devant et y reste, puis on choisit une zone ou une fenêtre.
+    case itself
 
     var command: Command {
-        switch self { case .interactive: return .captureRegion; case .fullScreen: return .captureScreen; case .sameRegion: return .captureAgain; case .scrolling: return .captureScroll }
+        switch self { case .interactive: return .captureRegion; case .fullScreen: return .captureScreen; case .sameRegion: return .captureAgain; case .scrolling: return .captureScroll; case .itself: return .captureSelf }
     }
     var label: String { command.label }
     var symbol: String {
-        switch self { case .interactive: return "viewfinder"; case .fullScreen: return "display"; case .sameRegion: return "rectangle.dashed"; case .scrolling: return "arrow.down.doc" }
+        switch self { case .interactive: return "viewfinder"; case .fullScreen: return "display"; case .sameRegion: return "rectangle.dashed"; case .scrolling: return "arrow.down.doc"; case .itself: return "macwindow" }
     }
 }
 
