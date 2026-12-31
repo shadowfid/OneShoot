@@ -267,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// Capture demandée par un assistant. Rien n'est pris, ni même demandé à macOS, avant l'accord de la personne.
+    /// Capture demandée par un assistant. Si la personne a choisi d'être consultée, rien n'est pris avant son accord.
     private func capture(for target: Assistant.Target, agree: (String) async -> Bool) async throws -> UUID? {
         guard !capturing, scroll == nil, recorder == nil, stopping == nil else { throw Asked.Refusal(why: "OneShoot is already capturing or recording") }
         capturing = true

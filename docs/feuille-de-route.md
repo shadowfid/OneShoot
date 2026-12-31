@@ -100,6 +100,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.44** Serveur MCP : un assistant peut chercher et regarder les captures et les vidéos, annoter, écrire un guide, préparer et exporter un montage. Éteint au départ, sur ce Mac seulement, avec un accord avant chaque capture d'écran et une alerte avant toute mise à la corbeille.
 
+**0.44.1** Serveur MCP : une capture demandée par un assistant se fait sans question, avec une option pour être consulté ; l'alerte avant la corbeille peut s'éteindre.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

@@ -138,9 +138,15 @@ struct AssistantTests {
         m.assistant.ask = { _ in true }
         let yes = await m.assistant.run("delete_items", ["ids": ids], from: "Essai")
         #expect(!yes.failed && m.captures.map(\.title) == ["Capture 3"] && m.videos.records.isEmpty, "\(text(yes))")
+        // Alerte éteinte dans les options : plus de question, et le choix est gardé.
+        #expect(m.assistant.warnsTrash)
+        m.assistant.warnsTrash = false
+        m.assistant.ask = { _ in Issue.record("question pas attendue"); return false }
+        let quiet = await m.assistant.run("delete_items", ["ids": [m.captures[0].id.uuidString]], from: "Essai")
+        #expect(!quiet.failed && m.captures.isEmpty && !Assistant(model: m, defaults: m.defaults).warnsTrash)
     }
 
-    @Test func aCaptureNeedsAYesEachTime() async throws {
+    @Test func aCaptureIsTakenAtOnceUnlessAsked() async throws {
         let (m, _, clean) = try setUp(); defer { clean() }
         var taken = 0, questions = 0, answer = false
         m.assistant.ask = { _ in questions += 1; return answer }
@@ -151,12 +157,17 @@ struct AssistantTests {
             m.add(image: picture, scale: 2, title: "Zone")
             return m.captures.first?.id
         }
+        let direct = await m.assistant.run("take_capture", ["target": "screen", "title": "Directe"], from: "Essai")
+        #expect(!direct.failed && taken == 1 && questions == 0 && m.captures.count == 1)
+        m.delete(m.captures[0].id); taken = 0
+        m.assistant.asksCapture = true
+        #expect(Assistant(model: m, defaults: m.defaults).asksCapture)
         let no = await m.assistant.run("take_capture", ["target": "screen"], from: "Essai")
         #expect(no.failed && taken == 0 && questions == 1 && m.captures.isEmpty)
         answer = true
         for i in 1...2 { let r = await m.assistant.run("take_capture", ["target": "screen", "title": "Prise \(i)"], from: "Essai"); #expect(!r.failed) }
         #expect(taken == 2 && questions == 3 && m.captures.map(\.title) == ["Prise 2", "Prise 1"])
-        #expect(m.assistant.log.count == 3 && m.assistant.log[2].done == false && m.assistant.log[0].who == "Essai")
+        #expect(m.assistant.log.count == 4 && m.assistant.log[2].done == false && m.assistant.log[0].who == "Essai")
     }
 
     @Test func everyToolIsKnownAndSurvivesNonsense() async throws {
@@ -223,7 +234,7 @@ struct AssistantTests {
         if ProcessInfo.processInfo.environment["ONESHOOT_LANGUE"] == "en" { Language.current = .en }
         let (m, _, clean) = try setUp(); defer { clean() }
         func shoot(_ name: String) async throws {
-            let host = NSHostingView(rootView: CaptureOptions(model: m, keys: m.shortcuts, page: .assistant) { _ in }.background(Color.white)), size = CGSize(width: 396, height: 600)
+            let host = NSHostingView(rootView: CaptureOptions(model: m, keys: m.shortcuts, page: .assistant) { _ in }.background(Color.white)), size = CGSize(width: 396, height: 680)
             host.appearance = NSAppearance(named: .aqua)
             let w = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
             w.isReleasedWhenClosed = false; w.contentView = host; host.frame = CGRect(origin: .zero, size: size); host.layoutSubtreeIfNeeded()

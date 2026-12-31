@@ -248,7 +248,7 @@ final class AppModel: ObservableObject {
     let videos: VideoModel
     /// Outil survolé dans la barre : son infobulle s'affiche.
     @Published var hinted: Tool?
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     /// Styles enregistrés par l'utilisateur, rangés par outil.
     @Published private(set) var myStyles: [String: [Style]] { didSet { defaults.set(try? JSONEncoder().encode(myStyles), forKey: Self.stylesKey) } }
     private static let stylesKey = "mesStyles"

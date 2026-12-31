@@ -1195,7 +1195,11 @@ Poser des étiquettes⇥Add Labels
 Ajouter des sous-titres⇥Add Captions
 Laisser un assistant se servir de OneShoot⇥Let an assistant use OneShoot
 Les images et les textes qu’il consulte partent chez le fournisseur de l’assistant. Un mot de passe visible sur une capture partirait aussi : floutez-le avant.⇥The images and texts it looks at are sent to the assistant’s provider. A password visible in a capture would go too: blur it first.
-Il peut chercher et regarder vos captures et vos vidéos, les annoter, écrire des guides et préparer des montages. OneShoot vous demande votre accord avant chaque capture d’écran et avant de mettre quoi que ce soit à la corbeille.⇥It can search and look at your captures and videos, annotate them, write guides and prepare edits. OneShoot asks for your approval before each screenshot and before moving anything to the Trash.
+Il peut chercher et regarder vos captures et vos vidéos, les annoter, écrire des guides et préparer des montages. Il peut aussi faire une capture d’écran et mettre des éléments à la corbeille du Mac.⇥It can search and look at your captures and videos, annotate them, write guides and prepare edits. It can also take a screenshot and move items to the Mac’s Trash.
+Demander avant chaque capture⇥Ask before each capture
+Éteint, la capture se fait dès que l’assistant la demande.⇥When off, the capture is taken as soon as the assistant asks for it.
+M’alerter avant de mettre à la corbeille⇥Alert me before moving to the Trash
+Éteint, les éléments partent sans question. Ils restent dans la corbeille du Mac tant qu’elle n’est pas vidée.⇥When off, items go without a question. They stay in the Mac’s Trash until it is emptied.
 Seules les apps de ce Mac peuvent s’y relier. Rien n’est ouvert sur le réseau.⇥Only apps on this Mac can connect to it. Nothing is open on the network.
 Relier un assistant⇥Connect an assistant
 Copier la commande pour Claude Code⇥Copy the Claude Code command

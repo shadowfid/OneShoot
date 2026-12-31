@@ -30,7 +30,7 @@ final class Assistant: ObservableObject {
     struct Question { let title: String, text: String, yes: String, removes: Bool }
     struct Entry: Identifiable { let id = UUID(), date = Date(); let who: String, what: String, done: Bool }
 
-    nonisolated static let key = "serveurMCP"
+    nonisolated static let key = "serveurMCP", captureKey = "mcpAccordCapture", trashKey = "mcpAlerteCorbeille"
     /// Prise locale ; déplacée dans les essais.
     nonisolated static var address: String {
         ProcessInfo.processInfo.environment["ONESHOOT_MCP"] ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OneShoot/mcp.sock").path
@@ -40,6 +40,10 @@ final class Assistant: ObservableObject {
     private let defaults: UserDefaults
     private var link: LocalLink.Listener?
     @Published private(set) var on: Bool
+    /// Demander avant chaque capture : non, sauf si on le choisit.
+    @Published var asksCapture: Bool { didSet { defaults.set(asksCapture, forKey: Self.captureKey) } }
+    /// Alerte avant la corbeille : oui, sauf si on l'éteint.
+    @Published var warnsTrash: Bool { didSet { defaults.set(warnsTrash, forKey: Self.trashKey) } }
     /// Ce qui a été demandé depuis l'ouverture de l'app.
     @Published private(set) var log: [Entry] = []
     /// Remplacés dans les essais, ou fournis par l'app.
@@ -49,7 +53,9 @@ final class Assistant: ObservableObject {
     var folder: (FileManager.SearchPathDirectory) -> URL = { FileManager.default.urls(for: $0, in: .userDomainMask)[0].appendingPathComponent("OneShoot", isDirectory: true) }
     private var asking = false
 
-    init(model: AppModel, defaults: UserDefaults) { self.model = model; self.defaults = defaults; on = defaults.bool(forKey: Self.key) }
+    init(model: AppModel, defaults: UserDefaults) { self.model = model; self.defaults = defaults; on = defaults.bool(forKey: Self.key)
+        asksCapture = defaults.bool(forKey: Self.captureKey); warnsTrash = defaults.object(forKey: Self.trashKey) as? Bool ?? true
+    }
 
     /// À appeler une fois l'app ouverte.
     func start(at path: String = Assistant.address) {
@@ -215,6 +221,7 @@ final class Assistant: ObservableObject {
             }
             var refused = false
             let id = try await shoot(target) { [self] what in
+                guard asksCapture else { return true }
                 let yes = (try? await allowed(Question(title: tr("\(who) demande une capture d’écran"), text: what + "\n\n" + tr("L’image ira dans votre bibliothèque, et l’assistant pourra la regarder."), yes: tr("Autoriser la capture"), removes: false))) ?? false
                 refused = !yes
                 return yes
@@ -333,7 +340,7 @@ final class Assistant: ObservableObject {
             let names = shots.map { tr("Capture : \(Self.brief($0.title))") } + films.map { tr("Vidéo : \(Self.brief($0.title))") }, shown = names.prefix(12).map { "• " + $0 }.joined(separator: "\n")
             let more = names.count > 12 ? "\n" + tr("et \(names.count - 12) de plus") : ""
             let title = names.count == 1 ? tr("\(who) veut mettre 1 élément à la corbeille") : tr("\(who) veut mettre \(names.count) éléments à la corbeille")
-            guard try await allowed(Question(title: title, text: shown + more + "\n\n" + tr("Vous pourrez les reprendre dans la corbeille du Mac tant qu’elle n’est pas vidée."), yes: tr("Mettre à la corbeille"), removes: true)) else { throw Asked.Refusal(why: "The user refused, or did not answer. Nothing was removed") }
+            if warnsTrash { guard try await allowed(Question(title: title, text: shown + more + "\n\n" + tr("Vous pourrez les reprendre dans la corbeille du Mac tant qu’elle n’est pas vidée."), yes: tr("Mettre à la corbeille"), removes: true)) else { throw Asked.Refusal(why: "The user refused, or did not answer. Nothing was removed") } }
             model.delete(Set(shots.map(\.id)))
             films.forEach { videos.delete($0.id) }
             let left = model.captures.filter { ids.contains($0.id) }.count + videos.records.filter { ids.contains($0.id) }.count

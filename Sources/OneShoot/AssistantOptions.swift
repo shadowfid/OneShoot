@@ -17,6 +17,14 @@ struct AssistantOptions: View {
     private func copy(_ s: String, _ what: String) { pasteboard.clearContents(); pasteboard.setString(s, forType: .string); copied = what }
     private func small(_ s: String) -> some View { Text(s).font(.system(size: 12)).foregroundStyle(Theme.slate).fixedSize(horizontal: false, vertical: true) }
 
+    private func option(_ name: String, _ on: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Text(name).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Toggle(name, isOn: on).toggleStyle(.switch).controlSize(.small).labelsHidden()
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
@@ -30,9 +38,14 @@ struct AssistantOptions: View {
                     .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
             }
             .padding(10).background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.12)))
-            small(tr("Il peut chercher et regarder vos captures et vos vidéos, les annoter, écrire des guides et préparer des montages. OneShoot vous demande votre accord avant chaque capture d’écran et avant de mettre quoi que ce soit à la corbeille."))
+            small(tr("Il peut chercher et regarder vos captures et vos vidéos, les annoter, écrire des guides et préparer des montages. Il peut aussi faire une capture d’écran et mettre des éléments à la corbeille du Mac."))
             small(tr("Seules les apps de ce Mac peuvent s’y relier. Rien n’est ouvert sur le réseau."))
             if assistant.on {
+                Divider()
+                option(tr("Demander avant chaque capture"), $assistant.asksCapture)
+                    .help(tr("Éteint, la capture se fait dès que l’assistant la demande."))
+                option(tr("M’alerter avant de mettre à la corbeille"), $assistant.warnsTrash)
+                    .help(tr("Éteint, les éléments partent sans question. Ils restent dans la corbeille du Mac tant qu’elle n’est pas vidée."))
                 Divider()
                 Text(tr("Relier un assistant")).font(.system(size: 13, weight: .semibold))
                 Button { copy(Self.command(Self.program), "c") } label: { Label(copied == "c" ? tr("Copié") : tr("Copier la commande pour Claude Code"), systemImage: copied == "c" ? "checkmark" : "terminal") }
