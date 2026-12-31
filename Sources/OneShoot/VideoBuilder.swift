@@ -131,9 +131,11 @@ enum VideoBuilder {
                     .sorted { $0.hides && !$1.hides }.compactMap { Layer($0, media: media) }
             }
             var shot = Shot(timeRange: CMTimeRange(start: at, duration: length), track: film.trackID, from: range.start.seconds, speed: clip.speed, media: media, turn: turn, raw: size, layers: layers(shown), zooms: rec.edit.zooms.filter { $0.media == media.id }, fade: clip.fade)
+            shot.tone = clip.mood
+            if rec.edit.frameTint != nil { shot.box = VideoEdit.framed; shot.round = true }
             let long = rec.edit.blend(n)
             if long > 0, let b = before, let last = await frame(b.asset, at: b.shot.from + b.shot.timeRange.duration.seconds * b.shot.speed - 0.02) {
-                shot.before = Before(shot: b.shot, last: last, length: long)
+                shot.before = Before(shot: b.shot, last: last, length: long, style: clip.transition)
             }
             if rec.edit.blend(n + 1) > 0 { // l'image qui s'efface garde tout ce qui était posé dessus
                 var all = shot
@@ -173,7 +175,9 @@ enum VideoBuilder {
                 let lasts = p.speed == 1 ? shown.duration : CMTime(seconds: shown.duration.seconds / p.speed, preferredTimescale: 600)
                 if p.speed != 1 { images.scaleTimeRange(CMTimeRange(start: place + late, duration: shown.duration), toDuration: lasts) }
                 let layers = rec.edit.notes.filter { $0.media == media.id && $0.end > p.start && $0.start < p.end }.sorted { $0.hides && !$1.hides }.compactMap { Layer($0, media: media) }
-                overs.append(Shot(timeRange: CMTimeRange(start: place + late, duration: lasts), track: images.trackID, from: shown.start.seconds, speed: p.speed, media: media, turn: turn, raw: size, layers: layers, zooms: rec.edit.zooms.filter { $0.media == media.id }, fade: p.fade, late: late.seconds, box: p.box))
+                var over = Shot(timeRange: CMTimeRange(start: place + late, duration: lasts), track: images.trackID, from: shown.start.seconds, speed: p.speed, media: media, turn: turn, raw: size, layers: layers, zooms: rec.edit.zooms.filter { $0.media == media.id }, fade: p.fade, late: late.seconds, box: p.box)
+                over.piece = p
+                overs.append(over)
             }
         }
         // Un morceau dépasse la fin de la vidéo principale : la suite est sur fond noir.
@@ -186,6 +190,7 @@ enum VideoBuilder {
             out.removeTimeRange(CMTimeRange(start: at, end: out.duration))
         }
         steps = steps.map { s in Step(timeRange: s.timeRange, base: s.base, overs: overs.filter { $0.timeRange.intersection(s.timeRange).duration > .zero }) }
+        for s in steps { s.tint = rec.edit.frameTint }
         let k = min(1, longest / CGFloat(max(rec.width, rec.height)))
         if let canvas { // l'image entière, au milieu
             let z = min(canvas.width / CGFloat(rec.width), canvas.height / CGFloat(rec.height)), w = (CGFloat(rec.width) * z).rounded(), h = (CGFloat(rec.height) * z).rounded()
@@ -226,6 +231,24 @@ enum VideoBuilder {
 
     // MARK: Image par image
 
+    /// L'image prise dans son animation, autour de ce point.
+    static func posed(_ i: CIImage, _ p: Motion.Pose, around c: CGPoint, in size: CGSize) -> CIImage {
+        guard p != .still else { return i }
+        let s = CGFloat(p.scale), o = i.transformed(by: CGAffineTransform(translationX: c.x * (1 - s) + CGFloat(p.dx) * size.width, y: c.y * (1 - s) - CGFloat(p.dy) * size.height).scaledBy(x: s, y: s))
+        return p.alpha >= 1 ? o : o.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: pow(p.alpha, 2.2))])
+    }
+    /// Rectangle plein aux coins arrondis.
+    static func plate(_ r: CGRect, _ c: CIColor, _ size: CGSize) -> CIImage {
+        CIFilter(name: "CIRoundedRectangleGenerator", parameters: [kCIInputExtentKey: CIVector(cgRect: r), kCIInputRadiusKey: size.width * 0.011, kCIInputColorKey: c])?.outputImage ?? CIImage(color: c).cropped(to: r)
+    }
+    static func backdrop(_ tint: Backdrop.Tint, under r: CGRect?, _ size: CGSize) -> CIImage {
+        let all = CGRect(origin: .zero, size: size), (a, b) = Backdrop(tint: tint).colors
+        let paper = CIFilter(name: "CILinearGradient", parameters: ["inputPoint0": CIVector(x: 0, y: size.height), "inputPoint1": CIVector(x: size.width, y: 0), "inputColor0": CIColor(cgColor: a.cgColor()), "inputColor1": CIColor(cgColor: b.cgColor())])?.outputImage?.cropped(to: all) ?? CIImage(color: CIColor(cgColor: b.cgColor())).cropped(to: all)
+        guard let r else { return paper }
+        let shade = plate(r.offsetBy(dx: 0, dy: -size.height * 0.012), CIColor(red: 0, green: 0, blue: 0, alpha: 0.5), size).applyingGaussianBlur(sigma: Double(size.width) * 0.012)
+        return shade.composited(over: paper).cropped(to: all)
+    }
+
     /// Un sous-titre prêt à poser, en pixels du montage.
     struct Line: @unchecked Sendable { let from: Double, to: Double, image: CIImage }
     private static func art(_ text: String, _ look: CaptionLook, _ size: CGSize) -> CIImage? {
@@ -240,15 +263,38 @@ enum VideoBuilder {
 
     /// Dernière image du passage d'avant : elle s'efface sur le début du suivant.
     final class Before: @unchecked Sendable {
-        let shot: Shot, last: CIImage, length: Double
-        init(shot: Shot, last: CIImage, length: Double) { self.shot = shot; self.last = last; self.length = length }
-        func image(in size: CGSize, after t: Double) -> CIImage? {
-            guard t < length else { return nil }
+        let shot: Shot, last: CIImage, length: Double, style: Blend
+        init(shot: Shot, last: CIImage, length: Double, style: Blend) { self.shot = shot; self.last = last; self.length = length; self.style = style }
+        /// La dernière image, posée sur `floor`, mêlée à la nouvelle.
+        func mixed(with new: CIImage, on floor: CIImage, in size: CGSize, after t: Double) -> CIImage {
             let end = shot.timeRange.end - CMTime(value: 12, timescale: 600), now = shot.moment(end), all = CGRect(origin: .zero, size: size)
-            var i = shot.fitted(shot.upright(last, now: now), in: size, at: end).composited(over: CIImage(color: .black).cropped(to: all))
+            var i = shot.fitted(shot.upright(last, now: now), in: size, at: end).composited(over: floor)
             if let m = shot.marks(now: now) { i = shot.fitted(m, in: size, at: end).composited(over: i) }
-            let k = min(1, max(0, t / length)), level = 1 - k * k * (3 - 2 * k)
-            return i.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: level)])
+            return Self.mix(i.cropped(to: all), new.cropped(to: all), CGFloat(Blend.progress(t, of: length)), style, all).cropped(to: all)
+        }
+        private static func see(_ i: CIImage, _ level: CGFloat) -> CIImage { i.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: level)]) }
+        /// `k` va de 0, l'ancienne image, à 1, la nouvelle.
+        static func mix(_ old: CIImage, _ new: CIImage, _ k: CGFloat, _ style: Blend, _ all: CGRect) -> CIImage {
+            func moved(_ i: CIImage, _ x: CGFloat) -> CIImage { i.transformed(by: CGAffineTransform(translationX: (x * all.width).rounded(), y: 0)) }
+            func grown(_ i: CIImage, _ s: CGFloat) -> CIImage { i.transformed(by: CGAffineTransform(translationX: all.midX * (1 - s), y: all.midY * (1 - s)).scaledBy(x: s, y: s)) }
+            switch style {
+            case .fade: return see(old, 1 - k).composited(over: new)
+            case .black, .white:
+                let veil = CIImage(color: style == .black ? .black : .white).cropped(to: all)
+                return k < 0.5 ? see(veil, k * 2).composited(over: old) : see(veil, 2 - k * 2).composited(over: new)
+            case .push: return moved(new, 1 - k).composited(over: moved(old, -k)).composited(over: old)
+            case .slide: return moved(new, 1 - k).composited(over: old)
+            case .wipe: return new.cropped(to: CGRect(x: 0, y: 0, width: (all.width * k).rounded(), height: all.height)).composited(over: old)
+            case .iris:
+                let far = hypot(all.width, all.height) / 2 * k
+                guard far > 1, let mask = CIFilter(name: "CIRadialGradient", parameters: [kCIInputCenterKey: CIVector(x: all.midX, y: all.midY), "inputRadius0": far, "inputRadius1": far + max(2, all.width * 0.004), "inputColor0": CIColor.white, "inputColor1": CIColor.clear])?.outputImage else { return old }
+                return new.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: old, kCIInputMaskImageKey: mask.cropped(to: all)])
+            case .zoom: return see(grown(old, 1 + 0.6 * k), 1 - k).composited(over: new)
+            case .blur:
+                let s = Double(sin(.pi * k) * all.width * 0.02)
+                func soft(_ i: CIImage) -> CIImage { s < 0.3 ? i : i.clampedToExtent().applyingGaussianBlur(sigma: s).cropped(to: all) }
+                return see(soft(old), 1 - k).composited(over: soft(new))
+            }
         }
     }
 
@@ -291,8 +337,13 @@ enum VideoBuilder {
             return ctx.makeImage().map { CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY)) }
         }
 
-        func placed(on base: CIImage, scale: CGFloat) -> CIImage {
-            guard note.hides else { return image?.composited(over: base) ?? base }
+        /// `pose` : où en est l'animation d'une annotation. Un floutage ne s'anime pas, il cacherait trop tard.
+        func placed(on base: CIImage, scale: CGFloat, _ pose: Motion.Pose = .still) -> CIImage {
+            guard note.hides else {
+                guard let image, pose != .still else { return image?.composited(over: base) ?? base }
+                let f = note.annotation.frame, w = base.extent.width, h = base.extent.height
+                return VideoBuilder.posed(image, pose, around: CGPoint(x: f.midX * scale, y: h - f.midY * scale), in: CGSize(width: w, height: h)).composited(over: base)
+            }
             let a = note.annotation, cell = max(4, Renderer.blockSize(a.strength) * scale)
             var cover: CIImage
             switch a.blur {
@@ -315,6 +366,11 @@ enum VideoBuilder {
         var layers: [Layer]
         var zooms: [Zoom] = [], fade = Fade(nil, nil, length: 1), late = 0.0
         var before: Before?
+        var tone: Tone?
+        /// Encadrée : ses coins sont arrondis.
+        var round = false
+        /// Le morceau posé par-dessus, pour ses animations.
+        var piece: Piece?
         /// Place dans l'image, de 0 à 1, origine en haut à gauche.
         var box = CGRect(x: 0, y: 0, width: 1, height: 1)
 
@@ -329,24 +385,42 @@ enum VideoBuilder {
             i = i.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .transformed(by: CGAffineTransform(scaleX: CGFloat(media.width) / e.width, y: CGFloat(media.height) / e.height))
             for l in layers where l.note.hides && l.note.shows(at: now) { i = l.placed(on: i, scale: media.scale) }
-            return i.cropped(to: all)
+            return colored(i).cropped(to: all)
+        }
+        private func colored(_ i: CIImage) -> CIImage {
+            func controls(_ saturation: Double, _ contrast: Double, _ brightness: Double = 0) -> CIImage { i.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputContrastKey: contrast, kCIInputBrightnessKey: brightness]) }
+            func heat(_ to: CGFloat) -> CIImage { i.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: 6500, y: 0), "inputTargetNeutral": CIVector(x: to, y: 0)]) }
+            switch tone {
+            case nil: return i
+            case .vivid: return controls(1.35, 1.08)
+            case .warm: return heat(5000)
+            case .cool: return heat(8500)
+            case .faded: return controls(0.6, 0.85, 0.05)
+            case .mono: return controls(0, 1.05)
+            }
         }
         private var all: CGRect { CGRect(x: 0, y: 0, width: media.width, height: media.height) }
         func moment(_ t: CMTime) -> Double { from + (t - timeRange.start).seconds * speed }
         /// Annotations de ce moment, sans l'image.
         func marks(now: Double) -> CIImage? {
-            layers.filter { !$0.note.hides && $0.note.shows(at: now) }.reduce(nil as CIImage?) { b, l in l.placed(on: b ?? CIImage(color: .clear).cropped(to: all), scale: media.scale) }?.cropped(to: all)
+            layers.filter { !$0.note.hides && $0.note.shows(at: now) }.reduce(nil as CIImage?) { b, l in l.placed(on: b ?? CIImage(color: .clear).cropped(to: all), scale: media.scale, l.note.pose(at: now, speed: speed)) }?.cropped(to: all)
+        }
+        /// Rectangle qu'elle occupe, et son échelle.
+        func place(in size: CGSize) -> (CGRect, CGFloat) {
+            let r = CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
+            let k = min(r.width / CGFloat(media.width), r.height / CGFloat(media.height))
+            return (CGRect(x: (r.midX - CGFloat(media.width) * k / 2).rounded(), y: (r.midY - CGFloat(media.height) * k / 2).rounded(), width: CGFloat(media.width) * k, height: CGFloat(media.height) * k), k)
         }
         /// Met une image du fichier à sa place dans le montage.
         func fitted(_ i: CIImage, in size: CGSize, at t: CMTime) -> CIImage {
-            let r = CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
-            let k = min(r.width / CGFloat(media.width), r.height / CGFloat(media.height))
-            let place = CGRect(x: (r.midX - CGFloat(media.width) * k / 2).rounded(), y: (r.midY - CGFloat(media.height) * k / 2).rounded(), width: CGFloat(media.width) * k, height: CGFloat(media.height) * k)
+            let (place, k) = place(in: size)
             // Un zoom agrandit l'image dans la même place : ce qui dépasse est coupé.
             let v = VideoEdit.view(zooms, at: moment(t), speed: speed), s = k / v.width
             var o = i.transformed(by: CGAffineTransform(scaleX: s, y: s), highQualityDownsample: true)
                 .transformed(by: CGAffineTransform(translationX: place.minX - v.minX * CGFloat(media.width) * s, y: place.minY - (1 - v.maxY) * CGFloat(media.height) * s))
             if v.width < 1 { o = o.cropped(to: place) }
+            if round { o = o.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: VideoBuilder.plate(place, .white, size)]) }
+            if let piece { o = VideoBuilder.posed(o, piece.pose(at: piece.at + late + (t - timeRange.start).seconds), around: CGPoint(x: place.midX, y: place.midY), in: size) }
             let level = fade.level(at: late + (t - timeRange.start).seconds)
             // Core Image mélange la lumière, pas ce que l'œil voit : sans cette courbe, le fondu irait trop vite.
             return level >= 1 ? o : o.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: pow(level, 2.2))])
@@ -365,6 +439,8 @@ enum VideoBuilder {
         fileprivate(set) var lines: [Line] = []
         /// Place de la vidéo dans une image d'une autre forme.
         fileprivate(set) var stage: CGRect?
+        /// Fond autour de la vidéo principale.
+        fileprivate(set) var tint: Backdrop.Tint?
 
         init(timeRange: CMTimeRange, base: Shot?, overs: [Shot] = []) {
             self.timeRange = timeRange; self.base = base; self.overs = overs
@@ -395,16 +471,24 @@ enum VideoBuilder {
         /// Le montage de ce moment, sans les sous-titres.
         private func film(at t: CMTime, in size: CGSize, _ frame: (CMPersistentTrackID) -> CIImage?) -> CIImage {
             let all = CGRect(origin: .zero, size: size)
-            var i = CIImage(color: .black).cropped(to: all)
+            /// Ce qui se voit derrière un passage : du noir, ou le fond choisi et l'ombre de la vidéo.
+            func floor(_ s: Shot?) -> CIImage {
+                guard let tint, s == nil || s!.round else { return CIImage(color: .black).cropped(to: all) }
+                return VideoBuilder.backdrop(tint, under: s?.place(in: size).0, size)
+            }
+            var i = floor(base), moving = false
             if let base, let f = frame(base.track) { i = base.fitted(base.upright(f, now: base.moment(t)), in: size, at: t).composited(over: i) }
-            if let base, let b = base.before?.image(in: size, after: (t - base.timeRange.start).seconds) { i = b.composited(over: i) }
+            if let base, let b = base.before, (t - base.timeRange.start).seconds < b.length {
+                i = b.mixed(with: i, on: floor(b.shot), in: size, after: (t - base.timeRange.start).seconds)
+                moving = b.style != .fade
+            }
             for o in overs where o.timeRange.containsTime(t) {
                 guard let f = frame(o.track) else { continue }
                 let now = o.moment(t)
                 i = o.fitted(o.upright(f, now: now), in: size, at: t).composited(over: i)
                 if let m = o.marks(now: now) { i = o.fitted(m, in: size, at: t).composited(over: i) }
             }
-            if let base, let m = base.marks(now: base.moment(t)) { i = base.fitted(m, in: size, at: t).composited(over: i) }
+            if !moving, let base, let m = base.marks(now: base.moment(t)) { i = base.fitted(m, in: size, at: t).composited(over: i) }
             return i.cropped(to: all)
         }
     }

@@ -48,7 +48,7 @@ struct StudioView: View {
             Button { videos.open(nil) } label: { Label(tr("Vidéos"), systemImage: "chevron.left") }.buttonStyle(BoxButton()).help(tr("Revenir à la liste"))
             Text(record.title).font(.system(size: 15, weight: .bold)).lineLimit(1)
             Spacer()
-            Button { videos.undo.undo() } label: { Image(systemName: "arrow.uturn.backward") }.buttonStyle(BoxButton()).help(tr("Annuler (⌘Z)")).accessibilityLabel(tr("Annuler"))
+            Button { videos.undo.undo() } label: { Image(systemName: "arrow.uturn.backward") }.buttonStyle(BoxButton()).help(tr("Annuler (⌘Z)")).accessibilityLabel(undoTitle)
             Button { videos.undo.redo() } label: { Image(systemName: "arrow.uturn.forward") }.buttonStyle(BoxButton()).help(tr("Rétablir (⇧⌘Z)")).accessibilityLabel(tr("Rétablir"))
             if let p = videos.progress {
                 ProgressView(value: p).frame(width: 110)
@@ -135,6 +135,14 @@ private struct Inspector: View {
 
     @ViewBuilder private var tips: some View {
         title(tr("Montage"))
+        VStack(alignment: .leading, spacing: 6) {
+            label(tr("Modèle d’effets"))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                ForEach(Look.allCases, id: \.self) { l in tile(l.title, l.symbol, false) { videos.state.apply(l); videos.commit(tr("Modèle d’effets")) }.help(l.help) }
+            }
+        }
+        frameChoice
+        Divider()
         ForEach([tr("Couper : placez le trait rouge, puis « Couper ici »."), tr("Raccourcir : tirez le bord d’un passage dans la frise."), tr("Changer l’ordre : glissez un passage."),
                  tr("Annoter : choisissez un outil à gauche, puis dessinez sur l’image."), tr("Ajouter une voix, une musique ou un sous-titre : « Ajouter »."), tr("Poser un repère : touche M, 1 à 8 pour choisir sa couleur, I pour un début et O pour une fin. ↑ et ↓ vont de l’un à l’autre."), tr("Enregistrer sur une piste : allumez son rond rouge, puis « Enregistrer »."), tr("Vos fichiers d’origine ne changent jamais.")], id: \.self) {
             Text($0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -194,13 +202,72 @@ private struct Inspector: View {
         if videos.state.clips.first?.id != c.id {
             VStack(alignment: .leading, spacing: 6) {
                 label(tr("Transition avec le passage d’avant"))
-                Picker(tr("Transition"), selection: Binding(get: { c.blend ?? 0 }, set: { var n = c; n.blend = $0 == 0 ? nil : $0; videos.update(n); videos.commit(tr("Transition")) })) {
-                    Text(tr("Aucune")).tag(0.0); Text(tr("Fondu de 0,5 s")).tag(0.5); Text(tr("Fondu de 1 s")).tag(1.0); Text(tr("Fondu de 2 s")).tag(2.0)
+                let now = c.blend ?? 0 > 0 ? c.transition : nil
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                    tile(tr("Aucune"), "nosign", now == nil) { videos.transition(c, nil) }
+                    ForEach(Blend.allCases, id: \.self) { s in tile(s.title, s.symbol, now == s) { videos.transition(c, s) } }
                 }
-                .labelsHidden()
+                if now != nil {
+                    Picker(tr("Durée"), selection: Binding(get: { c.blend ?? 1 }, set: { var n = c; n.blend = $0; videos.update(n); videos.commit(tr("Transition")) })) { Text(tr("0,5 s")).tag(0.5); Text("1 s").tag(1.0); Text("2 s").tag(2.0) }.pickerStyle(.segmented).labelsHidden()
+                }
+                if videos.state.clips.count > 2 { Button(tr("Partout pareil")) { videos.state.setTransitions(c.transition, c.blend ?? 0); videos.commit(tr("Transition")) }.buttonStyle(BoxButton()).help(tr("Met cette transition, ou aucune, à toutes les coupes")) }
             }
         }
+        VStack(alignment: .leading, spacing: 6) {
+            label(tr("Couleurs"))
+            Picker(tr("Couleurs"), selection: Binding(get: { c.mood }, set: { var n = c; n.tone = $0?.rawValue; videos.update(n); videos.commit(tr("Couleurs")) })) {
+                Text(tr("D’origine")).tag(Tone?.none)
+                ForEach(Tone.allCases, id: \.self) { Text($0.title).tag(Tone?.some($0)) }
+            }
+            .labelsHidden().fixedSize()
+            if videos.state.clips.count > 1 { Button(tr("Pour toute la vidéo")) { for i in videos.state.clips.indices { videos.state.clips[i].tone = c.tone }; videos.commit(tr("Couleurs")) }.buttonStyle(BoxButton()) }
+        }
         fades(c.fadeIn, c.fadeOut) { var n = c; n.fadeIn = $0; n.fadeOut = $1; videos.update(n); videos.commit(tr("Fondu")) }
+    }
+
+    private func tile(_ name: String, _ symbol: String, _ on: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 15)).frame(height: 18)
+                Text(name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(on ? .white : Theme.navy).frame(maxWidth: .infinity).padding(.vertical, 6).padding(.horizontal, 2)
+            .background(RoundedRectangle(cornerRadius: 6).fill(on ? Theme.navy : .white)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    /// Entrée et sortie animées.
+    private func motions(_ a: String?, _ b: String?, _ set: @escaping (String?, String?) -> Void) -> some View {
+        func pick(_ name: String, _ v: String?, _ to: @escaping (String?) -> Void) -> some View {
+            HStack {
+                Text(name).font(.system(size: 13))
+                Spacer()
+                Picker(name, selection: Binding(get: { v.flatMap(Motion.init) }, set: { to($0?.rawValue) })) { Text(tr("Aucune")).tag(Motion?.none); ForEach(Motion.allCases, id: \.self) { Text($0.title).tag(Motion?.some($0)) } }.labelsHidden().fixedSize()
+            }
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            label(tr("Animation"))
+            pick(tr("À l’entrée"), a) { set($0, b) }
+            pick(tr("À la sortie"), b) { set(a, $0) }
+        }
+    }
+    /// Fond autour de la vidéo principale.
+    private var frameChoice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label(tr("Cadre autour de la vidéo"))
+            HStack(spacing: 5) {
+                ForEach([nil] + Backdrop.Tint.allCases.map(Optional.init), id: \.self) { t in
+                    let on = videos.state.frameTint == t, name = t?.label ?? tr("Aucun")
+                    Button { videos.state.frame = t?.rawValue; videos.commit(tr("Cadre autour de la vidéo")) } label: {
+                        Group {
+                            if let t { RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [Color(nsColor: Backdrop(tint: t).colors.0.nsColor), Color(nsColor: Backdrop(tint: t).colors.1.nsColor)], startPoint: .topLeading, endPoint: .bottomTrailing)) } else { Image(systemName: "nosign").foregroundStyle(Theme.navy).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                        }
+                        .frame(width: 26, height: 22).overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Theme.red : Theme.line, lineWidth: on ? 2.5 : 1)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
     }
 
     @ViewBuilder private func caption(_ c: Caption) -> some View {
@@ -374,6 +441,7 @@ private struct Inspector: View {
         }
         volume(p.volume) { var q = p; q.volume = $0; videos.update(q) }
         if let t { duck(t) }
+        if t?.isVideo == true { motions(p.enter, p.leave) { var q = p; q.enter = $0; q.leave = $1; videos.update(q); videos.commit(tr("Animation")) } }
         fades(p.fadeIn, p.fadeOut) { var q = p; q.fadeIn = $0; q.fadeOut = $1; videos.update(q); videos.commit(tr("Fondu")) }
     }
 
@@ -465,6 +533,7 @@ private struct Inspector: View {
         if a.kind == .arrow || a.kind.isShape { slider(tr("Épaisseur"), a.lineWidth, 1...16, n) { $0.lineWidth = $1.rounded() } }
         if a.kind.isShape { Toggle(tr("Forme pleine"), isOn: Binding(get: { a.filled }, set: { f in videos.restyle(n) { $0.filled = f }; videos.commit(tr("Remplir")) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)) }
         if a.kind.isWritten || a.kind == .number { slider(tr("Taille"), a.fontSize, 10...96, n) { $0.fontSize = $1.rounded() } }
+        if a.kind != .pixelate { motions(n.enter, n.leave) { var m = n; m.enter = $0; m.leave = $1; videos.update(m); videos.commit(tr("Animation")) } }
         Divider()
         moment(n)
     }

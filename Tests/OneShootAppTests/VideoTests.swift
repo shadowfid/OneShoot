@@ -72,6 +72,7 @@ struct VideoTests {
     private func shows(_ p: [Int], _ c: (CGFloat, CGFloat, CGFloat), _ near: Int = 30) -> Bool {
         zip(p, [c.0, c.1, c.2]).allSatisfy { abs($0 - Int($1 * 255)) <= near }
     }
+    private func now(_ v: VideoModel) -> VideoRecord { var r = v.record!; r.edit = v.state; return r }
     private func image(_ r: VideoRecord, _ v: VideoModel, _ t: Double) async throws -> CGImage {
         try await VideoBuilder.generator(VideoBuilder.build(r, v.store), largest: 2000).image(at: at(t)).image
     }
@@ -1052,6 +1053,47 @@ struct VideoTests {
         #expect(v.state.clips[2].blend == nil && v.state.clips[1].blend == 0.6)
     }
 
+    @Test func everyTransitionGoesFromOneImageToTheNext() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.state.split(at: 1); v.state.clips[1].blend = 0.8
+        for s in Blend.allCases {
+            v.state.clips[1].style = s.rawValue
+            let r = now(v)
+            let first = pixel(try await image(r, v, 1.0), 0.6, 0.9), last = pixel(try await image(r, v, 1.85), 0.6, 0.9), mid = try await image(r, v, 1.4)
+            #expect(first[0] > 180 && first[1] < 100, "\(s) \(first)")
+            #expect(shows(last, green), "\(s) \(last)")
+            let l = pixel(mid, 0.1, 0.9), c = pixel(mid, 0.5, 0.6), e = pixel(mid, 0.9, 0.9)
+            switch s {
+            case .black: #expect(c.max()! < 40, "\(c)")
+            case .white: #expect(c.min()! > 215, "\(c)")
+            case .wipe: #expect(shows(l, green) && shows(e, red), "\(l) \(e)")
+            case .push, .slide: #expect(shows(l, red) && shows(e, green), "\(s) \(l) \(e)")
+            case .iris: #expect(shows(c, green) && shows(e, red), "\(c) \(e)")
+            case .fade, .zoom, .blur: #expect(c[0] > 50 && c[1] > 50, "\(s) \(c)")
+            }
+        }
+    }
+
+    @Test func theFrameTheColoursAndTheAnimationsAreExported() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        v.state.frame = "blue"
+        let framed = try await image(now(v), v, 0.5)
+        let edge = pixel(framed, 0.02, 0.5), inside = pixel(framed, 0.6, 0.85)
+        #expect(edge[2] > edge[0] + 40 && shows(inside, red), "\(edge) \(inside)")
+        v.state.frame = nil; v.state.clips[0].tone = "mono"
+        let grey = pixel(try await image(now(v), v, 0.5), 0.6, 0.85)
+        #expect(grey.max()! - grey.min()! < 12, "\(grey)")
+        v.state.clips[0].tone = nil
+        var n = Note(media: v.record!.media[0].id, start: 0.2, end: 0.95, annotation: Annotation(kind: .rectangle, start: CGPoint(x: 200, y: 110), end: CGPoint(x: 300, y: 170), color: .yellow, filled: true))
+        n.enter = "fade"; v.state.notes = [n]
+        let early = pixel(try await image(now(v), v, 0.21), 250 / 320, 140 / 180), settled = pixel(try await image(now(v), v, 0.8), 250 / 320, 140 / 180)
+        #expect(early[1] < 110 && settled[1] > 150, "\(early) \(settled)")
+    }
+
     @Test func captionsAreWrittenFollowCutsAndExport() async throws {
         let (v, id, clean) = try await model()
         defer { clean() }
@@ -1278,6 +1320,18 @@ struct VideoTests {
         try await shoot("studio-soustitre", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
         m.videos.state.clips[1].blend = 0.5; m.videos.pick = .clip(m.videos.state.clips[1].id); m.videos.commit("Transition")
         try await shoot("studio-transition", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
+        let calmer = m.videos.state
+        m.videos.state.clips[1].style = "iris"; m.videos.state.frame = "navy"; m.videos.commit("Cadre")
+        try await shoot("studio-transition-haut", RootView(model: m) { _ in }, CGSize(width: 1240, height: 1150))
+        for s in Blend.allCases {
+            m.videos.state.clips[1].style = s.rawValue; m.videos.state.clips[1].blend = 0.6; m.videos.state.clips[1].speed = 1
+            let i = try await image(now(m.videos), m.videos, 1.4 + 0.25)
+            try #require(Renderer.pngData(i, scale: 2)).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("rendu-\(s.rawValue).png"))
+        }
+        m.videos.state = calmer; m.videos.state.clips[1].style = "iris"; m.videos.state.frame = "navy"; m.videos.commit("Cadre")
+        m.videos.pick = nil
+        try await shoot("studio-modeles", RootView(model: m) { _ in }, CGSize(width: 1240, height: 1150))
+        m.videos.state = calmer
         for (t, text) in [(0.3, "Début de la narration"), (1.7, "Le ticket"), (2.0, "Refaire la voix ici"), (4.0, "Fin de la narration")] { m.videos.addMarker(at: t, name: false); if var k = m.videos.pickedMarker { k.name = text; m.videos.update(k); m.videos.named(k.id) } }
         m.videos.addMarkerTrack(); m.videos.addMarker(at: 3, name: false)
         if var k = m.videos.pickedMarker { k.name = "Musique plus forte"; m.videos.update(k); m.videos.commit("Nom") }

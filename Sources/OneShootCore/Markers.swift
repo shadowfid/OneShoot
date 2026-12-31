@@ -139,8 +139,8 @@ extension VideoEdit {
             guard hi - lo > 0.01 else { return nil }
             var n = p
             n.start = p.start + (lo - p.at) * p.speed; n.end = p.start + (hi - p.at) * p.speed; n.at = lo - a
-            if lo > p.at { n.fadeIn = nil }
-            if hi < p.until { n.fadeOut = nil }
+            if lo > p.at { n.fadeIn = nil; n.enter = nil }
+            if hi < p.until { n.fadeOut = nil; n.leave = nil }
             return n
         }
         return e

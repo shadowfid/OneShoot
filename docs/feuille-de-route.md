@@ -94,6 +94,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.41** Studio : choisir une plage dans la frise, l'étiqueter, l'écouter, la retirer ou ne garder qu'elle. Noms écrits directement dans la frise. Étiquettes échangées avec Audacity.
 
+**0.42** Studio : neuf transitions entre les passages, annotations et vidéos animées à l'entrée et à la sortie, ambiances de couleur, cadre autour de la vidéo. Des modèles d'effets règlent le tout d'un clic.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

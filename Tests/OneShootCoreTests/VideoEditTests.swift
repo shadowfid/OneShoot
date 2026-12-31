@@ -180,6 +180,35 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     #expect(back == e)
 }
 
+@Test func effectsAreSetAndRemovedTogether() throws {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 4), Clip(media: other, start: 0, end: 4), Clip(media: film, start: 4, end: 8)])
+    e.notes = [Note(media: film, start: 1, end: 3, annotation: Annotation(kind: .rectangle, start: .zero, end: CGPoint(x: 9, y: 9), color: .red)), Note(media: film, start: 1, end: 3, annotation: Annotation(kind: .pixelate, start: .zero, end: CGPoint(x: 9, y: 9), color: .black))]
+    let plain = e
+    e.apply(.lively)
+    #expect(e.clips.map(\.blend) == [nil, 0.5, 0.5] && e.clips[1].transition == .push && e.clips[0].mood == .vivid && e.length == plain.length)
+    #expect(e.notes[0].enter == "pop" && e.notes[1].enter == nil) // un floutage ne s'anime jamais
+    #expect(e.isMoving(at: 4.2) && !e.isMoving(at: 4.6) && !e.isMoving(at: 0.1))
+    e.apply(.show)
+    #expect(e.frameTint == .navy)
+    let back = try JSONDecoder().decode(VideoEdit.self, from: JSONEncoder().encode(e))
+    #expect(back == e)
+    e.apply(.plain)
+    #expect(e == plain)
+    // Une transition d'une version plus récente devient un fondu.
+    e.clips[1].style = "inconnue"; e.clips[1].tone = "inconnue"; e.frame = "inconnue"
+    #expect(e.clips[1].transition == .fade && e.clips[1].mood == nil && e.frameTint == nil)
+    #expect(e.cut(near: 5) == 1 && VideoEdit(clips: [Clip(media: film, start: 0, end: 4)]).cut(near: 1) == nil)
+}
+
+@Test func motionsStartHiddenAndSettle() {
+    for m in Motion.allCases {
+        let first = Motion.pose(m, m, since: 0, left: 3), mid = Motion.pose(m, m, since: 1.5, left: 1.5), last = Motion.pose(m, m, since: 3, left: 0)
+        #expect(first.alpha == 0 && last.alpha == 0 && mid == .still, "\(m)")
+    }
+    #expect(Motion.pose(nil, nil, since: 0, left: 0) == .still)
+    #expect(Blend.progress(0, of: 1) == 0 && Blend.progress(0.5, of: 1) == 0.5 && Blend.progress(2, of: 1) == 1 && Blend.progress(0, of: 0) == 1)
+}
+
 @Test func wordsBecomeReadableCaptions() {
     var e = VideoEdit(clips: [Clip(media: film, start: 10, end: 20, speed: 2), Clip(media: other, start: 0, end: 20)]) // coupe à 5 s
     let words = [Word("Voici", 0.5, 0.8), Word(" la", 0.8, 0.9), Word(" caisse.", 0.9, 1.4), Word(" Ouvrez", 1.5, 1.9), Word(" le", 4.7, 4.8), Word(" tiroir", 4.8, 5), Word(" puis", 5.1, 5.4), Word(" ", 5.4, 5.5), Word(" fermez", 5.5, 6), Word(" fin", 40, 41)]

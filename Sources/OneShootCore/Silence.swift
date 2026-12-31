@@ -131,8 +131,8 @@ extension VideoEdit {
                 var n = p
                 n.start = p.start + (r.from - p.at) * p.speed; n.end = min(p.end, p.start + (r.to - p.at) * p.speed); n.at = now(r.from)
                 if r.fast, let hurry { n.speed *= hurry; n.volume = 0 }
-                if k > 0 { n.id = UUID(); n.fadeIn = nil }
-                if k < parts.count - 1 { n.fadeOut = nil }
+                if k > 0 { n.id = UUID(); n.fadeIn = nil; n.enter = nil }
+                if k < parts.count - 1 { n.fadeOut = nil; n.leave = nil }
                 return n
             }
         }

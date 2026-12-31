@@ -149,6 +149,9 @@ struct AddMenu: View {
                     ForEach(Listener.languages, id: \.0) { l in Button(l.1) { videos.playback?.pause(); Task { await videos.hearCaptions(l.0) } } }
                 }
             }
+            Menu(tr("Transition à la coupe la plus proche"), systemImage: "square.2.layers.3d") {
+                ForEach(Blend.allCases, id: \.self) { s in Button(s.title, systemImage: s.symbol) { videos.transitionHere(s) } }
+            }
             Section(tr("Nouvelle piste")) {
                 Button(tr("Voix (micro)"), systemImage: "mic") { videos.addTrack(.mic) }
                 Button(tr("Son du Mac"), systemImage: "speaker.wave.2") { videos.addTrack(.system) }
@@ -171,6 +174,41 @@ struct AddMenu: View {
             }
         } label: { Label(tr("Ajouter"), systemImage: "plus") }
             .menuStyle(.button).buttonStyle(BoxButton()).fixedSize().disabled(videos.importing).help(tr("Un sous-titre, un repère, une piste, un son, une image ou une autre vidéo"))
+    }
+}
+
+extension Blend {
+    var title: String {
+        switch self {
+        case .fade: tr("Fondu"); case .black: tr("Par le noir"); case .white: tr("Par le blanc"); case .push: tr("Pousser"); case .slide: tr("Glisser")
+        case .wipe: tr("Volet"); case .iris: tr("Cercle"); case .zoom: tr("Zoom"); case .blur: tr("Flou")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .fade: "circle.lefthalf.filled"; case .black: "moon.fill"; case .white: "sun.max"; case .push: "arrow.left.square"; case .slide: "rectangle.righthalf.inset.filled.arrow.right"
+        case .wipe: "rectangle.lefthalf.filled"; case .iris: "circle.circle"; case .zoom: "plus.magnifyingglass"; case .blur: "drop"
+        }
+    }
+}
+extension Motion {
+    var title: String { switch self { case .fade: tr("Fondu"); case .rise: tr("S’élever"); case .slide: tr("Glisser"); case .pop: tr("Surgir") } }
+}
+extension Tone {
+    var title: String { switch self { case .vivid: tr("Vives"); case .warm: tr("Chaudes"); case .cool: tr("Froides"); case .faded: tr("Douces"); case .mono: tr("Noir et blanc") } }
+}
+
+extension Look {
+    var title: String { switch self { case .plain: tr("Aucun"); case .sober: tr("Sobre"); case .lively: tr("Vif"); case .show: tr("Vitrine"); case .story: tr("Récit") } }
+    var symbol: String { switch self { case .plain: "nosign"; case .sober: "circle.lefthalf.filled"; case .lively: "bolt"; case .show: "macwindow"; case .story: "book" } }
+    var help: String {
+        switch self {
+        case .plain: tr("Retire les transitions, les animations, les couleurs et le cadre")
+        case .sober: tr("Fondus courts, rien d’autre")
+        case .lively: tr("Les passages se poussent, les annotations surgissent, les couleurs sont vives")
+        case .show: tr("Vidéo encadrée sur un fond marine, passages qui glissent")
+        case .story: tr("Passages par le noir, couleurs chaudes")
+        }
     }
 }
 

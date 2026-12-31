@@ -42,7 +42,7 @@ Capture⇥Capture
 Mettre la capture à la corbeille⇥Move Capture to Trash
 Fermer la fenêtre⇥Close Window
 Édition⇥Edit
-Annuler⇥Undo
+Annuler⇥Cancel
 Rétablir⇥Redo
 Couper⇥Cut
 Copier⇥Copy
@@ -429,9 +429,41 @@ Le met sur une piste à lui, pour le couper ou le déplacer à part⇥Puts it on
 Transition avec le passage d’avant⇥Transition from the previous clip
 Transition⇥Transition
 Aucune⇥None
-Fondu de 0,5 s⇥0.5 s fade
-Fondu de 1 s⇥1 s fade
-Fondu de 2 s⇥2 s fade
+0,5 s⇥0.5 s
+Partout pareil⇥Same everywhere
+Met cette transition, ou aucune, à toutes les coupes⇥Puts this transition, or none, at every cut
+Couleurs⇥Colors
+D’origine⇥Original
+Pour toute la vidéo⇥For the whole video
+Animation⇥Animation
+À l’entrée⇥On entry
+À la sortie⇥On exit
+Cadre autour de la vidéo⇥Frame around the video
+Transition à la coupe la plus proche⇥Transition at the nearest cut
+Il n’y a qu’un seul passage. Coupez la vidéo, ou ajoutez-en une autre, pour mettre une transition entre les deux.⇥There is only one clip. Split the video, or add another one, to put a transition between the two.
+Par le noir⇥Through black
+Par le blanc⇥Through white
+Pousser⇥Push
+Glisser⇥Slide
+Volet⇥Wipe
+Cercle⇥Circle
+S’élever⇥Rise
+Surgir⇥Pop
+Vives⇥Vivid
+Chaudes⇥Warm
+Froides⇥Cool
+Douces⇥Soft
+Noir et blanc⇥Black and white
+Modèle d’effets⇥Effect template
+Sobre⇥Simple
+Vif⇥Lively
+Vitrine⇥Showcase
+Récit⇥Story
+Retire les transitions, les animations, les couleurs et le cadre⇥Removes transitions, animations, colors and the frame
+Fondus courts, rien d’autre⇥Short fades, nothing else
+Les passages se poussent, les annotations surgissent, les couleurs sont vives⇥Clips push each other, annotations pop, colors are vivid
+Vidéo encadrée sur un fond marine, passages qui glissent⇥Video framed on a navy background, sliding clips
+Passages par le noir, couleurs chaudes⇥Cuts through black, warm colors
 Fondu⇥Fade
 Écrivez ce qui est dit⇥Write what is said
 Suivant⇥Next

@@ -505,7 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                          set(.export, #selector(exportCurrent)), set(.pin, #selector(pinCurrent)), set(.copyText, #selector(copyCurrentText)), set(.readCodes, #selector(readCurrentCodes)),
                          item(tr("Mettre la capture à la corbeille"), #selector(trashCurrent), "\u{8}"), .separator(),
                          free(tr("Fermer la fenêtre"), #selector(NSWindow.performClose(_:)), "w")])
-        menu(tr("Édition"), [free(tr("Annuler"), Selector(("undo:")), "z"), free(tr("Rétablir"), Selector(("redo:")), "z", [.command, .shift]), .separator(),
+        menu(tr("Édition"), [free(undoTitle, Selector(("undo:")), "z"), free(tr("Rétablir"), Selector(("redo:")), "z", [.command, .shift]), .separator(),
                          free(tr("Couper"), #selector(NSText.cut(_:)), "x"), free(tr("Copier"), #selector(NSText.copy(_:)), "c"),
                          free(tr("Coller"), #selector(NSText.paste(_:)), "v"), free(tr("Tout sélectionner"), #selector(NSText.selectAll(_:)), "a"), .separator(),
                          set(.duplicate, #selector(duplicateItem)), set(.copyItem, #selector(copyItems)), set(.front, #selector(bringToFront)), set(.back, #selector(sendToBack)), .separator(),

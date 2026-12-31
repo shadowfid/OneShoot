@@ -354,6 +354,20 @@ final class VideoModel: ObservableObject {
         }
         commit(tr("Changer le repère"))
     }
+    /// Change la transition au début d'un passage ; sa durée, si elle n'en avait pas, est d'une seconde.
+    func transition(_ c: Clip, _ s: Blend?) {
+        var n = c
+        if let s { n.style = s == .fade ? nil : s.rawValue; n.blend = c.blend ?? 1 } else { n.style = nil; n.blend = nil }
+        update(n); commit(tr("Transition"))
+        // On montre ce qu'on vient de choisir.
+        if let i = state.clips.firstIndex(where: { $0.id == c.id }), s != nil { playback?.pause(); playback?.seek(state.offset(i) + state.blend(i) * 0.4) }
+    }
+    /// À la coupe la plus proche de la tête de lecture.
+    func transitionHere(_ s: Blend) {
+        guard let i = state.cut(near: playback?.head.time ?? 0) else { fail(tr("Il n’y a qu’un seul passage. Coupez la vidéo, ou ajoutez-en une autre, pour mettre une transition entre les deux.")); return }
+        pick = .clip(state.clips[i].id); tool = .select
+        transition(state.clips[i], s)
+    }
     func moveTrack(_ id: UUID, up: Bool) { commit(tr("Modifier")); state.moveTrack(id, up: up); commit(tr("Déplacer la piste")) }
     func moveMarkerTrack(_ id: UUID, by d: Int) { commit(tr("Modifier")); state.moveMarkerTrack(id, by: d); commit(tr("Déplacer la piste")) }
     /// Repères dont la couleur est venue toute seule : une fin peut alors prendre celle de son début.
@@ -464,12 +478,14 @@ final class VideoModel: ObservableObject {
                 new.append(copy)
             }
         } catch { fail(tr("La vidéo n’a pas pu être ajoutée. \(error.localizedDescription)")); return }
-        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { Clip(media: $0, start: c.start, end: c.end, speed: c.speed, volume: c.volume * other.edit.volume, sounds: c.sounds).fading(c.fadeIn, c.fadeOut, c.blend) } },
+        join(new, clips: other.edit.clips.compactMap { c in ids[c.media].map { var n = c; n.id = UUID(); n.media = $0; n.volume *= other.edit.volume; return n } },
              notes: other.edit.notes.compactMap { n in
                  guard let m = ids[n.media] else { return nil }
                  var a = n.annotation
                  a.id = UUID()
-                 return Note(media: m, start: n.start, end: n.end, annotation: a)
+                 var copy = n
+                 copy.media = m; copy.annotation = a
+                 return copy
              }, zooms: other.edit.zooms.compactMap { z in ids[z.media].map { Zoom(media: $0, start: z.start, end: z.end, area: z.area) } },
                 captions: other.edit.captions.compactMap { c in ids[c.media].map { Caption(media: $0, start: c.start, end: c.end, text: c.text) } },
                 marks: track != nil ? [] : other.edit.markers.compactMap { m in
@@ -824,8 +840,4 @@ final class VideoModel: ObservableObject {
     func cancelExport() { exportTask?.cancel() }
     /// Pour les tests.
     func finishExport() async { await exportTask?.value }
-}
-
-private extension Clip {
-    func fading(_ a: Double?, _ b: Double?, _ d: Double?) -> Clip { var c = self; c.fadeIn = a; c.fadeOut = b; c.blend = d; return c }
 }

@@ -32,6 +32,8 @@ public struct Piece: Codable, Identifiable, Equatable, Sendable {
     /// Sons du fichier à entendre ; tous si rien n'est précisé.
     public var sounds: [Int]?
     public var fadeIn: Double?, fadeOut: Double?
+    /// Animations d'entrée et de sortie.
+    public var enter: String?, leave: String?
     /// Place sur l'image, de 0 à 1, origine en haut à gauche. Sans objet pour un son.
     public var box = CGRect(x: 0, y: 0, width: 1, height: 1)
     public init(track: UUID, media: UUID, at: Double, start: Double, end: Double, speed: Double = 1, volume: Double = 1, sounds: [Int]? = nil, box: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) {
@@ -101,8 +103,8 @@ extension VideoEdit {
     @discardableResult public mutating func splitPiece(_ id: UUID, at t: Double) -> UUID? {
         guard canSplitPiece(id, at: t), let i = pieces.firstIndex(where: { $0.id == id }) else { return nil }
         var second = pieces[i]
-        second.id = UUID(); second.at = t; second.start += (t - pieces[i].at) * second.speed; second.fadeIn = nil
-        pieces[i].end = second.start; pieces[i].fadeOut = nil
+        second.id = UUID(); second.at = t; second.start += (t - pieces[i].at) * second.speed; second.fadeIn = nil; second.enter = nil
+        pieces[i].end = second.start; pieces[i].fadeOut = nil; pieces[i].leave = nil
         pieces.insert(second, at: i + 1)
         return second.id
     }
@@ -112,8 +114,8 @@ extension VideoEdit {
         var kept: [Piece] = []
         for q in pieces {
             guard q.track == p.track, q.at < p.until, q.until > p.at else { kept.append(q); continue }
-            if p.at - q.at >= Self.least { var a = q; a.end = q.start + (p.at - q.at) * q.speed; a.fadeOut = nil; kept.append(a) }
-            if q.until - p.until >= Self.least { var b = q; b.id = UUID(); b.start = q.start + (p.until - q.at) * q.speed; b.at = p.until; b.fadeIn = nil; kept.append(b) }
+            if p.at - q.at >= Self.least { var a = q; a.end = q.start + (p.at - q.at) * q.speed; a.fadeOut = nil; a.leave = nil; kept.append(a) }
+            if q.until - p.until >= Self.least { var b = q; b.id = UUID(); b.start = q.start + (p.until - q.at) * q.speed; b.at = p.until; b.fadeIn = nil; b.enter = nil; kept.append(b) }
         }
         pieces = kept + [p]
     }

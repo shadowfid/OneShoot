@@ -81,13 +81,15 @@ final class StageView: NSView {
     /// Fichier montré en ce moment, son temps, sa place à l'écran, et l'agrandissement.
     private var now: (media: Media, time: Double, box: CGRect, zoom: CGFloat, seen: CGRect)? {
         guard playback.head.time < videos.state.filmLength + 0.001, let (i, t) = videos.state.locate(playback.head.time), let m = videos.record?.media(videos.state.clips[i].media) else { return nil }
-        let seen = Self.fit(CGSize(width: m.width, height: m.height), in: canvas)
+        let seen = Self.fit(CGSize(width: m.width, height: m.height), in: videos.state.frameTint == nil ? canvas : inner)
         // Zoomée, l'image déborde de sa place ; ce qu'on y pose suit.
         let v = videos.pickedZoom == nil ? videos.state.view(of: m.id, at: t, speed: videos.state.clips[i].speed) : CGRect(x: 0, y: 0, width: 1, height: 1)
         let w = seen.width / v.width, h = seen.height / v.height, box = CGRect(x: seen.minX - v.minX * w, y: seen.minY - v.minY * h, width: w, height: h)
         return (m, t, box, box.width / m.size.width, seen)
     }
-    private var visible: [Note] { now.map { n in videos.state.notes(of: n.media.id, at: n.time) } ?? [] }
+    /// Place de la vidéo principale dans son cadre.
+    private var inner: CGRect { let c = canvas, f = VideoEdit.framed; return CGRect(x: c.minX + f.minX * c.width, y: c.minY + f.minY * c.height, width: f.width * c.width, height: f.height * c.height) }
+    private var visible: [Note] { videos.state.isMoving(at: playback.head.time) ? [] : now.map { n in videos.state.notes(of: n.media.id, at: n.time) } ?? [] }
 
     /// Vidéos posées par-dessus en ce moment, et leur place à l'écran.
     private var overlays: [(piece: Piece, frame: CGRect)] {
@@ -147,7 +149,18 @@ final class StageView: NSView {
         ctx.saveGState()
         ctx.clip(to: n.seen)
         ctx.translateBy(x: n.box.minX, y: n.box.minY); ctx.scaleBy(x: n.zoom, y: n.zoom)
-        for v in visible where !v.hides { Renderer.draw(v.annotation, in: ctx) }
+        let speed = videos.state.locate(playback.head.time).map { videos.state.clips[$0.index].speed } ?? 1
+        for v in visible where !v.hides {
+            // Celle qu'on règle se montre entière.
+            let p = videos.pickedNote?.id == v.id && !playback.head.playing ? .still : v.pose(at: n.time, speed: speed), f = v.annotation.frame
+            guard p != .still else { Renderer.draw(v.annotation, in: ctx); continue }
+            ctx.saveGState()
+            ctx.translateBy(x: f.midX + CGFloat(p.dx) * n.media.size.width, y: f.midY + CGFloat(p.dy) * n.media.size.height); ctx.scaleBy(x: CGFloat(p.scale), y: CGFloat(p.scale)); ctx.translateBy(x: -f.midX, y: -f.midY)
+            ctx.setAlpha(CGFloat(p.alpha)); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            Renderer.draw(v.annotation, in: ctx)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
         if let draft, videos.tool != .zoom {
             if draft.kind == .pixelate { ctx.setFillColor(CGColor(gray: 0, alpha: 0.45)); ctx.fill(draft.frame) } else { Renderer.draw(draft, in: ctx) }
         }

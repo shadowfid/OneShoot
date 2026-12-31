@@ -427,7 +427,7 @@ private struct EditorView: View {
                         }
                 }
                 Spacer(minLength: 0)
-                ToolButton(title: tr("Annuler"), symbol: "arrow.uturn.backward", active: false) { model.endTextEditing(); model.undo.undo() }
+                ToolButton(title: undoTitle, symbol: "arrow.uturn.backward", active: false) { model.endTextEditing(); model.undo.undo() }
                     .disabled(!model.undo.canUndo)
                 ToolButton(title: tr("Rétablir"), symbol: "arrow.uturn.forward", active: false) { model.endTextEditing(); model.undo.redo() }
                     .disabled(!model.undo.canRedo)

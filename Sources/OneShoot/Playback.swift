@@ -27,9 +27,9 @@ final class Playback: ObservableObject {
         /// Ce qui change les images et les sons lus.
         let clips: [Clip], tracks: [Track], pieces: [Piece], volume: Double
         /// Ce qui change seulement leur dessin.
-        let boxes: [CGRect], baked: [Note], zooms: [Zoom]
+        let boxes: [CGRect], baked: [Note], zooms: [Zoom], frame: String?
         init(_ e: VideoEdit) {
-            zooms = e.zooms
+            zooms = e.zooms; frame = e.frame
             clips = e.clips; tracks = e.tracks; volume = e.volume
             pieces = e.pieces.map { var p = $0; p.box = .zero; return p }
             boxes = e.pieces.map(\.box)
@@ -39,7 +39,7 @@ final class Playback: ObservableObject {
             baked = e.notes.filter { blends || $0.hides || over.contains($0.media) }
         }
         func sameFilm(_ o: Loaded) -> Bool { clips == o.clips && tracks == o.tracks && pieces == o.pieces && volume == o.volume }
-        func sameLook(_ o: Loaded) -> Bool { boxes == o.boxes && baked == o.baked && zooms == o.zooms }
+        func sameLook(_ o: Loaded) -> Bool { boxes == o.boxes && baked == o.baked && zooms == o.zooms && frame == o.frame }
     }
     private var rate: NSKeyValueObservation?
     private(set) var length = 0.0

@@ -1,6 +1,9 @@
 import OneShootCore
 import SwiftUI
 
+/// « Annuler » a deux sens, que l'anglais sépare : revenir en arrière, ici ; renoncer, dans la table des textes.
+var undoTitle: String { Language.current == .en ? "Undo" : "Annuler" }
+
 /// Couleurs de la charte Olorun.
 enum Theme {
     /// Couleurs proposées dans le studio.

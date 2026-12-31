@@ -30,6 +30,8 @@ public struct Clip: Codable, Identifiable, Equatable, Sendable {
     public var fadeIn: Double?, fadeOut: Double?
     /// Durée du passage progressif de l'image d'avant à celle-ci. Le montage ne change pas de longueur.
     public var blend: Double?
+    /// Blend et ambiance de couleur, par leur nom : une version plus ancienne ignore celles qu'elle ne connaît pas.
+    public var style: String?, tone: String?
     public init(media: UUID, start: Double, end: Double, speed: Double = 1, volume: Double = 1, sounds: [Int]? = nil) {
         self.media = media; self.start = start; self.end = end; self.speed = speed; self.volume = volume; self.sounds = sounds
     }
@@ -44,6 +46,8 @@ public struct Note: Codable, Identifiable, Equatable, Sendable {
     public var start: Double, end: Double
     /// En points de l'image filmée.
     public var annotation: Annotation
+    /// Animations d'entrée et de sortie.
+    public var enter: String?, leave: String?
     public var id: UUID { annotation.id }
     public init(media: UUID, start: Double, end: Double, annotation: Annotation) {
         self.media = media; self.start = start; self.end = end; self.annotation = annotation
@@ -69,6 +73,8 @@ public struct VideoEdit: Codable, Equatable, Sendable {
     /// Repères pour s'y retrouver ; jamais dans la vidéo exportée.
     public var markerTracks: [MarkerTrack] = []
     public var markers: [Marker] = []
+    /// Fond posé autour de la vidéo principale ; aucun, elle prend toute l'image.
+    public var frame: String?
     /// Volume de la piste de son de la vidéo principale.
     public var volume = 1.0
     /// Plus petit passage qu'on puisse garder.
@@ -88,6 +94,7 @@ public struct VideoEdit: Codable, Equatable, Sendable {
         captionLook = try c.decodeIfPresent(CaptionLook.self, forKey: .captionLook) ?? CaptionLook()
         markerTracks = try c.decodeIfPresent([MarkerTrack].self, forKey: .markerTracks) ?? []
         markers = try c.decodeIfPresent([Marker].self, forKey: .markers) ?? []
+        frame = try c.decodeIfPresent(String.self, forKey: .frame)
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
     }
 
