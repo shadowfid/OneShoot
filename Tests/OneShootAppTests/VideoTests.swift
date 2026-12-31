@@ -513,6 +513,81 @@ struct VideoTests {
         p.stop()
     }
 
+    @Test func aRangeIsLabelledInTheTimeline() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.undo.groupsByEvent = false
+        func step(_ body: () -> Void) { v.undo.beginUndoGrouping(); body(); v.undo.endUndoGrouping() }
+        v.open(id)
+        let p = Playback()
+        v.playback = p
+        p.show(try #require(v.record), v.store); await p.settled()
+        let t = TimelineStrip(v, p), w = hold(t, CGSize(width: 628, height: 260))
+        func press(_ s: String, _ code: UInt16, _ m: NSEvent.ModifierFlags = []) { t.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!) }
+        func click(_ at: CGPoint) { mouse(t, .leftMouseDown, at); mouse(t, .leftMouseUp, at) }
+        func near(_ r: ClosedRange<Double>?, _ a: Double, _ b: Double) -> Bool { r.map { abs($0.lowerBound - a) < 0.03 && abs($0.upperBound - b) < 0.03 } ?? false }
+        // Glisser dans le vide sous la vidéo choisit une plage, dans les deux sens ; la règle non.
+        var y = t.clipFrame(0).maxY + 12
+        drag(t, CGPoint(x: t.x(1), y: y), CGPoint(x: t.x(0.4), y: y))
+        #expect(near(v.range, 0.4, 1) && abs(p.head.time - 0.4) < 0.03)
+        drag(t, CGPoint(x: t.x(1), y: 5), CGPoint(x: t.x(1.5), y: 5))
+        #expect(v.range == nil && abs(p.head.time - 1.5) < 0.03)
+        // ⌘B l'étiquette ; le nom s'écrit dans la frise.
+        drag(t, CGPoint(x: t.x(0.4), y: y), CGPoint(x: t.x(1), y: y))
+        step { press("b", 11, .command) }
+        let one = try #require(v.pickedMarker)
+        #expect(one.kind == .region && v.naming == one.id && near(v.range, 0.4, 1))
+        v.naming = nil
+        step { t.write(one.id); t.pen.field.stringValue = "Question 1"; t.written(one.id, "Question 1"); _ = t.pen.command(#selector(NSResponder.insertNewline(_:))) }
+        #expect(v.state.markers[0].name == "Question 1" && t.pen.id == nil && t.pen.field.superview == nil && v.store.load()[0].edit == v.state)
+        // La même touche ne l'étiquette pas deux fois.
+        step { press("m", 41) }
+        #expect(v.state.markers.count == 2 && v.state.markers[1].kind == .point)
+        step { v.removePicked() }
+        y = t.clipFrame(0).maxY + 12
+        drag(t, CGPoint(x: t.x(1.2), y: y), CGPoint(x: t.x(2.2), y: y))
+        step { press("b", 11, .command) }
+        let two = try #require(v.pickedMarker)
+        // Un clic sur le nom choisit sa plage et l'ouvre ; Tab passe à la suivante, en boucle.
+        v.naming = nil; v.range = nil
+        click(CGPoint(x: t.flags()[0].frame.midX, y: t.flags()[0].frame.midY))
+        #expect(v.naming == one.id && near(v.range, 0.4, 1))
+        step { t.write(one.id); _ = t.pen.command(#selector(NSResponder.insertTab(_:))) }
+        #expect(t.pen.id == two.id && near(v.range, 1.2, 2.2))
+        step { _ = t.pen.command(#selector(NSResponder.insertTab(_:))) }
+        #expect(t.pen.id == one.id && t.pen.field.stringValue == "Question 1")
+        // Échap rend le nom d'avant.
+        step { t.written(one.id, "Autre"); _ = t.pen.command(#selector(NSResponder.cancelOperation(_:))) }
+        #expect(v.state.markers[0].name == "Question 1" && t.pen.id == nil)
+        // Effacer dans un nom vide supprime l'étiquette, et ⌘Z la ramène.
+        step { t.write(two.id); _ = t.pen.command(#selector(NSResponder.deleteBackward(_:))) }
+        #expect(v.state.markers.count == 1)
+        v.undo.undo()
+        #expect(v.state.markers.count == 2)
+        // La lecture d'une plage s'arrête à sa fin et revient à son début.
+        v.range = 0.5...0.9
+        p.play(0.5...0.9); p.checkEnd(at: 0.7)
+        #expect(p.range != nil)
+        p.checkEnd(at: 0.9)
+        #expect(p.range == nil && abs(p.head.time - 0.5) < 0.001 && p.player.rate == 0)
+        // Retirer la plage ; puis ne garder que la fin.
+        let long = v.state.length
+        step { v.cut(0.4...1) }
+        #expect(abs(v.state.length - long + 0.6) < 0.02 && v.range == nil && v.state.spots().count == 1)
+        step { v.cut(0.6...1.6, keep: true) }
+        #expect(abs(v.state.length - 1) < 0.02 && near(v.state.spots()[0].at...v.state.spots()[0].to, 0, 1))
+        var said = ""
+        v.fail = { said = $0 }
+        v.cut(0...v.state.length)
+        #expect(!said.isEmpty && abs(v.state.length - 1) < 0.02)
+        // Étiquettes venues d'un fichier.
+        let file = v.store.root.appendingPathComponent("Entretien.txt")
+        try Data("0.1\t0.5\tRéponse\n".utf8).write(to: file)
+        step { v.importLabels(file) }
+        #expect(v.state.markerTracks.last?.name == "Entretien" && v.state.markers.last?.name == "Réponse" && v.pick == .markers(v.state.markerTracks.last!.id))
+        p.stop()
+    }
+
     @Test func startsAndEndsSurroundTheirPassage() async throws {
         let (v, id, clean) = try await model()
         defer { clean() }
@@ -1213,7 +1288,8 @@ struct VideoTests {
         for (i, n) in ["Question 1", "Réponse 1", "Question 2", "Réponse 2"].enumerated() { _ = m.videos.state.addRegion([0, 0.3, 0.5, 0.72][i] * long, [0.3, 0.5, 0.72, 1][i] * long, on: two[0], name: n) }
         _ = m.videos.state.addRegion(0.1 * long, 0.45 * long, on: two[1], name: "À raccourcir"); _ = m.videos.state.addRegion(0.4 * long, 0.8 * long, on: two[1], name: "Musique plus forte")
         let dot = m.videos.state.addMarker(at: 0.88 * long, on: two[1]); m.videos.state.markers[m.videos.state.markers.firstIndex { $0.id == dot }!].name = "Ici"
-        m.videos.pick = .marker(m.videos.state.markers[1].id)
+        let picked = m.videos.state.spots(on: two[0])[1]
+        m.videos.choose(picked.marker, picked.at, picked.to)
         try await shoot("studio-regions", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
         m.videos.state = whole
         for (t, text) in [(0.0, "Début du ticket"), (0.2, "Fin du ticket")] { m.videos.addMarker(at: t, on: m.videos.state.markerTracks[0].id, name: false); if var k = m.videos.pickedMarker { k.name = text; m.videos.update(k); m.videos.named(k.id) } }

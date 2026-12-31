@@ -122,6 +122,7 @@ private struct Inspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let r = videos.range { part(r) }
                 if let n = videos.pickedNote { note(n) } else if let c = videos.pickedClip { clip(c) } else if let p = videos.pickedPiece { piece(p) } else if let z = videos.pickedZoom { zoom(z) } else if let c = videos.pickedCaption { caption(c).id(c.id) } else if let m = videos.pickedMarker { marker(m).id(m.id) } else if case .markers(let id) = videos.pick { markers(id) } else if videos.pick == .silences { silences } else if case .track(let id) = videos.pick { track(id) } else { tips }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -224,13 +225,28 @@ private struct Inspector: View {
         Button(tr("Supprimer")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
 
+    /// Ce qu'on peut faire de la plage choisie.
+    @ViewBuilder private func part(_ r: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(tr("Plage de \(clock(r.lowerBound, tenths: true)) à \(clock(r.upperBound, tenths: true))")).font(.system(size: 13, weight: .bold))
+            HStack(spacing: 6) {
+                if videos.pickedMarker?.kind != .region { Button(tr("Étiqueter")) { playback.pause(); videos.addRegion(r.lowerBound, r.upperBound) }.buttonStyle(BoxButton(filled: true)).help(tr("Pose une étiquette sur toute la plage (⌘B)")) }
+                Button(tr("Retirer")) { videos.cut(r) }.buttonStyle(BoxButton()).help(tr("Retire cette partie de la vidéo"))
+            }
+            HStack(spacing: 6) {
+                Button(tr("Ne garder que ça")) { videos.cut(r, keep: true) }.buttonStyle(BoxButton()).help(tr("Retire tout le reste de la vidéo"))
+                Button { videos.range = nil } label: { Image(systemName: "xmark") }.buttonStyle(BoxButton()).help(tr("Ne plus choisir de plage (Échap)")).accessibilityLabel(tr("Ne plus choisir de plage (Échap)"))
+            }
+        }
+        Divider()
+    }
+
     @ViewState private var inkOnly: RGBA?
     @ViewBuilder private func marker(_ m: Marker) -> some View {
         title(tr("Repère"))
         TextField(tr("Ex. : Début de la narration"), text: Binding(get: { m.name }, set: { var n = m; n.name = $0; videos.update(n) }))
             .textFieldStyle(.roundedBorder).focused($writing).onSubmit { videos.named(m.id); writing = false }
             .onChange(of: writing) { _, on in if !on { videos.named(m.id) } }
-            .onChange(of: videos.naming, initial: true) { _, id in if id == m.id { writing = true; videos.naming = nil } }
         Picker(tr("Sorte"), selection: Binding(get: { m.kind }, set: { videos.change(m, to: $0) })) { ForEach(Marker.Kind.allCases, id: \.self) { Text($0.title).tag($0) } }
             .pickerStyle(.menu).labelsHidden().fixedSize()
         swatches(m.color, Theme.markerInks, 18) { videos.paint(m, $0) }
@@ -279,6 +295,10 @@ private struct Inspector: View {
         if !videos.state.spots(on: id).isEmpty {
             Button(tr("Copier la liste")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(videos.state.list(of: id, color: shownInk(id)), forType: .string) }.buttonStyle(BoxButton()).help(tr("Le moment et l’étiquette de chaque repère, un par ligne"))
         }
+        HStack(spacing: 6) {
+            Button(tr("Importer…")) { videos.importLabels() }.buttonStyle(BoxButton()).help(tr("Des étiquettes écrites dans un fichier texte, comme ceux d’Audacity"))
+            Button(tr("Exporter…")) { videos.exportLabels(id) }.buttonStyle(BoxButton()).disabled(videos.state.spots(on: id).isEmpty).help(tr("Les étiquettes de cette piste, dans un fichier texte qu’Audacity sait lire"))
+        }
         label(tr("Double-cliquez sur la piste pour en poser un à cet endroit. Glissez une étiquette pour la déplacer, ou un chevron « < > » pour l’étendre sur une région.")).fixedSize(horizontal: false, vertical: true)
         Button(tr("Supprimer la piste")) { videos.removePicked() }.buttonStyle(BoxButton())
     }
@@ -302,7 +322,7 @@ private struct Inspector: View {
         if spots.isEmpty { label(tr("Aucun repère sur cette piste.")) } else {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(spots.enumerated()), id: \.offset) { _, s in
-                    Button { playback.pause(); playback.seek(s.at); videos.pick = .marker(s.marker.id) } label: {
+                    Button { playback.pause(); playback.seek(s.at); videos.choose(s.marker, s.at, s.to) } label: {
                         HStack(spacing: 6) {
                             Circle().fill(Color(nsColor: s.marker.color.nsColor)).overlay(Circle().strokeBorder(Theme.line)).frame(width: 10, height: 10)
                             Text(s.marker.label).font(.system(size: 13, weight: s.marker.id == now ? .bold : .regular)).lineLimit(1)

@@ -45,6 +45,8 @@ final class VideoModel: ObservableObject {
     @Published var tool = VideoTool.select
     /// Repère dont on va écrire le nom.
     @Published var naming: UUID?
+    /// Plage choisie dans la frise, en temps du montage.
+    @Published var range: ClosedRange<Double>?
     /// Pistes où ira le prochain enregistrement. Aucune : il fait une nouvelle vidéo.
     @Published private(set) var armed: Set<UUID> = []
     /// Lecture en cours dans le studio, s'il est ouvert.
@@ -122,7 +124,7 @@ final class VideoModel: ObservableObject {
         guard id != current else { return }
         commit(tr("Modifier")) // un texte en cours de saisie
         undo.removeAllActions()
-        pick = nil; tool = .select; armed = []; quiet = nil; sounds = [:]
+        pick = nil; range = nil; tool = .select; armed = []; quiet = nil; sounds = [:]
         current = id
         state = record?.edit ?? VideoEdit()
         committed = state
@@ -167,6 +169,7 @@ final class VideoModel: ObservableObject {
         if follows, !back, state.pieces == committed.pieces { state.follow(committed) }
         let old = committed
         if state.clips != old.clips || state.pieces != old.pieces || state.tracks != old.tracks || state.volume != old.volume { quiet = nil }
+        if state.clips != old.clips || state.length != old.length { range = nil } // elle ne montre plus la même chose
         undo.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.state = old; m.commit(name, back: true) } }
         undo.setActionName(name)
         committed = state
@@ -246,7 +249,7 @@ final class VideoModel: ObservableObject {
     /// Lit ou arrête. Un zoom en réglage est relâché, pour le voir jouer.
     func play(_ p: Playback) {
         if pickedZoom != nil, !p.head.playing { pick = nil }
-        p.toggle()
+        if let range, !p.head.playing { p.play(range) } else { p.toggle() }
     }
 
     /// Zoome sur cette zone de l'image montrée, pendant quatre secondes.
@@ -287,6 +290,60 @@ final class VideoModel: ObservableObject {
         commit(tr("Poser une région"))
         if name { naming = id }
     }
+    /// Étiquette la plage choisie ; sans plage, pose un repère à la tête de lecture.
+    func label(at t: Double, name: Bool = true) {
+        // La plage d'une région déjà choisie est déjà étiquetée.
+        let taken = pickedMarker.map { m in state.ranges(m).contains { $0 == range } } ?? false
+        if let range, !taken { addRegion(range.lowerBound, range.upperBound, name: name) } else { addMarker(at: t, name: name) }
+    }
+    /// Choisit un repère, et la plage de sa région.
+    func choose(_ m: Marker, _ a: Double, _ b: Double) { pick = .marker(m.id); range = b > a ? a...b : nil }
+    /// Étiquette suivante ou précédente, en boucle, à partir de celle-ci.
+    func label(after id: UUID, forward: Bool) -> (marker: Marker, at: Double, to: Double)? {
+        let all = state.spots()
+        guard let i = all.firstIndex(where: { $0.marker.id == id }) else { return nil }
+        return all[(i + (forward ? 1 : all.count - 1)) % all.count]
+    }
+    /// Retire une plage du montage, ou ne garde qu'elle.
+    func cut(_ r: ClosedRange<Double>, keep: Bool = false) {
+        commit(tr("Modifier"))
+        let out = keep ? [0...r.lowerBound, r.upperBound...max(r.upperBound, state.filmLength)].filter { $0.upperBound - $0.lowerBound > 0.01 } : [r]
+        guard state.cut(out, tracks: follows) else { fail(tr("Il ne resterait rien de la vidéo principale.")); return }
+        playback?.pause()
+        range = nil
+        commit(keep ? tr("Garder la plage") : tr("Retirer la plage"))
+        playback?.seek(keep ? 0 : r.lowerBound)
+    }
+
+    // MARK: Étiquettes en fichier texte
+
+    func exportLabels(_ track: UUID? = nil) {
+        commit(tr("Modifier"))
+        let text = state.labels(on: track)
+        guard !text.isEmpty else { fail(tr("Il n’y a pas d’étiquette à exporter.")); return }
+        let p = NSSavePanel()
+        p.allowedContentTypes = [.plainText]
+        p.nameFieldStringValue = Self.fileName("\(record?.title ?? tr("Vidéo")) - \(state.markerTracks.first { $0.id == track }?.name ?? tr("Repères"))") + ".txt"
+        guard p.runModal() == .OK, let url = p.url else { return }
+        do { try Data(text.utf8).write(to: url, options: .atomic) } catch { fail(tr("Les étiquettes n’ont pas pu être exportées. \(error.localizedDescription)")) }
+    }
+    func importLabels() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.plainText]
+        p.message = tr("Choisissez un fichier d’étiquettes : une par ligne, début, fin et nom, comme ceux d’Audacity")
+        p.prompt = tr("Importer")
+        guard p.runModal() == .OK, let url = p.url else { return }
+        importLabels(url)
+    }
+    func importLabels(_ url: URL) {
+        commit(tr("Modifier"))
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+              let new = state.addLabels(LabelFile.lines(text), named: url.deletingPathExtension().lastPathComponent) else {
+            fail(tr("« \(url.lastPathComponent) » n’a pas d’étiquette lisible dans la durée de cette vidéo.")); return
+        }
+        pick = .markers(new.track)
+        commit(tr("Importer des étiquettes"))
+    }
     /// Longueur d'une région posée d'un clic : un dixième de la vidéo, entre une demi-seconde et cinq.
     var usualRegion: Double { min(5, max(0.5, state.length / 10)) }
     func change(_ m: Marker, to k: Marker.Kind) {
@@ -326,7 +383,7 @@ final class VideoModel: ObservableObject {
     /// Va au repère suivant ou précédent. Renvoie faux s'il n'y en a pas.
     func goToMarker(_ p: Playback, forward: Bool) -> Bool {
         guard let s = state.spot(after: p.head.time, forward: forward) else { return false }
-        p.pause(); p.seek(s.at); pick = .marker(s.marker.id)
+        p.pause(); p.seek(s.at); choose(s.marker, s.at, s.to)
         return true
     }
 

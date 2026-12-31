@@ -83,6 +83,7 @@ struct TrackNames: View {
             Button(tr("Monter")) { videos.moveMarkerTrack(t.id, by: -1) }.disabled(videos.state.markerTracks.first?.id == t.id)
             Button(tr("Descendre")) { videos.moveMarkerTrack(t.id, by: 1) }.disabled(videos.state.markerTracks.last?.id == t.id)
             Button(tr("Nouvelle piste de repères")) { videos.addMarkerTrack() }
+            Button(tr("Exporter les étiquettes…")) { videos.exportLabels(t.id) }.disabled(videos.state.spots(on: t.id).isEmpty)
             Divider()
             Button(tr("Supprimer la piste"), role: .destructive) { videos.pick = .markers(t.id); videos.removePicked() }
         }
@@ -184,6 +185,7 @@ struct MarkerMenu: View {
     var body: some View {
         Menu {
             Button(tr("Poser un repère ici (M)")) { playback.pause(); videos.addMarker(at: playback.head.time) }
+            if let r = videos.range { Button(tr("Étiqueter la plage (⌘B)")) { playback.pause(); videos.addRegion(r.lowerBound, r.upperBound) } }
             Button(tr("Poser une région ici")) { playback.pause(); videos.addRegion(playback.head.time, min(videos.state.length, playback.head.time + videos.usualRegion)) }
             Button(tr("Poser un début ici (I)")) { playback.pause(); videos.addMarker(at: playback.head.time, .start) }
             Button(tr("Poser une fin ici (O)")) { playback.pause(); videos.addMarker(at: playback.head.time, .end) }
@@ -198,6 +200,8 @@ struct MarkerMenu: View {
             }
             .pickerStyle(.menu)
             Button(tr("Nouvelle piste de repères")) { videos.addMarkerTrack() }
+            Button(tr("Importer des étiquettes…")) { videos.importLabels() }
+            Button(tr("Exporter toutes les étiquettes…")) { videos.exportLabels() }.disabled(videos.state.spots().isEmpty)
             ForEach(videos.state.markerTracks) { t in
                 let spots = videos.state.spots(on: t.id)
                 if !spots.isEmpty {

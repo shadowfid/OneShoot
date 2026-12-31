@@ -47,7 +47,7 @@ final class Playback: ObservableObject {
     init() {
         player.actionAtItemEnd = .pause
         watch = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { if let self, self.player.rate != 0 { self.head.time = min(self.length, max(0, t.seconds)) } }
+            MainActor.assumeIsolated { if let self, self.player.rate != 0 { self.head.time = min(self.length, max(0, t.seconds)); self.checkEnd(at: self.head.time) } }
         }
         rate = player.observe(\.rate) { [weak self] p, _ in
             let on = p.rate != 0
@@ -105,10 +105,25 @@ final class Playback: ObservableObject {
         }
     }
 
+    /// Plage en cours de lecture ; à sa fin, on revient à son début.
+    private(set) var range: ClosedRange<Double>?
+    func play(_ r: ClosedRange<Double>) {
+        if head.time < r.lowerBound || head.time >= r.upperBound - 0.05 { seek(r.lowerBound) }
+        range = r
+        player.play()
+    }
+    /// À appeler pendant la lecture.
+    func checkEnd(at t: Double) {
+        guard let r = range, t >= r.upperBound - 0.01 else { return }
+        range = nil
+        player.pause(); seek(r.lowerBound)
+    }
+
     /// Pour les tests.
     func settled() async { await task?.value }
 
     func toggle() {
+        range = nil
         if player.rate != 0 { player.pause(); return }
         if head.time >= length - 0.05 { seek(0) }
         player.play()
@@ -122,7 +137,7 @@ final class Playback: ObservableObject {
         return start
     }
     func resume() { if head.time < length - 0.05 { player.play() } }
-    func pause() { if player.rate != 0 { player.pause() } }
+    func pause() { range = nil; if player.rate != 0 { player.pause() } }
     func seek(_ t: Double) {
         head.time = min(length, max(0, t))
         // Tout à la fin il n'y a plus d'image : on montre la dernière.

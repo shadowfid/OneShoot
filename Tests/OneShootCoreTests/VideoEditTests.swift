@@ -263,6 +263,25 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     #expect(try JSONDecoder().decode(VideoEdit.self, from: data) == e && !String(decoding: data, as: UTF8.self).contains("region"))
 }
 
+@Test func labelsGoToAudacityAndBack() throws {
+    var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 20)])
+    _ = e.addRegion(0, 7.7, name: "Question 1"); let p = e.addMarker(at: 9); e.markers[1].name = "Ici\tet là"
+    #expect(p == e.markers[1].id && e.labels() == "0.000000\t7.700000\tQuestion 1\n9.000000\t9.000000\tIci et là\n")
+    // Lignes de fréquences, lignes abîmées, virgules et fins de ligne de Windows.
+    let read = LabelFile.lines("0.5\t2,25\tUn\r\n\\\\\t100.0\t200.0\r\n\r\nabc\n3\t1\tà l’envers\n30\t31\ttrop loin\n19\t25\tcoupé\n4\t4\t\nnan\t2\tx\n")
+    #expect(read.map(\.from) == [0.5, 30, 19, 4] && read[0].to == 2.25 && read[0].name == "Un")
+    let made = e.addLabels(read, named: "Repères"), new = try #require(made)
+    #expect(new.count == 3 && e.markerTracks.map(\.name) == ["Repères", "Repères 2"])
+    #expect(e.spots(on: new.track).map(\.at) == [0.5, 4, 19] && e.spots(on: new.track).map(\.to) == [2.25, 4, 20])
+    let none = e.addLabels(LabelFile.lines("bonjour"), named: "x")
+    #expect(none == nil && e.markerTracks.count == 2)
+    // Un début et sa fin partent en une seule région.
+    var f = VideoEdit(clips: e.clips)
+    _ = f.addMarker(at: 2); _ = f.addMarker(at: 5)
+    f.markers[0].name = "Début de la voix"; f.markers[1].name = "Fin de la voix"
+    #expect(f.labels() == "2.000000\t5.000000\tvoix\n")
+}
+
 @Test func aStartAndItsEndBecomeOneRegion() {
     var e = VideoEdit(clips: [Clip(media: UUID(), start: 0, end: 20)])
     let a = e.addMarker(at: 2), b = e.addMarker(at: 7)

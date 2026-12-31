@@ -92,6 +92,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.40** Studio : étiquettes de région, avec une poignée à chaque bout, sur autant de pistes de repères qu'on veut. Pistes à glisser au-dessus ou en dessous des autres : la vidéo du haut passe devant.
 
+**0.41** Studio : choisir une plage dans la frise, l'étiqueter, l'écouter, la retirer ou ne garder qu'elle. Noms écrits directement dans la frise. Étiquettes échangées avec Audacity.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

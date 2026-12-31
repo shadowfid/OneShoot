@@ -47,9 +47,11 @@ final class TimelineStrip: NSView {
     /// Agrandissement choisi ; à 1, tout le montage tient dans la largeur.
     var zoom = 1.0 { didSet { if zoom != oldValue { fit() } } }
     static let side: CGFloat = 14
-    private enum Drag { case head, trim(Clip, left: Bool, CGFloat), clip(UUID, CGFloat), note(Note, Part, CGFloat, speed: Double), piece(Piece, Part, CGFloat), zoom(Zoom, Part, CGFloat, speed: Double), caption(Caption, Part, CGFloat, speed: Double), marker(Flag, Hold, CGFloat, mate: Flag?) }
+    private enum Drag { case head, trim(Clip, left: Bool, CGFloat), clip(UUID, CGFloat), note(Note, Part, CGFloat, speed: Double), piece(Piece, Part, CGFloat), zoom(Zoom, Part, CGFloat, speed: Double), caption(Caption, Part, CGFloat, speed: Double), marker(Flag, Hold, CGFloat, mate: Flag?), range(Double, CGFloat) }
     enum Part { case left, body, right }
     private var drag: Drag?
+    /// L'étiquette saisie a bougé.
+    private var shifted = false
     /// Rang où tombera le passage déplacé.
     private(set) var target: Int?
 
@@ -316,6 +318,12 @@ final class TimelineStrip: NSView {
                 }
             }
         }
+        if let r = videos.range {
+            let a = x(r.lowerBound), b = x(r.upperBound)
+            Theme.navyNS.withAlphaComponent(0.2).setFill(); CGRect(x: a, y: Lanes.ruler, width: b - a, height: bounds.height).fill(using: .sourceOver)
+            Theme.navyNS.withAlphaComponent(0.35).setFill(); CGRect(x: a, y: 12, width: b - a, height: Lanes.ruler - 12).fill(using: .sourceOver)
+            Theme.navyNS.setFill(); for e in [a, b - 1] { CGRect(x: e, y: 0, width: 1, height: bounds.height).fill() }
+        }
         draw(flags(), dirty, ctx)
         if let target {
             Theme.redNS.setFill(); CGRect(x: x(s.offset(target)) - 2, y: lanes.top - 4, width: 4, height: Lanes.film + 8).fill()
@@ -398,12 +406,18 @@ final class TimelineStrip: NSView {
         held = nil
         held = pace
         drag = nil
-        if let h = hold(at: p) {
+        if hold(at: p) == nil { videos.range = nil }
+        if e.modifierFlags.contains(.shift), p.y < Lanes.ruler || hold(at: p) == nil { // Maj : choisir une plage, où qu'on soit
+            videos.range = nil
+            playback.seek(time(p.x))
+            drag = .range(playback.head.time, p.x)
+        } else if let h = hold(at: p) {
             let f = h.flag
-            videos.pick = .marker(f.marker.id)
+            videos.choose(f.marker, f.at, f.to)
             playback.seek(h.part == .end ? f.to : f.at)
+            shifted = false
             // Maj déplace toujours, sans étirer.
-            if e.clickCount == 2 { videos.naming = f.marker.id } else if e.modifierFlags.contains(.shift) { drag = .marker(f, .all, p.x, mate: nil) } else { drag = .marker(f, h.part, p.x, mate: h.mate) }
+            if e.modifierFlags.contains(.shift) { drag = .marker(f, .all, p.x, mate: nil) } else { drag = .marker(f, h.part, p.x, mate: h.mate) }
         } else if e.clickCount == 2, let row = lanes.markers(at: p.y) {
             playback.seek(time(p.x))
             videos.addMarker(at: playback.head.time, on: row)
@@ -437,8 +451,10 @@ final class TimelineStrip: NSView {
             if s.caption(at: playback.head.time)?.id != c.id { playback.seek(max(0, time(f.minX)) + 0.02) }
         } else {
             if p.y >= Lanes.ruler { videos.pick = lanes.markers(at: p.y).map { .markers($0) } ?? lanes.track(at: p.y).map { .track($0) } }
-            drag = .head
+            videos.range = nil
             playback.seek(time(p.x))
+            // La règle déplace la tête de lecture ; le vide des pistes choisit une plage.
+            drag = p.y < Lanes.ruler ? .head : .range(playback.head.time, p.x)
         }
         needsDisplay = true
     }
@@ -465,6 +481,10 @@ final class TimelineStrip: NSView {
         let p = convert(e.locationInWindow, from: nil)
         switch drag {
         case .head: playback.seek(time(p.x))
+        case .range(let from, let x0):
+            guard videos.range != nil || abs(p.x - x0) >= 4 else { break }
+            let to = max(0, min(videos.state.length, snapped(time(p.x), length: 0)))
+            videos.range = abs(to - from) > 0.02 ? min(from, to)...max(from, to) : nil
         case .trim(let c, let left, let from):
             let d = Double((p.x - from) / pace) * c.speed, limit = videos.record?.media(c.media)?.duration ?? c.end
             if left { videos.state.trim(c.id, start: c.start + d, limit: limit) } else { videos.state.trim(c.id, end: c.end + d, limit: limit) }
@@ -517,11 +537,52 @@ final class TimelineStrip: NSView {
                 // Refermée sur elle-même, la région redevient un instant.
                 if CGFloat(abs(now - fixed)) * pace < 4 { m = s.spread(m, fixed, fixed); now = fixed } else { m = s.spread(m, now, fixed); m.chosen = nil }
             } else if let mate { videos.update(mate.marker) }
+            if !still { shifted = true }
             videos.update(m)
+            if let s = videos.state.spots().first(where: { $0.marker.id == m.id }) { videos.range = s.to > s.at ? s.at...s.to : nil }
             playback.seek(now)
         case nil: break
         }
         if drag != nil { autoscroll(with: e) }
+        needsDisplay = true
+    }
+
+    // MARK: Nom écrit dans la frise
+
+    private(set) lazy var pen = LabelPen(self)
+    /// Ouvre l'étiquette à la place de son nom.
+    func write(_ id: UUID) {
+        guard let f = flags().first(where: { $0.marker.id == id }) else { return }
+        pen.close()
+        videos.choose(f.marker, f.at, f.to)
+        pen.open(id, f.marker.name)
+        placePen()
+        scrollToVisible(pen.field.frame.insetBy(dx: -30, dy: 0))
+        superview?.enclosingScrollView?.documentView?.scrollToVisible(convert(pen.field.frame, to: superview?.enclosingScrollView?.documentView))
+    }
+    /// Le champ suit l'étiquette, et s'élargit avec le texte.
+    func placePen() {
+        guard let id = pen.id else { return }
+        guard let f = flags().first(where: { $0.marker.id == id }) else { pen.close(); return }
+        let w = max(110, (pen.field.stringValue as NSString).size(withAttributes: [.font: Self.flagFont]).width + 24)
+        let left = f.marker.kind == .region ? (x(f.at) + x(f.to) - w) / 2 : f.marker.kind == .end ? f.frame.maxX - w : f.frame.minX
+        pen.field.frame = CGRect(x: max(2, min(bounds.width - w - 2, left)), y: f.frame.minY, width: w, height: f.frame.height)
+    }
+    func written(_ id: UUID, _ text: String) {
+        guard var m = videos.state.markers.first(where: { $0.id == id }) else { return }
+        m.name = text; videos.update(m); placePen(); needsDisplay = true
+    }
+    /// `next` : passe à l'étiquette suivante, ou à la précédente.
+    func finished(_ id: UUID, next: Bool? = nil) {
+        videos.named(id)
+        window?.makeFirstResponder(self)
+        if let next, let s = videos.label(after: id, forward: next) { playback.seek(s.at); write(s.marker.id) }
+        needsDisplay = true
+    }
+    func erased(_ id: UUID) {
+        videos.pick = .marker(id); videos.range = nil
+        videos.removePicked()
+        window?.makeFirstResponder(self)
         needsDisplay = true
     }
 
@@ -546,9 +607,20 @@ final class TimelineStrip: NSView {
             for (c, name) in Theme.markerInks { let i = add(name, to: colors) { videos.paint(f.marker, c) }; i.state = f.marker.color == c ? .on : .off; i.image = Theme.dot(c) }
             let i = NSMenuItem(title: tr("Couleur"), action: nil, keyEquivalent: ""); i.submenu = colors; m.addItem(i)
             m.addItem(.separator())
+            if let r = videos.state.stretches(on: f.marker.track).first(where: { $0.start.id == f.marker.id || $0.end.id == f.marker.id }) {
+                _ = add(tr("Retirer cette partie de la vidéo")) { videos.cut(r.from...r.to) }
+                _ = add(tr("Ne garder que cette partie")) { videos.cut(r.from...r.to, keep: true) }
+                m.addItem(.separator())
+            }
             _ = add(tr("Supprimer le repère")) { videos.pick = .marker(f.marker.id); videos.removePicked() }
         } else {
             let at = max(0, min(videos.state.length, time(p.x))), row = lanes.markers(at: p.y)
+            if let r = videos.range, r.contains(at) {
+                _ = add(tr("Étiqueter la plage")) { videos.addRegion(r.lowerBound, r.upperBound, on: row) }
+                _ = add(tr("Retirer cette partie de la vidéo")) { videos.cut(r) }
+                _ = add(tr("Ne garder que cette partie")) { videos.cut(r, keep: true) }
+                m.addItem(.separator())
+            }
             _ = add(tr("Poser un repère ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row) }
             _ = add(tr("Poser une région ici")) { playback.pause(); playback.seek(at); videos.addRegion(at, min(videos.state.length, at + videos.usualRegion), on: row) }
             _ = add(tr("Poser un début ici")) { playback.pause(); playback.seek(at); videos.addMarker(at: at, on: row, .start) }
@@ -567,13 +639,65 @@ final class TimelineStrip: NSView {
         case .trim: videos.commit(tr("Raccourcir"))
         case .piece(_, let part, _): videos.commit(part == .body ? tr("Déplacer le morceau") : tr("Raccourcir"))
         case .note, .zoom, .caption: videos.commit(tr("Changer le moment"))
-        case .marker: videos.commit(tr("Déplacer le repère"))
+        case .marker(let f, let part, _, _):
+            videos.commit(tr("Déplacer le repère"))
+            // Un clic sur le nom l'ouvre, comme dans Audacity.
+            if !shifted, part == .all, f.frame.contains(convert(e.locationInWindow, from: nil)) { videos.naming = f.marker.id }
+        case .range: if let r = videos.range { playback.seek(r.lowerBound) }
         case .clip(let id, _):
             guard let target, let i = videos.state.clips.firstIndex(where: { $0.id == id }) else { return }
             videos.state.moveClip(id, to: target > i ? target - 1 : target)
             videos.commit(tr("Déplacer le passage"))
         case .head, nil: break
         }
+    }
+}
+
+/// Champ où l'on écrit le nom d'une étiquette, dans la frise.
+@MainActor
+final class LabelPen: NSObject, NSTextFieldDelegate {
+    let field = NSTextField()
+    private(set) var id: UUID?
+    private weak var strip: TimelineStrip?
+    /// Nom d'avant, rendu par Échap.
+    private var old = ""
+    init(_ s: TimelineStrip) {
+        strip = s
+        super.init()
+        field.font = .systemFont(ofSize: 11, weight: .semibold)
+        field.isBordered = false; field.drawsBackground = true; field.backgroundColor = .white; field.textColor = Theme.navyNS
+        field.focusRingType = .none; field.usesSingleLineMode = true; field.cell?.isScrollable = true
+        field.wantsLayer = true; field.layer?.borderColor = Theme.redNS.cgColor; field.layer?.borderWidth = 1.5; field.layer?.cornerRadius = 4
+        field.placeholderString = tr("Nom")
+        field.setAccessibilityLabel(tr("Nom de l’étiquette"))
+        field.delegate = self
+    }
+    func open(_ id: UUID, _ text: String) {
+        self.id = id; old = text
+        field.stringValue = text
+        strip?.addSubview(field)
+        strip?.window?.makeFirstResponder(field)
+    }
+    /// Range le champ sans rien changer d'autre.
+    func close() { guard id != nil else { return }; id = nil; field.removeFromSuperview() }
+    private func end(next: Bool? = nil) { guard let now = id else { return }; close(); strip?.finished(now, next: next) }
+    func controlTextDidChange(_ n: Notification) { if let id { strip?.written(id, field.stringValue) } }
+    func controlTextDidEndEditing(_ n: Notification) { end() }
+    func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool { command(s) }
+    func command(_ s: Selector) -> Bool {
+        guard let now = id else { return false }
+        switch s {
+        case #selector(NSResponder.insertNewline(_:)): end()
+        case #selector(NSResponder.cancelOperation(_:)): strip?.written(now, old); end()
+        case #selector(NSResponder.insertTab(_:)): end(next: true)
+        case #selector(NSResponder.insertBacktab(_:)): end(next: false)
+        // Effacer un nom déjà vide supprime l'étiquette.
+        case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
+            guard field.currentEditor()?.string.isEmpty ?? field.stringValue.isEmpty else { return false }
+            close(); strip?.erased(now)
+        default: return false
+        }
+        return true
     }
 }
 
@@ -602,5 +726,8 @@ struct TimelineBox: NSViewRepresentable {
         t.fit()
         t.follow()
         s.window?.invalidateCursorRects(for: t)
+        t.placePen()
+        // Après la mise à jour : ouvrir le champ change ce qui est affiché.
+        if let id = videos.naming { DispatchQueue.main.async { if videos.naming == id { videos.naming = nil; t.write(id) } } }
     }
 }

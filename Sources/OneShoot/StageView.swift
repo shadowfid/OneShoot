@@ -6,9 +6,11 @@ import SwiftUI
 /// Touches communes à la scène et à la frise.
 @MainActor
 func studioKey(_ e: NSEvent, _ v: VideoModel, _ p: Playback) -> Bool {
+    // Comme dans Audacity : ⌘B étiquette la plage choisie.
+    if e.modifierFlags.intersection([.command, .control, .option, .shift]) == .command, e.charactersIgnoringModifiers?.lowercased() == "b" { v.label(at: p.head.time, name: !p.head.playing); return true }
     guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
     // D'après la lettre : la touche M n'est pas au même endroit sur tous les claviers.
-    if e.charactersIgnoringModifiers?.lowercased() == "m" { v.addMarker(at: p.head.time, name: !p.head.playing); return true }
+    if e.charactersIgnoringModifiers?.lowercased() == "m" { v.label(at: p.head.time, name: !p.head.playing); return true }
     // Comme dans les logiciels de montage : I pour l'entrée, O pour la sortie.
     if let k = ["i": Marker.Kind.start, "o": .end][e.charactersIgnoringModifiers?.lowercased() ?? ""] { v.addMarker(at: p.head.time, k, name: !p.head.playing); return true }
     // 1 à 8 : un repère de cette couleur. D'après la place de la touche : sur un clavier français, les chiffres demandent Maj.
@@ -19,7 +21,7 @@ func studioKey(_ e: NSEvent, _ v: VideoModel, _ p: Playback) -> Bool {
     switch e.keyCode {
     case 49: v.play(p)
     case 51, 117: v.removePicked()
-    case 53: v.pick = nil; v.tool = .select
+    case 53: if v.range != nil { v.range = nil; return true }; v.pick = nil; v.tool = .select
     case 123, 124:
         p.pause()
         p.seek(p.head.time + (e.keyCode == 123 ? -1 : 1) * (e.modifierFlags.contains(.shift) ? 1 : 1 / 30))

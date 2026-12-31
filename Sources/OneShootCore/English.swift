@@ -459,6 +459,31 @@ Déplacer le repère⇥Move Marker
 Région⇥Region
 Région de {1}. Tirez ses poignées pour la régler.⇥Region of {1}. Drag its handles to adjust it.
 Poser une région⇥Place Region
+Garder la plage⇥Keep Range
+Retirer la plage⇥Remove Range
+Il ne resterait rien de la vidéo principale.⇥Nothing would be left of the main video.
+Il n’y a pas d’étiquette à exporter.⇥There is no label to export.
+Les étiquettes n’ont pas pu être exportées. {1}⇥The labels could not be exported. {1}
+Choisissez un fichier d’étiquettes : une par ligne, début, fin et nom, comme ceux d’Audacity⇥Choose a label file: one per line, start, end and name, like Audacity’s
+« {1} » n’a pas d’étiquette lisible dans la durée de cette vidéo.⇥“{1}” has no readable label within this video’s duration.
+Importer des étiquettes⇥Import Labels
+Importer des étiquettes…⇥Import Labels…
+Exporter les étiquettes…⇥Export Labels…
+Exporter toutes les étiquettes…⇥Export All Labels…
+Des étiquettes écrites dans un fichier texte, comme ceux d’Audacity⇥Labels written in a text file, like Audacity’s
+Les étiquettes de cette piste, dans un fichier texte qu’Audacity sait lire⇥This track’s labels, in a text file that Audacity can read
+Retirer cette partie de la vidéo⇥Remove this part of the video
+Ne garder que cette partie⇥Keep only this part
+Étiqueter la plage⇥Label the range
+Étiqueter la plage (⌘B)⇥Label the range (⌘B)
+Nom de l’étiquette⇥Label name
+Plage de {1} à {2}⇥Range from {1} to {2}
+Étiqueter⇥Label
+Pose une étiquette sur toute la plage (⌘B)⇥Puts a label over the whole range (⌘B)
+Retire cette partie de la vidéo⇥Removes this part of the video
+Ne garder que ça⇥Keep Only This
+Retire tout le reste de la vidéo⇥Removes everything else from the video
+Ne plus choisir de plage (Échap)⇥Clear the range (Esc)
 Poser une région ici⇥Place a region here
 Monter⇥Move Up
 Monter, devant les autres⇥Move Up, in Front of Others

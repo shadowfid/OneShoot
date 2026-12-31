@@ -23,6 +23,8 @@ Il faut macOS 14 ou plus récent, sur Mac Apple Silicon ou Intel. L'interface es
 - **Sous-titres et transitions** : « Ajouter », puis « Un sous-titre ici », écrit le texte dans l'image. « Suivant » enchaîne sur le prochain. Le texte s'exporte aussi à part, en SRT. Sur macOS 26 ou plus récent, « Sous-titres d'après la voix » les écrit pour vous, sur le Mac, sans envoyer votre voix. La première fois, macOS demande votre autorisation. Un passage peut remplacer le précédent en fondu, sans changer la durée du montage.
 - **Silences et images** : le bouton en forme d'onde montre en rouge, dans la frise, les moments où l'on n'entend rien. Un clic les retire tous, image comprise, ou les passe deux, quatre ou huit fois plus vite, sans le son. ⌘Z les remet. On choisit la durée minimale et le bruit de fond toléré. Les autres pistes sont coupées aux mêmes endroits ; maillon ouvert, elles restent en place et ne comptent pas. Une musique avec « Baisser quand on parle » s'adoucit pendant les paroles, ne compte pas comme un son et n'est jamais coupée au milieu. L'appareil photo range l'image montrée dans la bibliothèque, prête à annoter.
 - **Vertical ou carré** : « Exporter » écrit aussi la vidéo en 1080 × 1920 ou en 1080 × 1080. L'image reste entière, posée sur un fond flou, et les sous-titres prennent la largeur du téléphone.
+- **Plage choisie** : glissez dans le vide d'une piste, ou avec Maj n'importe où. ⌘B l'étiquette, Espace la lit, et le panneau de droite la retire de la vidéo ou ne garde qu'elle.
+- **Noms dans la frise** : un clic sur une étiquette ouvre son nom et choisit sa plage. Tab passe à la suivante, Entrée valide. Effacer un nom vide supprime l'étiquette. Les étiquettes s'importent et s'exportent en fichier texte, au format d'Audacity.
 - **Ordre des pistes** : glissez le nom d'une piste vers le haut ou le bas. La piste vidéo du haut passe devant les autres sur l'image.
 - **Régions** : tirez un chevron « < > » d'un repère pour l'étendre sur toute une plage. Une région se règle par ses deux poignées, et se déplace par son milieu. Deux régions qui se touchent partagent leur frontière. Deux qui se chevauchent se rangent l'une sous l'autre.
 - **Repères** : la touche M pose un repère avec son étiquette (« Début de la narration », par exemple), même pendant la lecture. Il va sur une piste de repères, en haut de la frise, et son trait traverse toutes les autres pistes. On peut faire plusieurs pistes, choisir la couleur de chaque repère, n'en voir qu'une dans la liste, le glisser, et passer de l'un à l'autre avec ↑ et ↓. Un repère suit les coupes, et ne se voit pas dans la vidéo exportée. I pose un début et O une fin : le début a une étiquette pleine à droite de son trait (▶), la fin une étiquette blanche à gauche d'un trait pointillé (■). Une bande de couleur relie les deux, et « Exporter ce passage » écrit seulement cette partie.
@@ -91,6 +93,7 @@ Les annotations restent modifiables : l'image d'origine n'est jamais changée.
 | ⌘ pendant un déplacement | Déplacer sans aimant |
 | ⌥⌘↑ / ⌥⌘↓ | Mettre l'élément devant / derrière |
 | 1 à 8 | Studio vidéo : poser un repère de cette couleur |
+| ⌘B | Studio vidéo : étiqueter la plage choisie |
 | M, puis ↑ / ↓ | Studio vidéo : poser un repère, puis aller au précédent / au suivant |
 | Maj pendant le tracé | Carré ou cercle, flèche à 45° |
 
