@@ -98,6 +98,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.43** Studio : diapositives de titre, de chapitre, de liste, de comparaison, de citation et de fin, modifiables à tout moment. Présentations PDF ajoutées page par page. Quatre modèles pour démarrer une vidéo.
 
+**0.44** Serveur MCP : un assistant peut chercher et regarder les captures et les vidéos, annoter, écrire un guide, préparer et exporter un montage. Éteint au départ, sur ce Mac seulement, avec un accord avant chaque capture d'écran et une alerte avant toute mise à la corbeille.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

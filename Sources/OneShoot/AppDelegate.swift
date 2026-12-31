@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         Task { await model.videos.recover() }
         model.updater.start()
+        model.assistant.show = { [weak self] in self?.showWindow() }
+        model.assistant.shoot = { [weak self] in try await self?.capture(for: $0, agree: $1) }
+        model.assistant.start()
         model.askedBefore = ScreenPermission.askedBefore(d, used: used)
         // Après une réparation, l'accord est redemandé tout de suite.
         if ScreenPermission.justRepaired(d) {
@@ -62,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return true }
-    func applicationWillTerminate(_ n: Notification) { model?.endTextEditing(); model?.videos.commit(tr("Modifier")); model?.updater.finish() }
+    func applicationWillTerminate(_ n: Notification) { model?.endTextEditing(); model?.videos.commit(tr("Modifier")); model?.updater.finish(); model?.assistant.stop() }
     /// Quitter pendant qu'on filme termine d'abord la vidéo.
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
         guard recorder != nil || stopping != nil else { return .terminateNow }
@@ -262,6 +265,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.error = tr("La capture a échoué. \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Capture demandée par un assistant. Rien n'est pris, ni même demandé à macOS, avant l'accord de la personne.
+    private func capture(for target: Assistant.Target, agree: (String) async -> Bool) async throws -> UUID? {
+        guard !capturing, scroll == nil, recorder == nil, stopping == nil else { throw Asked.Refusal(why: "OneShoot is already capturing or recording") }
+        capturing = true
+        defer { capturing = false }
+        let previous = NSWorkspace.shared.frontmostApplication
+        var window: WindowInfo?
+        let what: String
+        switch target {
+        case .choose: what = tr("Vous choisirez ensuite la zone ou la fenêtre.")
+        case .screen: what = tr("Tout l’écran sera pris, avec ce qui s’y voit.")
+        case .window(let app):
+            window = ScreenCapture.windows(includingSelf: false).first { $0.app.localizedStandardContains(app) }
+            guard let window else { throw Asked.Refusal(why: "No visible window for this app") }
+            what = tr("Fenêtre qui sera prise : \(window.app).")
+        }
+        guard await agree(what) else { return nil }
+        vignette.close(); panel.suspend()
+        defer { panel.resume(); if let previous, previous.processIdentifier != getpid() { previous.activate() } }
+        do { try ScreenCapture.ensureAllowed() } catch CaptureError.replaced {
+            model.needsRelaunch = true
+            throw Asked.Refusal(why: "OneShoot was updated and must be reopened by the user")
+        } catch { model.refused(); throw Asked.Refusal(why: "macOS does not allow OneShoot to record the screen yet; the user must allow it") }
+        try await Task.sleep(for: .milliseconds(300)) // la fenêtre d'accord finit de s'effacer
+        // Le presse-papiers de la personne n'est pas touché.
+        recipe = Recipe(copies: .none)
+        let shots = try await ScreenCapture.grabScreens(includingSelf: false), before = Set(model.captures.map(\.id))
+        let choice: Selection?
+        switch target {
+        case .screen: choice = (shots.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? shots.first).map(Selection.screen)
+        case .window:
+            guard let window, let shot = shots.first(where: { $0.bounds.intersects(window.frame) }) else { throw Asked.Refusal(why: "This window is not visible any more") }
+            choice = .window(shot, window)
+        case .choose:
+            let windows = ScreenCapture.windows(includingSelf: false)
+            NSApp.activate(ignoringOtherApps: true)
+            choice = await SelectionOverlay().run(shots: shots, windows: windows, reticle: model.reticle, hint: nil) { self.model.reticle = $0 }
+        }
+        guard let choice else { return nil }
+        try await store(choice)
+        return model.captures.first { !before.contains($0.id) }?.id
     }
 
     // MARK: Vidéo

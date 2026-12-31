@@ -1176,5 +1176,51 @@ Rendez-vous au prochain⇥See you in the next one
 Votre question⇥Your question
 La réponse en images⇥The answer in pictures
 Filmer la réponse⇥Film the answer
+Un assistant⇥An assistant
+Le serveur MCP n’a pas pu démarrer.⇥The MCP server could not start.
+Refuser⇥Refuse
+Autoriser la capture⇥Allow the capture
+{1} demande une capture d’écran⇥{1} asks for a screenshot
+L’image ira dans votre bibliothèque, et l’assistant pourra la regarder.⇥The image will go to your library, and the assistant will be able to look at it.
+Vous choisirez ensuite la zone ou la fenêtre.⇥You will then choose the area or the window.
+Tout l’écran sera pris, avec ce qui s’y voit.⇥The whole screen will be captured, with everything on it.
+Fenêtre qui sera prise : {1}.⇥Window to be captured: {1}.
+Capture : {1}⇥Capture: {1}
+Vidéo : {1}⇥Video: {1}
+et {1} de plus⇥and {1} more
+{1} veut mettre 1 élément à la corbeille⇥{1} wants to move 1 item to the Trash
+{1} veut mettre {2} éléments à la corbeille⇥{1} wants to move {2} items to the Trash
+Vous pourrez les reprendre dans la corbeille du Mac tant qu’elle n’est pas vidée.⇥You can take them back from the Mac’s Trash until it is emptied.
+Poser des étiquettes⇥Add Labels
+Ajouter des sous-titres⇥Add Captions
+Laisser un assistant se servir de OneShoot⇥Let an assistant use OneShoot
+Les images et les textes qu’il consulte partent chez le fournisseur de l’assistant. Un mot de passe visible sur une capture partirait aussi : floutez-le avant.⇥The images and texts it looks at are sent to the assistant’s provider. A password visible in a capture would go too: blur it first.
+Il peut chercher et regarder vos captures et vos vidéos, les annoter, écrire des guides et préparer des montages. OneShoot vous demande votre accord avant chaque capture d’écran et avant de mettre quoi que ce soit à la corbeille.⇥It can search and look at your captures and videos, annotate them, write guides and prepare edits. OneShoot asks for your approval before each screenshot and before moving anything to the Trash.
+Seules les apps de ce Mac peuvent s’y relier. Rien n’est ouvert sur le réseau.⇥Only apps on this Mac can connect to it. Nothing is open on the network.
+Relier un assistant⇥Connect an assistant
+Copier la commande pour Claude Code⇥Copy the Claude Code command
+Copier le réglage pour une autre app⇥Copy the settings for another app
+À coller dans le Terminal⇥Paste it in Terminal
+À coller dans le fichier de réglages MCP de l’app, Claude Desktop ou Cursor par exemple⇥Paste it in the app’s MCP settings file, Claude Desktop or Cursor for example
+Copié⇥Copied
+Dernières demandes⇥Latest requests
+Non abouti : {1}⇥Not completed: {1}
+A parcouru les captures⇥Browsed the captures
+A regardé une capture⇥Looked at a capture
+A parcouru les vidéos⇥Browsed the videos
+A regardé une vidéo⇥Looked at a video
+A fait une capture⇥Took a capture
+A annoté une capture⇥Annotated a capture
+A rangé une capture⇥Organized a capture
+A écrit un guide⇥Wrote a guide
+A préparé une vidéo⇥Prepared a video
+A ajouté des diapositives⇥Added slides
+A posé des étiquettes⇥Added labels
+A ajouté des sous-titres⇥Added captions
+A réglé les effets⇥Set the effects
+A renommé une vidéo⇥Renamed a video
+A exporté une vidéo⇥Exported a video
+A ouvert un élément⇥Opened an item
+A mis à la corbeille⇥Moved to the Trash
 """#
 }

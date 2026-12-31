@@ -143,7 +143,7 @@ private struct Header: View {
 
 /// Réglages choisis avant la capture, gardés d'une fois à l'autre.
 struct CaptureOptions: View {
-    enum Page { case capture, reticle, shortcuts, general }
+    enum Page { case capture, reticle, shortcuts, general, assistant }
     @ObservedObject var model: AppModel
     @ObservedObject var keys: Shortcuts
     @ViewState var page = Page.capture
@@ -168,6 +168,7 @@ struct CaptureOptions: View {
                 Text(tr("Mire")).tag(Page.reticle)
                 Text(tr("Raccourcis")).tag(Page.shortcuts)
                 Text(tr("Général")).tag(Page.general)
+                Text("MCP").tag(Page.assistant)
             }
             .pickerStyle(.segmented).labelsHidden()
             switch page {
@@ -175,9 +176,10 @@ struct CaptureOptions: View {
             case .reticle: ReticleOptions(model: model) { capture(.interactive) }
             case .shortcuts: ShortcutList(keys: keys)
             case .general: general
+            case .assistant: AssistantOptions(assistant: model.assistant, pasteboard: model.pasteboard)
             }
         }
-        .padding(16).frame(width: 350, alignment: .leading)
+        .padding(16).frame(width: 396, alignment: .leading)
         .foregroundStyle(Theme.navy).tint(Theme.deepRed)
         .onDisappear { keys.stopRecording() }
     }

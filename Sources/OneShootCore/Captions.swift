@@ -67,6 +67,15 @@ extension VideoEdit {
         return new.id
     }
 
+    /// Ajoute un sous-titre entre deux moments du montage. Il s'arrête à la prochaine coupe ; refusé s'il en recouvrirait un autre.
+    public mutating func addCaption(from a: Double, to b: Double, _ text: String) -> Bool {
+        guard b > a, a < filmLength - 0.05, let (i, s) = locate(a) else { return false }
+        let c = clips[i], end = min(c.end, s + (b - a) * c.speed)
+        guard end - s >= Self.least, !captions.contains(where: { $0.media == c.media && $0.start < end - 0.001 && s < $0.end - 0.001 }) else { return false }
+        captions.append(Caption(media: c.media, start: s, end: end, text: text))
+        return true
+    }
+
     /// Texte au format SRT, que lisent YouTube et les lecteurs vidéo. Vide s'il n'y a rien à dire.
     public var srt: String {
         func stamp(_ t: Double) -> String { let m = Int((max(0, t) * 1000).rounded()); return String(format: "%02d:%02d:%02d,%03d", m / 3_600_000, m / 60_000 % 60, m / 1000 % 60, m % 1000) }

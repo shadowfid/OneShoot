@@ -264,7 +264,7 @@ final class AppModel: ObservableObject {
     var zoom: (ZoomAction) -> Void = { _ in }
     enum ZoomAction { case fit, actual, zoomIn, zoomOut }
 
-    private let pasteboard: NSPasteboard
+    let pasteboard: NSPasteboard
 
     /// Le presse-papiers est toujours donné : un essai ne doit jamais écrire dans celui de l'utilisateur.
     let updater: Updater
@@ -316,6 +316,9 @@ final class AppModel: ObservableObject {
         videos.keep = { [weak self] i, k, title in self?.add(image: i, scale: k, title: title) }
         readTexts()
     }
+
+    /// Serveur MCP, pour les assistants.
+    private(set) lazy var assistant = Assistant(model: self, defaults: defaults)
 
     var record: CaptureRecord? { captures.first { $0.id == current } }
     var scale: CGFloat { record?.scale ?? 2 }
@@ -1186,6 +1189,28 @@ final class AppModel: ObservableObject {
             a.kind = q.kind
             update(s.applied(to: a))
             commit(tr("Modifier le style"))
+        }
+    }
+
+    // MARK: Pour un assistant
+
+    /// La capture telle qu'on la voit, sans rien changer à ce qui est en cours dans l'éditeur.
+    func picture(_ id: UUID) -> CGImage? {
+        guard let rec = captures.first(where: { $0.id == id }), let base = store.original(id) else { return nil }
+        return Renderer.render(image: base, scale: rec.scale, state: rec.state)
+    }
+    /// Comme `matches`, mais sans jamais chercher dans ce qui est flouté ou recadré.
+    func finds(_ rec: CaptureRecord, _ q: String) -> Bool {
+        [rec.title, rec.note, rec.project, store.reading(rec)?.visibleText(rec.state)].contains { $0?.localizedStandardContains(q) == true }
+    }
+    func draw(_ new: [Annotation], on id: UUID) {
+        if id == current {
+            endTextEditing(); commit(tr("Modifier"))
+            state.annotations += new
+            commit(tr("Annoter"))
+        } else if let i = captures.firstIndex(where: { $0.id == id }) {
+            captures[i].state.annotations += new
+            save(captures[i])
         }
     }
 
