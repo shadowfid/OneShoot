@@ -132,7 +132,7 @@ enum VideoBuilder {
             }
             var shot = Shot(timeRange: CMTimeRange(start: at, duration: length), track: film.trackID, from: range.start.seconds, speed: clip.speed, media: media, turn: turn, raw: size, layers: layers(shown), zooms: rec.edit.zooms.filter { $0.media == media.id }, fade: clip.fade)
             shot.tone = clip.mood
-            if rec.edit.frameTint != nil { shot.box = VideoEdit.framed; shot.round = true }
+            if rec.edit.frameTint != nil, media.slide == nil { shot.box = VideoEdit.framed; shot.round = true }
             let long = rec.edit.blend(n)
             if long > 0, let b = before, let last = await frame(b.asset, at: b.shot.from + b.shot.timeRange.duration.seconds * b.shot.speed - 0.02) {
                 shot.before = Before(shot: b.shot, last: last, length: long, style: clip.transition)

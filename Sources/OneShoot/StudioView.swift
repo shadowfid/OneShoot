@@ -41,6 +41,7 @@ struct StudioView: View {
         .onChange(of: record) { _, r in playback.show(r, videos.store, flat: videos.pickedZoom != nil) }
         .onChange(of: videos.pickedZoom != nil) { _, flat in playback.show(videos.record ?? record, videos.store, flat: flat) }
         .onDisappear { videos.commit(tr("Modifier")); playback.stop() }
+        .sheet(item: $videos.draft) { d in SlideSheet(videos: videos, size: CGSize(width: record.width, height: record.height), draft: d) { videos.draft = nil } }
     }
 
     private var top: some View {
@@ -184,7 +185,8 @@ private struct Inspector: View {
     }
 
     @ViewBuilder private func clip(_ c: Clip) -> some View {
-        title(tr("Passage"))
+        title(videos.slide(of: c) == nil ? tr("Passage") : tr("Diapositive"))
+        if videos.slide(of: c) != nil { Button { videos.edit(slideOf: c) } label: { Label(tr("Modifier le texte…"), systemImage: "pencil") }.buttonStyle(BoxButton(filled: true)).disabled(videos.importing) }
         label(tr("Durée : \(clock(c.length, tenths: true))"))
         VStack(alignment: .leading, spacing: 6) {
             label(tr("Vitesse"))

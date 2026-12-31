@@ -209,6 +209,43 @@ private func tracked() -> (VideoEdit, UUID, UUID) {
     #expect(Blend.progress(0, of: 1) == 0 && Blend.progress(0.5, of: 1) == 0.5 && Blend.progress(2, of: 1) == 1 && Blend.progress(0, of: 0) == 1)
 }
 
+@Test func slidesAreDrawnAtEveryShape() throws {
+    let long = Array(repeating: "Un texte bien trop long pour tenir sur une seule ligne", count: 14).joined(separator: "\n")
+    for l in Slide.Layout.allCases {
+        for (w, h) in [(640, 360), (360, 640), (400, 400)] {
+            for s in [Slide(l), Slide(l, title: long, text: long, tint: .light), Slide(l, title: "", text: "")] {
+                let i = try #require(s.image(width: w, height: h))
+                #expect(i.width == w && i.height == h)
+                // Les bords restent libres : rien ne déborde.
+                var p = [UInt8](repeating: 0, count: w * h * 4)
+                let ctx = try #require(CGContext(data: &p, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
+                func jump(_ a: Int, _ b: Int) -> Int { (0..<3).map { abs(Int(p[a * 4 + $0]) - Int(p[b * 4 + $0])) }.max()! }
+                let top = (1..<w).map { jump(8 * w + $0, 8 * w + $0 - 1) }.max()!, low = (1..<w).map { jump((h - 6) * w + $0, (h - 6) * w + $0 - 1) }.max()!, right = (1..<h).map { jump($0 * w + w - 8, ($0 - 1) * w + w - 8) }.max()!
+                #expect(max(top, low, right) < 12, "\(l) \(w)x\(h) : \(top) \(low) \(right)")
+            }
+        }
+    }
+    // Une forme ou une couleur d'une version plus récente reste lisible.
+    var odd = Slide(.title); odd.kind = "inconnue"; odd.ink = "inconnue"
+    #expect(odd.layout == .title && odd.tint == .navy)
+    for s in Starter.allCases { let p = s.plan; #expect(p.first?.slide.layout == .title && p.last?.slide.layout == .end && p.contains { $0.film != nil }) }
+}
+
+@Test func slidesSlipIntoTheFilm() {
+    var e = VideoEdit(clips: [Clip(media: film, start: 0, end: 10)])
+    let card = UUID(), next = UUID()
+    let at = e.insert([Clip(media: card, start: 0, end: 5), Clip(media: card, start: 0, end: 3)], at: 4)
+    #expect(at == 4 && e.length == 18 && e.clips.map(\.media) == [film, card, card, film] && e.clips[3].start == 4)
+    let first = e.insert([Clip(media: other, start: 0, end: 1)], at: 0), last = e.insert([Clip(media: other, start: 0, end: 1)], at: 99)
+    #expect(first == 0 && last == 19 && e.clips.count == 6)
+    let t = MarkerTrack(name: "À filmer")
+    e.markerTracks = [t]; e.markers = [Marker(track: t.id, media: card, time: 1, name: "Ici")]
+    e.captions = [Caption(media: card, start: 0, end: 2, text: "Bonjour")]
+    e.swap(card, for: next)
+    #expect(e.clips.filter { $0.media == next }.count == 2 && e.markers[0].media == next && e.captions[0].media == next && !e.clips.contains { $0.media == card })
+}
+
 @Test func wordsBecomeReadableCaptions() {
     var e = VideoEdit(clips: [Clip(media: film, start: 10, end: 20, speed: 2), Clip(media: other, start: 0, end: 20)]) // coupe à 5 s
     let words = [Word("Voici", 0.5, 0.8), Word(" la", 0.8, 0.9), Word(" caisse.", 0.9, 1.4), Word(" Ouvrez", 1.5, 1.9), Word(" le", 4.7, 4.8), Word(" tiroir", 4.8, 5), Word(" puis", 5.1, 5.4), Word(" ", 5.4, 5.5), Word(" fermez", 5.5, 6), Word(" fin", 40, 41)]

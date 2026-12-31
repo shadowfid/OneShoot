@@ -81,7 +81,7 @@ final class StageView: NSView {
     /// Fichier montré en ce moment, son temps, sa place à l'écran, et l'agrandissement.
     private var now: (media: Media, time: Double, box: CGRect, zoom: CGFloat, seen: CGRect)? {
         guard playback.head.time < videos.state.filmLength + 0.001, let (i, t) = videos.state.locate(playback.head.time), let m = videos.record?.media(videos.state.clips[i].media) else { return nil }
-        let seen = Self.fit(CGSize(width: m.width, height: m.height), in: videos.state.frameTint == nil ? canvas : inner)
+        let seen = Self.fit(CGSize(width: m.width, height: m.height), in: videos.state.frameTint == nil || m.slide != nil ? canvas : inner)
         // Zoomée, l'image déborde de sa place ; ce qu'on y pose suit.
         let v = videos.pickedZoom == nil ? videos.state.view(of: m.id, at: t, speed: videos.state.clips[i].speed) : CGRect(x: 0, y: 0, width: 1, height: 1)
         let w = seen.width / v.width, h = seen.height / v.height, box = CGRect(x: seen.minX - v.minX * w, y: seen.minY - v.minY * h, width: w, height: h)

@@ -43,6 +43,7 @@ final class VideoModel: ObservableObject {
     enum Pick: Equatable { case clip(UUID), note(UUID), piece(UUID), track(UUID), zoom(UUID), caption(UUID), marker(UUID), markers(UUID), silences }
     @Published var pick: Pick?
     @Published var tool = VideoTool.select
+    @Published var draft: Draft?
     /// Repère dont on va écrire le nom.
     @Published var naming: UUID?
     /// Plage choisie dans la frise, en temps du montage.
@@ -504,7 +505,7 @@ final class VideoModel: ObservableObject {
     }
     /// Ajoute à la suite un fichier du Mac.
     /// Un son va forcément sur une piste ; elle est créée si rien n'est précisé.
-    func append(file url: URL, onto track: UUID? = nil) async {
+    func append(file url: URL, onto track: UUID? = nil, here: Bool = false) async {
         guard !importing, let home = current else { return }
         importing = true
         defer { importing = false }
@@ -514,10 +515,10 @@ final class VideoModel: ObservableObject {
             m.file = "\(m.id.uuidString).\(url.pathExtension.lowercased())"
             let to = store.url(m, of: home)
             try await Task.detached { try FileManager.default.copyItem(at: url, to: to) }.value
-            join([m], clips: [Clip(media: m.id, start: 0, end: m.duration)], notes: [], onto: track, home: home)
+            join([m], clips: [Clip(media: m.id, start: 0, end: m.duration)], notes: [], onto: track, here: here, home: home)
         } catch { fail(tr("« \(url.lastPathComponent) » n’a pas pu être ajouté. \(error.localizedDescription)")) }
     }
-    private func join(_ media: [Media], clips: [Clip], notes: [Note], zooms: [Zoom] = [], captions: [Caption] = [], marks: [(String, Marker)] = [], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, home: UUID) {
+    private func join(_ media: [Media], clips: [Clip], notes: [Note], zooms: [Zoom] = [], captions: [Caption] = [], marks: [(String, Marker)] = [], tracks: [Track] = [], pieces: [Piece] = [], onto track: UUID? = nil, here: Bool = false, home: UUID) {
         guard current == home, let i = records.firstIndex(where: { $0.id == home }), let first = clips.first else { return }
         records[i].media += media
         state.notes += notes
@@ -538,7 +539,7 @@ final class VideoModel: ObservableObject {
                 next = p.until
             }
         } else {
-            state.clips += clips
+            if here { at = state.insert(clips, at: playback?.head.time ?? 0) } else { state.clips += clips }
             pick = .clip(first.id)
         }
         // Ses repères vont sur la piste du même nom, s'il y en a une.
@@ -584,6 +585,155 @@ final class VideoModel: ObservableObject {
             commit(tr("Ajouter une image"))
         } catch { fail(tr("L’image n’a pas pu être ajoutée. \(error.localizedDescription)")) }
     }
+
+    // MARK: Diapositives
+
+    enum Place: Hashable { case start, here, end }
+    /// Une diapositive qu'on prépare, ou celle d'un passage qu'on modifie.
+    struct Draft: Identifiable { let id = UUID(); var slide: Slide, length: Double, place: Place; var clip: UUID? }
+
+    /// Couleur et logo de la dernière diapositive : les suivantes leur ressemblent.
+    func dressed(_ s: Slide) -> Slide {
+        var n = s
+        if let t = defaults.string(forKey: "diapoTeinte").flatMap(Backdrop.Tint.init) { n.tint = t }
+        n.logo = defaults.data(forKey: "diapoLogo")
+        return n
+    }
+    private func remember(_ s: Slide) { defaults.set(s.ink, forKey: "diapoTeinte"); defaults.set(s.logo, forKey: "diapoLogo") }
+
+    func prepare(_ l: Slide.Layout) {
+        playback?.pause()
+        draft = Draft(slide: dressed(Slide(l)), length: Slide.usual, place: l == .title ? .start : l == .end ? .end : .here)
+    }
+    func slide(of c: Clip) -> Slide? { record?.media(c.media)?.slide }
+    func edit(slideOf c: Clip) {
+        guard let s = slide(of: c) else { return }
+        playback?.pause()
+        draft = Draft(slide: s, length: c.length, place: .here, clip: c.id)
+    }
+
+    /// Écrit une image dans le dossier de cette vidéo.
+    private func write(_ i: CGImage, _ slide: Slide?, scale: CGFloat, home: UUID) async throws -> Media {
+        let file = "\(UUID().uuidString).mov", url = store.folder(home).appendingPathComponent(file)
+        let kept = try await Still.write(i, scale: scale, to: url)
+        var m = try await VideoBuilder.inspect(url, scale: kept)
+        m.slide = slide
+        return m
+    }
+    private func write(_ s: Slide, _ width: Int, _ height: Int, scale: CGFloat, home: UUID) async throws -> Media {
+        guard let i = s.image(width: width, height: height) else { throw VideoBuilder.Failure.missing }
+        return try await write(i, s, scale: scale, home: home)
+    }
+    private func time(_ p: Place) -> Double { switch p { case .start: 0; case .here: playback?.head.time ?? 0; case .end: state.filmLength } }
+
+    func keep(_ d: Draft) async {
+        guard !importing, let r = record else { return }
+        importing = true
+        defer { importing = false }
+        remember(d.slide)
+        do {
+            let m = try await write(d.slide, r.width, r.height, scale: r.media.first?.scale ?? 2, home: r.id)
+            guard current == r.id, let i = records.firstIndex(where: { $0.id == r.id }) else { return }
+            commit(tr("Modifier"))
+            records[i].media.append(m)
+            if let id = d.clip {
+                guard let c = state.clips.first(where: { $0.id == id }) else { return }
+                state.swap(c.media, for: m.id)
+                if var n = state.clips.first(where: { $0.id == id }), abs(n.length - d.length) > 0.01 { n.end = min(m.duration, n.start + d.length * n.speed); update(n) }
+                commit(tr("Modifier la diapositive"))
+            } else {
+                let c = Clip(media: m.id, start: 0, end: min(d.length, m.duration)), at = state.insert([c], at: time(d.place))
+                pick = .clip(c.id); tool = .select
+                commit(tr("Ajouter une diapositive"))
+                playback?.seek(at + 0.01)
+            }
+        } catch { fail(tr("La diapositive n’a pas pu être écrite. \(error.localizedDescription)")) }
+    }
+
+    /// Les pages d'une présentation, l'une après l'autre.
+    func append(deck url: URL, place: Place) async {
+        guard !importing, let r = record else { return }
+        guard let d = CGPDFDocument(url as CFURL), d.isUnlocked, d.numberOfPages > 0 else { fail(tr("« \(url.lastPathComponent) » n’est pas un PDF lisible, ou il demande un mot de passe.")); return }
+        importing = true
+        defer { importing = false }
+        let at = time(place), room = CGSize(width: r.width, height: r.height)
+        do {
+            var new: [Media] = []
+            for n in 1...min(d.numberOfPages, Deck.most) {
+                guard current == r.id else { return }
+                guard let i = Deck.page(n, of: d, in: room) else { continue }
+                new.append(try await write(i, nil, scale: r.media.first?.scale ?? 2, home: r.id))
+            }
+            guard current == r.id, !new.isEmpty, let i = records.firstIndex(where: { $0.id == r.id }) else { return }
+            commit(tr("Modifier"))
+            records[i].media += new
+            let clips = new.map { Clip(media: $0.id, start: 0, end: min(Slide.usual, $0.duration)) }
+            state.insert(clips, at: at)
+            pick = .clip(clips[0].id); tool = .select
+            commit(tr("Ajouter une présentation"))
+            if d.numberOfPages > Deck.most { fail(tr("Seules les \(Deck.most) premières pages ont été ajoutées.")) }
+        } catch { fail(tr("La présentation n’a pas pu être ajoutée. \(error.localizedDescription)")) }
+    }
+    func chooseDeck() -> URL? {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.pdf]
+        p.message = tr("Choisissez une présentation en PDF. PowerPoint et Keynote savent l’enregistrer ainsi.")
+        p.prompt = tr("Ajouter")
+        return p.runModal() == .OK ? p.url : nil
+    }
+
+    /// Un titre avant la vidéo ouverte, un remerciement après.
+    func dress() async {
+        guard !importing, let r = record else { return }
+        importing = true
+        defer { importing = false }
+        do {
+            let scale = r.media.first?.scale ?? 2
+            let first = try await write(dressed(Slide(.title, title: r.title)), r.width, r.height, scale: scale, home: r.id), last = try await write(dressed(Slide(.end)), r.width, r.height, scale: scale, home: r.id)
+            guard current == r.id, let i = records.firstIndex(where: { $0.id == r.id }) else { return }
+            commit(tr("Modifier"))
+            records[i].media += [first, last]
+            let a = Clip(media: first.id, start: 0, end: Slide.usual)
+            var b = Clip(media: last.id, start: 0, end: Slide.usual)
+            b.blend = 0.5
+            if !state.clips.isEmpty { state.clips[0].blend = 0.5 }
+            state.insert([a], at: 0); state.clips.append(b)
+            pick = .clip(a.id); tool = .select
+            commit(tr("Titre et fin"))
+            playback?.seek(0)
+        } catch { fail(tr("La diapositive n’a pas pu être écrite. \(error.localizedDescription)")) }
+    }
+
+    /// Une nouvelle vidéo faite de diapositives, avec un repère partout où il reste à filmer.
+    func begin(_ s: Starter, title: String) async {
+        guard !importing else { return }
+        importing = true
+        defer { importing = false }
+        let id = UUID()
+        do {
+            _ = try store.prepare(id, file: "")
+            var media: [Media] = [], e = VideoEdit()
+            let t = MarkerTrack(name: tr("À filmer"))
+            for p in s.plan {
+                let m = try await write(dressed(p.slide), 1920, 1080, scale: 2, home: id)
+                media.append(m); e.clips.append(Clip(media: m.id, start: 0, end: Slide.usual))
+                if let f = p.film { e.markers.append(Marker(track: t.id, media: m.id, time: Slide.usual - 0.05, name: f, color: .red)) }
+            }
+            e.markerTracks = [t]
+            e.setTransitions(.fade, 0.5)
+            var r = VideoRecord(id: id, title: title, createdAt: Date(), media: media[0])
+            r.media = media; r.edit = e
+            try store.save(r)
+            records.append(r)
+            records.sort { $0.createdAt > $1.createdAt }
+            draw(id)
+            open(id)
+        } catch {
+            try? FileManager.default.removeItem(at: store.folder(id)) // rien d'autre n'y était
+            fail(tr("La vidéo n’a pas pu être préparée. \(error.localizedDescription)"))
+        }
+    }
+
     func append(capture id: UUID, over: Bool) async {
         guard let p = picture(id) else { fail(tr("Cette capture n’a pas pu être lue.")); return }
         await append(image: p.image, scale: p.scale, over: over)

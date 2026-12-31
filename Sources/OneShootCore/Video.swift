@@ -10,6 +10,8 @@ public struct Media: Codable, Identifiable, Equatable, Sendable {
     public var width: Int, height: Int
     /// Pixels par point.
     public var scale: CGFloat
+    /// La diapositive que ce fichier montre, s'il en montre une.
+    public var slide: Slide?
     public var size: CGSize { CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale) }
     public var hasImage: Bool { width > 0 && height > 0 }
 

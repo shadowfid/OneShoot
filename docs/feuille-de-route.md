@@ -96,6 +96,8 @@ L'ordre suit l'utilité au quotidien. Rien n'est figé : il changera avec l'usag
 
 **0.42** Studio : neuf transitions entre les passages, annotations et vidéos animées à l'entrée et à la sortie, ambiances de couleur, cadre autour de la vidéo. Des modèles d'effets règlent le tout d'un clic.
 
+**0.43** Studio : diapositives de titre, de chapitre, de liste, de comparaison, de citation et de fin, modifiables à tout moment. Présentations PDF ajoutées page par page. Quatre modèles pour démarrer une vidéo.
+
 ## Plus tard, dans une version avancée
 
 - Studio vidéo : sous-titres d'après la voix sur macOS 14 et 15

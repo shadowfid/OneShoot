@@ -159,6 +159,14 @@ struct AddMenu: View {
                 Button(tr("Musique ou son du Mac…"), systemImage: "music.note") { if let u = videos.chooseFile(sound: true) { Task { await videos.append(file: u, onto: videos.addTrack(.mic, named: tr("Musique"))) } } }
             }
             Button(tr("Nouvelle piste de repères"), systemImage: "flag") { videos.addMarkerTrack() }
+            Section(tr("Diapositives")) {
+                Menu(tr("Une diapositive"), systemImage: "rectangle.inset.filled") { ForEach(Slide.Layout.allCases, id: \.self) { l in Button(l.name, systemImage: l.symbol) { videos.prepare(l) } } }
+                Button(tr("Un titre au début et une fin"), systemImage: "rectangle.stack") { videos.playback?.pause(); Task { await videos.dress() } }
+                Button(tr("Une présentation en PDF, ici…"), systemImage: "doc.richtext") { videos.playback?.pause(); if let u = videos.chooseDeck() { Task { await videos.append(deck: u, place: .here) } } }
+            }
+            Section(tr("Ici, à la tête de lecture")) {
+                Button(tr("Un fichier vidéo du Mac…")) { videos.playback?.pause(); if let u = videos.chooseFile() { Task { await videos.append(file: u, here: true) } } }
+            }
             Section(tr("À la suite")) {
                 ForEach(others) { r in Button("\(r.title)  (\(clock(r.edit.length)))") { Task { await videos.append(r) } } }
                 Button(tr("Un fichier vidéo…")) { if let u = videos.chooseFile() { Task { await videos.append(file: u) } } }

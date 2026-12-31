@@ -1094,6 +1094,76 @@ struct VideoTests {
         #expect(early[1] < 110 && settled[1] > 150, "\(early) \(settled)")
     }
 
+    /// Une présentation de quelques pages, chacune d'une couleur.
+    private func deck(_ url: URL, _ colours: [CGColor]) throws {
+        var box = CGRect(x: 0, y: 0, width: 960, height: 540)
+        let ctx = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+        for c in colours { ctx.beginPDFPage(nil); ctx.setFillColor(c); ctx.fill(box); ctx.endPDFPage() }
+        ctx.closePDF()
+    }
+
+    @Test func aSlideIsAddedThenRewritten() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let before = v.state.length
+        await v.keep(.init(slide: Slide(.title, title: "Bonjour", tint: .white), length: 2, place: .start))
+        let c = try #require(v.state.clips.first), old = c.media
+        #expect(v.state.clips.count == 2 && abs(v.state.length - before - 2) < 0.05 && v.slide(of: c)?.title == "Bonjour" && v.pick == .clip(c.id))
+        let white = pixel(try await image(v.record!, v, 1), 0.95, 0.1), film = pixel(try await image(v.record!, v, 2.5), 0.6, 0.9)
+        #expect(white.min()! > 235 && shows(film, red), "\(white) \(film)")
+        // Une annotation posée sur la diapositive y reste quand le texte change.
+        v.state.notes.append(Note(media: old, start: 0, end: 1, annotation: Annotation(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 60, y: 60), color: .red))); v.commit("Note")
+        var s = try #require(v.slide(of: c)); s.title = "Au revoir"; s.tint = .blue
+        await v.keep(.init(slide: s, length: 3, place: .here, clip: c.id))
+        let now = try #require(v.state.clips.first)
+        #expect(now.id == c.id && now.media != old && abs(now.length - 3) < 0.01 && v.state.notes[0].media == now.media && v.slide(of: now)?.title == "Au revoir")
+        let blue = pixel(try await image(v.record!, v, 1.5), 0.95, 0.1)
+        #expect(blue[2] > blue[0] + 40, "\(blue)")
+        // Relue du disque, elle se modifie toujours ; la suivante garde sa couleur.
+        #expect(v.store.load().first?.media(now.media)?.slide?.title == "Au revoir" && v.dressed(Slide(.points)).tint == .blue)
+    }
+
+    @Test func aPresentationIsAddedPageByPage() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        v.open(id)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try deck(url, [CGColor(srgbRed: 1, green: 1, blue: 0, alpha: 1), CGColor(srgbRed: 0, green: 1, blue: 1, alpha: 1), CGColor(gray: 0, alpha: 1)])
+        await v.append(deck: url, place: .end)
+        #expect(v.state.clips.count == 4 && v.state.clips.dropFirst().allSatisfy { $0.length == 5 })
+        let start = v.state.offset(1), a = pixel(try await image(v.record!, v, start + 1), 0.5, 0.5), b = pixel(try await image(v.record!, v, start + 6), 0.5, 0.5), c = pixel(try await image(v.record!, v, start + 11), 0.5, 0.5)
+        #expect(a[0] > 220 && a[2] < 60 && b[0] < 60 && b[2] > 220 && c.max()! < 20, "\(a) \(b) \(c)")
+        // Un fichier qui n'est pas un PDF est refusé, et rien ne change.
+        var said = ""; v.fail = { said = $0 }
+        try Data("non".utf8).write(to: url)
+        let kept = v.state
+        await v.append(deck: url, place: .end)
+        #expect(!said.isEmpty && v.state == kept && !v.importing)
+    }
+
+    @Test func aVideoStartsFromATemplate() async throws {
+        let (v, id, clean) = try await model()
+        defer { clean() }
+        await v.begin(.answer, title: "Réponse")
+        let r = try #require(v.record)
+        #expect(r.id != id && r.title == "Réponse" && r.edit.clips.count == 2 && r.edit.length == 10 && r.width == 1920 && r.height == 1080 && v.state.markers.count == 1)
+        #expect(v.store.load().count == 2 && v.store.orphans().isEmpty)
+        // La vidéo filmée se glisse entre les deux diapositives.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("oneshoot-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: file) }
+        _ = try await movie(file)
+        let p = Playback(); v.playback = p; p.show(r, v.store)
+        for _ in 0..<100 where p.head.time < 4.9 { p.seek(5); try await Task.sleep(for: .milliseconds(20)) }
+        await v.append(file: file, here: true)
+        #expect(v.state.clips.count == 3 && v.slide(of: v.state.clips[1]) == nil && v.slide(of: v.state.clips[2])?.layout == .end)
+        p.stop()
+        v.open(id)
+        await v.dress()
+        #expect(v.state.clips.map { v.slide(of: $0)?.layout } == [.title, nil, .end] && v.slide(of: v.state.clips[0])?.title == "Essai" && v.state.blend(1) == 0.5)
+    }
+
     @Test func captionsAreWrittenFollowCutsAndExport() async throws {
         let (v, id, clean) = try await model()
         defer { clean() }
@@ -1209,6 +1279,36 @@ struct VideoTests {
         }
         // Les formats d'avant ne changent pas de forme.
         #expect(VideoFormat.full.canvas == nil && VideoFormat.light.canvas == nil && VideoFormat.vertical.type == .mpeg4Movie)
+    }
+
+    /// Modèle, vidéo glissée au milieu, effets, région et plage retirée : tout ensemble, jusqu'au fichier exporté.
+    @Test func aWholeTutorialIsMadeAndExported() async throws {
+        let (v, _, clean) = try await model()
+        defer { clean() }
+        await v.begin(.answer, title: "Réponse")
+        let file = v.store.root.appendingPathComponent("filmé.mov")
+        _ = try await movie(file)
+        let p = Playback(); v.playback = p; p.show(try #require(v.record), v.store)
+        p.seek(5)
+        await v.append(file: file, here: true)
+        #expect(v.state.clips.count == 3 && abs(v.state.offset(2) - 8) < 0.1)
+        v.addRegion(5.5, 7.5, name: false)
+        let region = try #require(v.pickedMarker)
+        v.state.apply(.show); v.commit("Effets")
+        v.cut(6...6.5)
+        let kept = v.state.ranges(try #require(v.state.markers.first { $0.id == region.id })), total = v.state.length
+        #expect(kept.count == 1 && abs(kept[0].upperBound - kept[0].lowerBound - 1.5) < 0.05 && abs(total - 12.5) < 0.1, "\(kept) \(total)")
+        let r = try #require(v.record)
+        #expect(r.edit == v.state && v.store.load().first { $0.id == r.id }?.edit == r.edit)
+        // La vidéo filmée est encadrée de marine ; elle ne l'était pas avant.
+        // La diapositive marine, elle, remplit toute l'image : le cadre a la même couleur.
+        let i = try await image(r, v, 5.8), edge = pixel(i, 0.02, 0.5), card = pixel(try await image(r, v, 1), 0.02, 0.5)
+        #expect(edge[2] > edge[0] + 30 && zip(edge, card).allSatisfy { abs($0 - $1) < 14 } && shows(pixel(i, 0.75, 0.75), red), "\(edge) \(card) \(pixel(i, 0.75, 0.75))")
+        let out = v.store.root.appendingPathComponent("fini.mp4")
+        try await VideoExport.write(r, v.store, .vertical, to: out) { _ in }
+        let m = try await VideoBuilder.inspect(out, scale: 1)
+        #expect(m.width == 1080 && m.height == 1920 && abs(m.duration - total) < 0.2)
+        p.stop()
     }
 
     @Test func aSoundBarelyLongerThanTheFilmStillExports() async throws {
@@ -1346,6 +1446,13 @@ struct VideoTests {
         m.videos.choose(picked.marker, picked.at, picked.to)
         try await shoot("studio-regions", RootView(model: m) { _ in }, CGSize(width: 1240, height: 820))
         m.videos.state = whole
+        let paint = NSImage(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources/olorun-logo.png")).flatMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }.flatMap(Slide.logo)
+        for (n, l) in Slide.Layout.allCases.enumerated() {
+            let s = Slide(l, tint: Backdrop.Tint.allCases[n % 5], logo: paint)
+            for (w, h) in [(1280, 720), (540, 960)] { let i = try #require(s.image(width: w, height: h)); try #require(Renderer.pngData(i, scale: 2)).write(to: URL(fileURLWithPath: paths[1]).appendingPathComponent("diapo-\(l.rawValue)-\(w).png")) }
+        }
+        try await shoot("diapositive", SlideSheet(videos: m.videos, size: CGSize(width: 1280, height: 720), draft: .init(slide: Slide(.points, logo: paint), length: 5, place: .here)) {}, CGSize(width: 900, height: 590))
+        try await shoot("diapositive-verticale", SlideSheet(videos: m.videos, size: CGSize(width: 1080, height: 1920), draft: .init(slide: Slide(.columns, tint: .light), length: 5, place: .here)) {}, CGSize(width: 900, height: 590))
         for (t, text) in [(0.0, "Début du ticket"), (0.2, "Fin du ticket")] { m.videos.addMarker(at: t, on: m.videos.state.markerTracks[0].id, name: false); if var k = m.videos.pickedMarker { k.name = text; m.videos.update(k); m.videos.named(k.id) } }
         m.videos.pick = .markers(m.videos.state.markerTracks[0].id)
         try await shoot("studio-liste", RootView(model: m) { _ in }, CGSize(width: 990, height: 700))

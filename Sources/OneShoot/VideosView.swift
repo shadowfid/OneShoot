@@ -62,6 +62,7 @@ struct VideosView: View {
                 Text(tr("Filmez une zone, une fenêtre ou tout l’écran. Vos vidéos restent sur ce Mac.")).foregroundStyle(Theme.slate)
                 HStack(spacing: 8) {
                     Button { record(.interactive) } label: { Label(tr("Enregistrer une vidéo"), systemImage: "record.circle") }.buttonStyle(BoxButton(filled: true))
+                    StarterMenu(videos: videos)
                     importButton
                 }
             }
@@ -73,6 +74,7 @@ struct VideosView: View {
                         Text(videos.records.count == 1 ? tr("1 vidéo") : tr("\(videos.records.count) vidéos")).font(.system(size: 15, weight: .bold))
                         Spacer()
                         if videos.importing { ProgressView().controlSize(.small) }
+                        StarterMenu(videos: videos)
                         importButton
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 18)], alignment: .leading, spacing: 20) {

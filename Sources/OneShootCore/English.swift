@@ -1101,5 +1101,80 @@ Cœur⇥Heart
 E-mail⇥Email
 1 image sur {1} n’a pas pu être écrite. Les autres sont prêtes.⇥1 image of {1} could not be written. The others are ready.
 {1} images sur {2} n’ont pas pu être écrites. Les autres sont prêtes.⇥{1} images of {2} could not be written. The others are ready.
+Diapositive⇥Slide
+Diapositives⇥Slides
+Une diapositive⇥A slide
+Nouvelle diapositive⇥New slide
+Modifier la diapositive⇥Edit slide
+Enregistrer la diapositive⇥Save slide
+Ajouter une diapositive⇥Add slide
+Ajouter une présentation⇥Add presentation
+Modifier le texte…⇥Edit text…
+Chapitre⇥Chapter
+Liste⇥List
+Deux colonnes⇥Two columns
+Citation⇥Quote
+Fin de vidéo⇥Ending
+Sous le titre⇥Below the title
+Au-dessus du titre⇥Above the title
+Un point par ligne⇥One point per line
+Une ligne vide sépare les deux colonnes⇥An empty line separates the two columns
+Auteur⇥Author
+Tutoriel⇥Tutorial
+Démonstration de produit⇥Product demo
+Formation⇥Training
+Réponse à une question⇥Answer to a question
+Partir d’un modèle⇥Start from a template
+Des diapositives déjà en ordre, avec un repère partout où il reste à filmer⇥Slides already in order, with a marker wherever something is left to film
+Logo⇥Logo
+Choisir…⇥Choose…
+Changer…⇥Change…
+Ici⇥Here
+Un titre au début et une fin⇥A title at the start and an ending
+Une présentation en PDF, ici…⇥A PDF presentation, here…
+Ici, à la tête de lecture⇥Here, at the playhead
+Un fichier vidéo du Mac…⇥A video file from this Mac…
+Choisissez une présentation en PDF. PowerPoint et Keynote savent l’enregistrer ainsi.⇥Choose a presentation in PDF. PowerPoint and Keynote can save it that way.
+Titre et fin⇥Title and ending
+À filmer⇥To film
+La diapositive n’a pas pu être écrite. {1}⇥The slide could not be written. {1}
+La présentation n’a pas pu être ajoutée. {1}⇥The presentation could not be added. {1}
+La vidéo n’a pas pu être préparée. {1}⇥The video could not be prepared. {1}
+« {1} » n’est pas un PDF lisible, ou il demande un mot de passe.⇥“{1}” is not a readable PDF, or it needs a password.
+Seules les {1} premières pages ont été ajoutées.⇥Only the first {1} pages were added.
+Titre de la vidéo⇥Video title
+Ce que l’on va apprendre⇥What you will learn
+Nom du chapitre⇥Chapter name
+Étape 1⇥Step 1
+Étape 2⇥Step 2
+Au programme⇥What’s inside
+Premier point\nDeuxième point\nTroisième point⇥First point\nSecond point\nThird point
+Avant et après⇥Before and after
+Avant\nCe qui posait problème\n\nAprès\nCe qui a changé⇥Before\nWhat was wrong\n\nAfter\nWhat has changed
+Une phrase à retenir⇥A sentence to remember
+Son auteur⇥Its author
+Merci !⇥Thank you!
+Une question ? Écrivez-nous⇥Any questions? Write to us
+Comment faire…⇥How to…
+Le résultat en une phrase⇥The result in one sentence
+Première étape⇥First step
+Deuxième étape⇥Second step
+Filmer l’étape 1⇥Film step 1
+Filmer l’étape 2⇥Film step 2
+C’est terminé⇥All done
+Nom du produit⇥Product name
+Ce qu’il change pour vous⇥What it changes for you
+Filmer la démonstration⇥Film the demo
+Titre de la formation⇥Course title
+Module 1⇥Module 1
+Objectifs⇥Goals
+Partie 1⇥Part 1
+Filmer la partie 1⇥Film part 1
+À retenir⇥Key takeaways
+Fin du module⇥End of the module
+Rendez-vous au prochain⇥See you in the next one
+Votre question⇥Your question
+La réponse en images⇥The answer in pictures
+Filmer la réponse⇥Film the answer
 """#
 }
